@@ -71,6 +71,13 @@
       "when": 1796652593401,
       "tag": "0009_markup_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796772596974,
+      "tag": "0010_sign_in",
+      "breakpoints": true
     }
   ]
 }

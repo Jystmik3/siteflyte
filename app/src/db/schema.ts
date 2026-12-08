@@ -244,3 +244,81 @@ export const flightJobParts = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.jobId, t.fileIndex, t.partNumber] })],
 );
+
+// ---------- sign-in (src/server/signin.ts). Times here are epoch milliseconds.
+
+// People who can sign in: the owner and their staff. Clients never get a row; they use share
+// links. An invited person is a row with state "invited" until their first sign-in.
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(), // lowercase
+  name: text("name").notNull().default(""),
+  // owner: everything, including accounts. staff: all site work, no account changes.
+  role: text("role", { enum: ["owner", "staff"] }).notNull(),
+  state: text("state", { enum: ["invited", "active"] })
+    .notNull()
+    .default("invited"),
+  // An invite must be used (a first sign-in) before this time. Null once active.
+  inviteExpiresAt: integer("invite_expires_at"),
+  // Switched off: cannot sign in, and every request of theirs is refused.
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdBy: text("created_by").notNull(),
+  createdAt: integer("created_at").notNull(),
+  lastSignInAt: integer("last_sign_in_at"),
+});
+
+// One row per signed-in device. Only the SHA-256 of the cookie's token is stored.
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    // "code": an emailed code. "recovery": a code issued by the recovery command.
+    source: text("source", { enum: ["code", "recovery"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    lastUsedAt: integer("last_used_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (t) => [index("sessions_user_id").on(t.userId)],
+);
+
+// One-time sign-in codes. Only a hash is stored. `attempts` counts wrong and right tries.
+export const signInCodes = sqliteTable(
+  "sign_in_codes",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    codeHash: text("code_hash").notNull(),
+    // "email": sent to the person. "recovery": issued by the recovery command.
+    source: text("source", { enum: ["email", "recovery"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    usedAt: integer("used_at"),
+  },
+  (t) => [index("sign_in_codes_email").on(t.email)],
+);
+
+// The sign-in log the owner reads. `origin` is coarse on purpose: a country code and a
+// shortened network address, never a full address. Codes and tokens are never written here.
+export const authEvents = sqliteTable(
+  "auth_events",
+  {
+    id: text("id").primaryKey(),
+    at: integer("at").notNull(),
+    kind: text("kind").notNull(),
+    email: text("email").notNull().default(""),
+    // Who did it, when that is someone else (an owner changing an account, "recovery command").
+    actor: text("actor").notNull().default(""),
+    origin: text("origin").notNull().default(""),
+  },
+  (t) => [index("auth_events_at").on(t.at)],
+);
+
+// Counters that limit code requests and tries: one row per key and time window.
+export const rateLimits = sqliteTable("rate_limits", {
+  key: text("key").primaryKey(),
+  windowStart: integer("window_start").notNull(),
+  count: integer("count").notNull(),
+});

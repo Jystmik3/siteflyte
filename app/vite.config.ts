@@ -18,8 +18,13 @@ export default defineConfig({
     ssr: { build: { sourcemap: "hidden" } },
   },
   plugins: [
-    // Reads wrangler.jsonc. Local dev uses local stand-ins for D1 and R2, never the real ones.
-    cloudflare({ viteEnvironment: { name: "ssr" }, remoteBindings: false }),
+    // Reads wrangler.jsonc, or the copy's own config named in SITEFLYTE_CONFIG (see
+    // scripts/deploy-copy.mjs). Local dev uses local stand-ins for D1 and R2, never the real ones.
+    cloudflare({
+      viteEnvironment: { name: "ssr" },
+      remoteBindings: false,
+      configPath: process.env.SITEFLYTE_CONFIG || undefined,
+    }),
     tsConfigPaths(),
     tanstackStart(),
     viteReact(),

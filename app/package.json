@@ -9,6 +9,7 @@
     "dev": "vite dev",
     "build": "wrangler types --strict-vars false && vite build && tsc --noEmit",
     "deploy": "pnpm run build && wrangler deploy",
+    "deploy:copy": "node scripts/deploy-copy.mjs",
     "test": "vitest run",
     "types": "wrangler types --strict-vars false",
     "types:check": "wrangler types --strict-vars false && tsc --noEmit",

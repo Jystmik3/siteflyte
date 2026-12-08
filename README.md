@@ -5,8 +5,7 @@ measurements and volumes, date compare, panoramas, video and plan overlays, by f
 Clients open a site with a share link; they never need an account.
 
 **Status: private work in progress.** This repository is being prepared for an open-source
-release under AGPL-3.0. It is not ready to install yet: sign-in, the install script and the
-license files are still to come. The name "SiteFlyte" and its logo are not covered by the
+release. It is not ready to install yet: sign-in and the install script are still to come. The name "SiteFlyte" and its logo are not covered by the
 code license.
 
 ## What is here
@@ -59,6 +58,21 @@ cd converter/container/tests && python -m unittest test_packs test_publish test_
 ```
 
 `test_crsinfo.py` needs GDAL and runs inside the converter's Docker image.
+
+## Deploying a copy
+
+Each copy has its own config file, `app/wrangler.<name>.jsonc` (not committed: it holds that
+copy's database id and domain). Start from `app/wrangler.jsonc`, then:
+
+```sh
+cd app
+pnpm deploy:copy wrangler.<name>.jsonc   # applies migrations, builds, deploys
+```
+
+## License
+
+GNU Affero General Public License v3.0 only (see `LICENSE`). The name "SiteFlyte" and its
+logo are not covered by the code license.
 
 ## Settings
 

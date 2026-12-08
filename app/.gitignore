@@ -8,6 +8,9 @@ worker-configuration.d.ts
 .output/
 .tanstack/
 
+# a copy's own config (real ids and domain): wrangler.<name>.jsonc
+wrangler.*.jsonc
+
 # local secrets, never committed
 .dev.vars*
 !.dev.vars.example

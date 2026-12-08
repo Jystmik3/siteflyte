@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useLoaderData } from "@tanstack/react-router";
+import { useState, type ReactNode } from "react";
+import { Button } from "@astryxdesign/core/Button";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Layout";
 import {
   Layout,
@@ -41,6 +43,7 @@ export function AppShell({
                   {nav}
                 </HStack>
               </StackItem>
+              <AccountBar />
               <ThemePreferenceRadio />
             </HStack>
           </LayoutHeader>
@@ -54,5 +57,40 @@ export function AppShell({
         }
       />
     </div>
+  );
+}
+
+/** Who is signed in, a link to Accounts for an owner, and the two ways to sign out. */
+function AccountBar() {
+  const { me } = useLoaderData({ from: "__root__" });
+  const [busy, setBusy] = useState(false);
+  if (!me) return null;
+  async function signOut(everywhere: boolean) {
+    setBusy(true);
+    try {
+      await fetch("/auth/sign-out", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ everywhere }),
+      });
+    } catch {}
+    window.location.assign("/sign-in?out=1");
+  }
+  return (
+    <HStack vAlign="center" gap={2} wrap="wrap">
+      <Text type="supporting" color="secondary" maxLines={1}>
+        {me.email}
+      </Text>
+      {me.owner ? <Button label="Accounts" href="/accounts" size="sm" variant="ghost" /> : null}
+      <Button label="Sign out" size="sm" isDisabled={busy} clickAction={() => signOut(false)} />
+      <Button
+        label="Sign out everywhere"
+        size="sm"
+        variant="ghost"
+        isDisabled={busy}
+        tooltip="Ends your sign-in on every device"
+        clickAction={() => signOut(true)}
+      />
+    </HStack>
   );
 }

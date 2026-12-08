@@ -1,0 +1,311 @@
+import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { LogOut, MailPlus, Trash2, UserRound } from "lucide-react";
+import { useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { HStack, VStack } from "@astryxdesign/core/Layout";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Switch } from "@astryxdesign/core/Switch";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { AppShell } from "@/client/components/AppShell";
+import { PageHeader } from "@/client/components/PageHeader";
+import {
+  getAccounts,
+  inviteAccount,
+  removeAccount,
+  resendInvite,
+  setAccountEnabled,
+  setAccountRole,
+  signOutAccount,
+} from "@/serverFunctions/accounts";
+
+export const Route = createFileRoute("/accounts")({
+  // Staff are refused by the server (403): the page then shows a plain note.
+  loader: async () => {
+    try {
+      return { allowed: true as const, ...(await getAccounts()) };
+    } catch {
+      return { allowed: false as const };
+    }
+  },
+  head: () => ({ meta: [{ title: "Accounts · SiteFlyte" }] }),
+  component: AccountsPage,
+});
+
+type Loaded = Awaited<ReturnType<typeof getAccounts>>;
+type Account = Loaded["accounts"][number];
+
+// One fixed zone (a per-copy setting later) so the server render and the browser agree.
+const when = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Denver",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", month: "short", day: "numeric" });
+
+const EVENT_TEXT: Record<string, string> = {
+  code_requested: "Asked for a sign-in code",
+  code_failed: "Entered a wrong code",
+  sign_in: "Signed in",
+  recovery_sign_in: "Signed in with a recovery code",
+  sign_out: "Signed out",
+  sign_out_everywhere: "Signed out everywhere",
+  invite_sent: "Invite sent",
+  invite_accepted: "Invite accepted",
+  level_changed: "Level changed",
+  account_off: "Account switched off",
+  account_on: "Account switched on",
+  account_removed: "Account removed",
+  email_failed: "Email could not be sent",
+  email_limit: "Email not sent: hourly limit reached",
+  owner_created: "Owner created by the account command",
+  recovery_code_issued: "Recovery code issued by the account command",
+  email_changed: "Email address changed by the account command",
+};
+
+function statusText(a: Account): string {
+  if (a.status === "off") return "Switched off";
+  if (a.status === "invited") return `Invited, not signed in yet (invite ends ${day.format(a.inviteExpiresAt ?? 0)})`;
+  if (a.status === "expired") return "Invite ran out";
+  return a.lastSignInAt ? `Last signed in ${when.format(a.lastSignInAt)}` : "Active";
+}
+
+function AccountsPage() {
+  const data = Route.useLoaderData();
+  if (!data.allowed) {
+    return (
+      <AppShell>
+        <PageHeader title="Accounts" description="Only an owner can see and change accounts." />
+      </AppShell>
+    );
+  }
+  return (
+    <AppShell>
+      <PageHeader
+        title="Accounts"
+        description="Who can sign in to this copy. Clients don't need an account: they use share links."
+      />
+      <People data={data} />
+      <Log events={data.events} />
+    </AppShell>
+  );
+}
+
+function People({ data }: { data: Loaded }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [role, setRole] = useState<"staff" | "owner">("staff");
+
+  async function run(work: () => Promise<{ note?: string | null } | unknown>, done?: string) {
+    setError(null);
+    setNote(null);
+    try {
+      const result = (await work()) as { note?: string | null } | undefined;
+      if (result?.note) setError(result.note);
+      else if (done) setNote(done);
+      await router.invalidate();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't work.");
+    }
+  }
+
+  return (
+    <VStack gap={8}>
+      {error && <Banner status="error" title={error} />}
+      {note && <Banner status="success" title={note} />}
+
+      <VStack gap={3}>
+        <VStack gap={1}>
+          <Heading level={2}>People</Heading>
+          <Text type="supporting" color="secondary">
+            An owner can do everything, including this page. Staff do all site work but can't change
+            accounts. Switching an account off signs that person out at once.
+          </Text>
+        </VStack>
+        <Card padding={1}>
+          <List hasDividers density="spacious">
+            {data.accounts.map((a) => {
+              const me = a.id === data.me;
+              return (
+                <ListItem
+                  key={a.id}
+                  startContent={<Icon icon={UserRound} color={a.status === "off" ? "secondary" : "accent"} />}
+                  label={
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <Text weight="medium" wordBreak="break-all">
+                        {a.email}
+                      </Text>
+                      {a.name ? <Text color="secondary">{a.name}</Text> : null}
+                      {me ? (
+                        <Text type="supporting" color="secondary">
+                          (you)
+                        </Text>
+                      ) : null}
+                    </HStack>
+                  }
+                  description={statusText(a)}
+                  endContent={
+                    <HStack gap={2} vAlign="center" wrap="wrap">
+                      <SegmentedControl
+                        label={`Level for ${a.email}`}
+                        size="sm"
+                        value={a.role}
+                        isDisabled={me}
+                        onChange={(v) =>
+                          void run(() => setAccountRole({ data: { id: a.id, role: v as "owner" | "staff" } }))
+                        }
+                      >
+                        <SegmentedControlItem value="staff" label="Staff" />
+                        <SegmentedControlItem value="owner" label="Owner" />
+                      </SegmentedControl>
+                      {a.status === "invited" || a.status === "expired" ? (
+                        <IconButton
+                          label={`Send the invite to ${a.email} again`}
+                          variant="ghost"
+                          size="sm"
+                          icon={<Icon icon={MailPlus} />}
+                          clickAction={() =>
+                            run(() => resendInvite({ data: { id: a.id } }), `Invite sent to ${a.email} again.`)
+                          }
+                        />
+                      ) : (
+                        <IconButton
+                          label={`Sign ${a.email} out everywhere`}
+                          variant="ghost"
+                          size="sm"
+                          icon={<Icon icon={LogOut} />}
+                          clickAction={() =>
+                            run(
+                              () => signOutAccount({ data: { id: a.id } }),
+                              `${a.email} is signed out on every device.`,
+                            )
+                          }
+                        />
+                      )}
+                      <Switch
+                        label={a.status === "off" ? "Off" : "On"}
+                        size="sm"
+                        value={a.status !== "off"}
+                        isDisabled={me}
+                        changeAction={(on) => run(() => setAccountEnabled({ data: { id: a.id, enabled: on } }))}
+                      />
+                      <IconButton
+                        label={`Remove ${a.email}`}
+                        variant="ghost"
+                        size="sm"
+                        isDisabled={me}
+                        icon={<Icon icon={Trash2} />}
+                        clickAction={() => {
+                          if (window.confirm(`Remove ${a.email}? They will be signed out and can't sign in again.`))
+                            return run(() => removeAccount({ data: { id: a.id } }));
+                        }}
+                      />
+                    </HStack>
+                  }
+                />
+              );
+            })}
+          </List>
+        </Card>
+        <Card padding={4}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                const result = await inviteAccount({ data: { email, name, role } });
+                if (!result.note) {
+                  setEmail("");
+                  setName("");
+                  setRole("staff");
+                }
+                return result;
+              }, `Invite sent to ${email.trim()}. It works for 7 days.`);
+            }}
+          >
+            <VStack gap={3}>
+              <Heading level={3}>Add a person</Heading>
+              <Text type="supporting" color="secondary">
+                They get an email telling them to sign in here with that address. The invite works
+                for 7 days.
+              </Text>
+              <Grid columns={{ minWidth: 200, max: 2 }} gap={3}>
+                <TextInput
+                  label="Email address"
+                  type="email"
+                  value={email}
+                  isRequired
+                  onChange={setEmail}
+                />
+                <TextInput label="Name" value={name} isOptional onChange={setName} />
+              </Grid>
+              <SegmentedControl label="Level" value={role} onChange={(v) => setRole(v as "staff" | "owner")}>
+                <SegmentedControlItem value="staff" label="Staff" />
+                <SegmentedControlItem value="owner" label="Owner" />
+              </SegmentedControl>
+              <HStack>
+                <Button type="submit" variant="primary" label="Send invite" />
+              </HStack>
+            </VStack>
+          </form>
+        </Card>
+      </VStack>
+    </VStack>
+  );
+}
+
+function Log({ events }: { events: Loaded["events"] }) {
+  const cell = { padding: "6px 10px", textAlign: "left" as const, verticalAlign: "top" as const };
+  return (
+    <VStack gap={3}>
+      <VStack gap={1}>
+        <Heading level={2}>Sign-in log</Heading>
+        <Text type="supporting" color="secondary">
+          The newest 200 entries, kept for 180 days. Times are Mountain Time. "From" is a country
+          and a shortened network address.
+        </Text>
+      </VStack>
+      <Card padding={2}>
+        {events.length === 0 ? (
+          <Text color="secondary">Nothing yet.</Text>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+              <thead>
+                <tr>
+                  {["When", "What", "Account", "By", "From"].map((h) => (
+                    <th key={h} scope="col" style={{ ...cell, fontWeight: 600 }}>
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((e) => (
+                  <tr key={e.id} style={{ borderTop: "1px solid var(--color-border, rgba(128,128,128,.25))" }}>
+                    <td style={{ ...cell, whiteSpace: "nowrap" }}>{when.format(e.at)}</td>
+                    <td style={cell}>{EVENT_TEXT[e.kind] ?? e.kind}</td>
+                    <td style={{ ...cell, overflowWrap: "anywhere", minWidth: 150 }}>{e.email}</td>
+                    <td style={{ ...cell, overflowWrap: "anywhere" }}>{e.actor}</td>
+                    <td style={{ ...cell, whiteSpace: "nowrap" }}>{e.origin}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </VStack>
+  );
+}

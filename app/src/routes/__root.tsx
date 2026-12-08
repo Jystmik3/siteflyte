@@ -11,8 +11,17 @@ import {
 // theme object is imported directly so no second copy of its CSS loads first.
 import { wddTheme } from "@/themes/wdd/wdd.js";
 import appCss from "@/client/styles/app.css?url";
+import { getMe } from "@/serverFunctions/accounts";
 
 export const Route = createRootRoute({
+  // Who is signed in, for the bar on every page. Signed out (the sign-in page): nobody.
+  loader: async () => {
+    try {
+      return await getMe();
+    } catch {
+      return { me: null };
+    }
+  },
   head: () => ({
     meta: [
       { charSet: "utf-8" },

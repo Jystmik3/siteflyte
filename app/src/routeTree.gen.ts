@@ -10,7 +10,9 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as GuideRouteImport } from './routes/guide'
+import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as ManageCodeRouteImport } from './routes/manage.$code'
 
 const IndexRoute = IndexRouteImport.update({
@@ -18,9 +20,19 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountsRoute = AccountsRouteImport.update({
+  id: '/accounts',
+  path: '/accounts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GuideRoute = GuideRouteImport.update({
   id: '/guide',
   path: '/guide',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManageCodeRoute = ManageCodeRouteImport.update({
@@ -31,31 +43,39 @@ const ManageCodeRoute = ManageCodeRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/guide': typeof GuideRoute
+  '/sign-in': typeof SignInRoute
   '/manage/$code': typeof ManageCodeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/guide': typeof GuideRoute
+  '/sign-in': typeof SignInRoute
   '/manage/$code': typeof ManageCodeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/accounts': typeof AccountsRoute
   '/guide': typeof GuideRoute
+  '/sign-in': typeof SignInRoute
   '/manage/$code': typeof ManageCodeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/guide' | '/manage/$code'
+  fullPaths: '/' | '/accounts' | '/guide' | '/sign-in' | '/manage/$code'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/guide' | '/manage/$code'
-  id: '__root__' | '/' | '/guide' | '/manage/$code'
+  to: '/' | '/accounts' | '/guide' | '/sign-in' | '/manage/$code'
+  id: '__root__' | '/' | '/accounts' | '/guide' | '/sign-in' | '/manage/$code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccountsRoute: typeof AccountsRoute
   GuideRoute: typeof GuideRoute
+  SignInRoute: typeof SignInRoute
   ManageCodeRoute: typeof ManageCodeRoute
 }
 
@@ -68,11 +88,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accounts': {
+      id: '/accounts'
+      path: '/accounts'
+      fullPath: '/accounts'
+      preLoaderRoute: typeof AccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/guide': {
       id: '/guide'
       path: '/guide'
       fullPath: '/guide'
       preLoaderRoute: typeof GuideRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manage/$code': {
@@ -87,7 +121,9 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccountsRoute: AccountsRoute,
   GuideRoute: GuideRoute,
+  SignInRoute: SignInRoute,
   ManageCodeRoute: ManageCodeRoute,
 }
 export const routeTree = rootRouteImport

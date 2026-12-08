@@ -87,11 +87,20 @@ function Guide() {
       <div className="space-y-10 text-sm leading-relaxed">
         <Section>
           <H2 n={1}>Getting in</H2>
-          {/* Rewritten when sign-in by emailed code is built. */}
           <p>
-            Signing in by emailed code is being built. Until then, this copy
-            opens only for its owner in local development, and clients open
-            their site with the share link you send them.
+            Accounts are for the owner and staff of this copy. To sign in,
+            enter your email address and you are sent a 6-digit code; there
+            is no password. The code works once, for 10 minutes. A sign-in
+            lasts 30 days on that device.
+          </p>
+          <p>
+            Your mailbox is the key to your account, so turn on two-step
+            sign-in for your email. The owner adds and removes people on the
+            Accounts page and can read the sign-in log there.
+          </p>
+          <p>
+            Clients never need an account: they open their site with the
+            share link you send them.
           </p>
         </Section>
 

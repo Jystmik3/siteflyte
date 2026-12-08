@@ -4,6 +4,9 @@
 //   staff   does site work: opens and manages every site.
 //   clients never have accounts: they open one site through a share link (src/server/data.ts).
 //
+// Who is signed in comes from src/server/session.ts. Account changes (src/server/accounts.ts)
+// are for owners only, enforced by ensureOwnerMiddleware (src/server/middleware.ts).
+//
 // The pilots and site_members tables from the earlier hosted version are left in the database
 // untouched and are no longer read.
 import { eq } from "drizzle-orm";

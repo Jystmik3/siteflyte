@@ -1,0 +1,115 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+import { isOwner } from "@/server/access";
+import {
+  invite,
+  listAccounts,
+  listEvents,
+  remove,
+  renewInvite,
+  setEnabled,
+  setRole,
+  signOutEverywhere,
+} from "@/server/accounts";
+import { inviteMail, mailerFor } from "@/server/email";
+import { ensureOwnerMiddleware } from "@/server/middleware";
+import { currentUser } from "@/server/session";
+import { allowEmail, coarseOrigin, logEvent, normalizeEmail } from "@/server/signin";
+
+function requestOrigin() {
+  const request = getRequest();
+  return {
+    site: new URL(request.url).origin,
+    origin: coarseOrigin(request.headers, (request as { cf?: { country?: unknown } }).cf?.country),
+  };
+}
+
+/** Who is signed in, for the bar at the top of every page. Null when nobody is. */
+export const getMe = createServerFn().handler(async () => {
+  const user = await currentUser(getRequest(), env);
+  return { me: user ? { email: user.email, owner: isOwner(user) } : null };
+});
+
+/** Emails an invite. Returns a note for the owner if the email could not be sent. */
+async function sendInvite(to: string, by: string): Promise<string | null> {
+  const { site, origin } = requestOrigin();
+  const now = Date.now();
+  const note = `The account is ready, but the invite email could not be sent. Tell ${to} to sign in at ${site}/sign-in with that address.`;
+  if (!(await allowEmail(env.DB, now))) return note;
+  try {
+    await mailerFor(env, { dev: import.meta.env.DEV === true })(inviteMail(to, site, env.ORG_NAME, by));
+    return null;
+  } catch (error) {
+    console.error("Invite email failed:", error instanceof Error ? error.message : "unknown error");
+    await logEvent(env.DB, { kind: "email_failed", email: to, actor: by, origin }, now);
+    return note;
+  }
+}
+
+/** The Accounts page: everyone with an account and the sign-in log. Owner only. */
+export const getAccounts = createServerFn()
+  .middleware([ensureOwnerMiddleware])
+  .handler(async ({ context: { user } }) => {
+    const now = Date.now();
+    return {
+      me: user.id,
+      now,
+      accounts: await listAccounts(env.DB, now),
+      events: await listEvents(env.DB),
+    };
+  });
+
+const id = z.object({ id: z.string().min(1).max(100) });
+const role = z.enum(["owner", "staff"]);
+
+export const inviteAccount = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(z.object({ email: z.string().max(254), name: z.string().trim().max(80).default(""), role }))
+  .handler(async ({ data, context: { user } }) => {
+    const email = normalizeEmail(data.email);
+    if (!email) throw new Error("That doesn't look like an email address.");
+    await invite(env.DB, user, { email, name: data.name, role: data.role }, requestOrigin().origin, Date.now());
+    return { note: await sendInvite(email, user.email) };
+  });
+
+export const resendInvite = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(id)
+  .handler(async ({ data, context: { user } }) => {
+    const account = await renewInvite(env.DB, user, data.id, requestOrigin().origin, Date.now());
+    return { note: await sendInvite(account.email, user.email) };
+  });
+
+export const setAccountRole = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(id.extend({ role }))
+  .handler(async ({ data, context: { user } }) => {
+    await setRole(env.DB, user, data.id, data.role, requestOrigin().origin, Date.now());
+    return { ok: true };
+  });
+
+export const setAccountEnabled = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(id.extend({ enabled: z.boolean() }))
+  .handler(async ({ data, context: { user } }) => {
+    await setEnabled(env.DB, user, data.id, data.enabled, requestOrigin().origin, Date.now());
+    return { ok: true };
+  });
+
+export const removeAccount = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(id)
+  .handler(async ({ data, context: { user } }) => {
+    await remove(env.DB, user, data.id, requestOrigin().origin, Date.now());
+    return { ok: true };
+  });
+
+export const signOutAccount = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(id)
+  .handler(async ({ data, context: { user } }) => {
+    await signOutEverywhere(env.DB, user, data.id, requestOrigin().origin, Date.now());
+    return { ok: true };
+  });

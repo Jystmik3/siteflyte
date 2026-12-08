@@ -26,11 +26,21 @@ export function isLocalHost(hostname: string): boolean {
   return LOCAL_HOSTS.has(h) || h.endsWith(".localhost");
 }
 
-const FORWARDING_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "cf-connecting-ip", "cf-ray"];
+const FORWARDING_HEADERS = ["forwarded", "x-forwarded-for", "x-real-ip", "cf-ray"];
 
-/** Whether a tunnel or proxy passed this request on (a direct local request has none of these). */
+/**
+ * Whether a tunnel or proxy passed this request on. The dev server itself adds two headers to
+ * every request, naming this computer: CF-Connecting-IP (a loopback address) and
+ * X-Forwarded-Host (the local address). Any other value in those, or any other forwarding
+ * header, means the request came from somewhere else.
+ */
 export function wasForwarded(headers: Headers): boolean {
-  return FORWARDING_HEADERS.some((name) => headers.has(name));
+  if (FORWARDING_HEADERS.some((name) => headers.has(name))) return true;
+  const ip = headers.get("cf-connecting-ip");
+  if (ip !== null && !["127.0.0.1", "::1"].includes(ip.trim())) return true;
+  const host = headers.get("x-forwarded-host");
+  if (host !== null && !isLocalHost(host.trim().replace(/:\d+$/, ""))) return true;
+  return false;
 }
 
 /** The development stand-in user, or null unless every condition above holds. */

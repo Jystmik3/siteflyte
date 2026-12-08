@@ -35,6 +35,16 @@ describe("devUser (the local sign-in stand-in)", () => {
     expect(wasForwarded(new Headers({ "x-forwarded-for": "203.0.113.5" }))).toBe(true);
     expect(wasForwarded(new Headers({ "cf-ray": "abc" }))).toBe(true);
     expect(wasForwarded(new Headers({ accept: "text/html" }))).toBe(false);
+    // The dev server adds these two itself, naming this computer: they are not a proxy.
+    expect(wasForwarded(new Headers({ "cf-connecting-ip": "127.0.0.1", "x-forwarded-host": "127.0.0.1:3001" }))).toBe(false);
+    expect(wasForwarded(new Headers({ "cf-connecting-ip": "::1", "x-forwarded-host": "localhost:3001" }))).toBe(false);
+    // Any other value in them is.
+    expect(wasForwarded(new Headers({ "cf-connecting-ip": "203.0.113.5" }))).toBe(true);
+    expect(wasForwarded(new Headers({ "cf-connecting-ip": "127.0.0.1, 203.0.113.5" }))).toBe(true);
+    expect(wasForwarded(new Headers({ "x-forwarded-host": "demo.example.com" }))).toBe(true);
+    expect(wasForwarded(new Headers({ "x-forwarded-host": "localhost.example.com:3001" }))).toBe(true);
+    expect(wasForwarded(new Headers({ "cf-connecting-ip": "127.0.0.1", forwarded: "for=203.0.113.5" }))).toBe(true);
+    expect(wasForwarded(new Headers({ "x-real-ip": "203.0.113.5" }))).toBe(true);
   });
 
   it("is off without an email", () => {

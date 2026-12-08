@@ -3,6 +3,7 @@
 // replace them. Secrets are never written here: set them with `wrangler secret put`.
 //   CONVERTER_KEY   signs the calls between the app and its flight converter (optional;
 //                   without it a flight upload fails with "The converter isn't set up yet.")
+//   RESEND_API_KEY  only when EMAIL_PROVIDER is "resend"
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "siteflyte",
@@ -25,7 +26,16 @@
   ],
   // Lowercase binding name on purpose: the code reads env.files.
   "r2_buckets": [{ "binding": "files", "bucket_name": "siteflyte-files" }],
+  // Sends sign-in codes through Cloudflare Email Service (the default EMAIL_PROVIDER). The
+  // domain of EMAIL_FROM must be set up for Email Sending in this Cloudflare account. A copy
+  // that uses Resend can remove this binding.
+  "send_email": [{ "name": "EMAIL" }],
   "vars": {
+    // Who sends sign-in emails: "cloudflare" or "resend".
+    "EMAIL_PROVIDER": "cloudflare",
+    // The address sign-in emails come from, for example "signin@yourdomain.com". Its domain
+    // must be set up for sending with the provider. Empty: nobody can be sent a code.
+    "EMAIL_FROM": "",
     // The name markups made by signed-in staff are signed with.
     "ORG_NAME": "SiteFlyte",
     // The flight converter's address (converter/worker). Empty: uploads say it isn't set up.

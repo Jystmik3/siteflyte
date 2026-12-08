@@ -31,12 +31,12 @@ export default {
 async function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
+  if (pathname === "/health") return Response.json({ ok: true });
   // Plain http is only for a local development address: the session cookie needs HTTPS.
   if (url.protocol === "http:" && !isLocalHost(url.hostname)) {
     url.protocol = "https:";
     return Response.redirect(url.toString(), 308);
   }
-  if (pathname === "/health") return Response.json({ ok: true });
   if (pathname === CLAIM_PATH) {
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
     return handleConverterClaim(request, env);

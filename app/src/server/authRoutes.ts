@@ -23,7 +23,8 @@ type Env = EmailEnv & { DB: D1Database };
 type After = (work: Promise<unknown>) => void;
 
 const BODY_LIMIT = 1024;
-const TOO_MANY = "Too many tries. Wait 15 minutes, then try again.";
+const TOO_MANY_REQUESTS = "Too many code requests for now. Try again later.";
+const TOO_MANY_TRIES = "Too many tries. Wait 15 minutes, then try again.";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -67,7 +68,7 @@ export async function handleAuth(
   if (!email) return json({ error: "Enter your email address." }, 400);
 
   if (url.pathname === "/auth/code") {
-    if (!(await allowCodeRequest(env.DB, email, address, now))) return json({ error: TOO_MANY }, 429);
+    if (!(await allowCodeRequest(env.DB, email, address, now))) return json({ error: TOO_MANY_REQUESTS }, 429);
     // Everything that depends on whether the email has an account happens after the answer
     // has gone out, so neither the answer nor how long it took gives that away.
     after(sendCode(env, email, url.origin, origin, now, opts.mailer));
@@ -75,7 +76,7 @@ export async function handleAuth(
   }
 
   // /auth/verify
-  if (!(await allowCodeTry(env.DB, address, now))) return json({ error: TOO_MANY }, 429);
+  if (!(await allowCodeTry(env.DB, address, now))) return json({ error: TOO_MANY_TRIES }, 429);
   const code = typeof input.code === "string" ? input.code.replace(/[\s-]/g, "") : "";
   const result = await verifyCode(env.DB, email, code, origin, now, (work) => {
     after(work.catch(() => {}));

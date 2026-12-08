@@ -110,8 +110,16 @@ function sameText(a: string, b: string): boolean {
 export function addressKey(headers: Headers): string {
   const ip = (headers.get("cf-connecting-ip") ?? "").trim().toLowerCase();
   if (!ip) return "local";
-  if (ip.includes(":")) return `${ip.split(":").slice(0, 4).join(":")}::/64`;
-  return ip.slice(0, 45);
+  if (!ip.includes(":")) return ip.slice(0, 45);
+  // Write the address out in full (the "::" shorthand stands for a run of zero groups), so
+  // two addresses in one /64 always give the same key.
+  const [head, tail = ""] = ip.split("::", 2);
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::")
+    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right]
+    : left;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 /** A coarse origin for the sign-in log: country and a shortened address, never the full one. */
@@ -129,7 +137,8 @@ export function coarseOrigin(headers: Headers, country: unknown): string {
 /**
  * Counts one more use of `key` and says whether it is still within every limit. Each window is
  * a fixed block of time; the count and the check are one statement, so parallel requests
- * cannot slip past together.
+ * cannot slip past together. Limits are checked in order and counting stops at the first one
+ * that refuses, so a request the short window turns away does not use up the long one.
  */
 export async function withinLimit(db: D1Database, key: string, limits: Limit[], now: number): Promise<boolean> {
   let ok = true;
@@ -145,7 +154,7 @@ export async function withinLimit(db: D1Database, key: string, limits: Limit[], 
       )
       .bind(`${key}|${windowMs}`, start)
       .first<{ count: number }>();
-    if (!row || row.count > max) ok = false;
+    if (!row || row.count > max) return false;
   }
   return ok;
 }

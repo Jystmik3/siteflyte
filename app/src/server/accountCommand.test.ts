@@ -63,6 +63,12 @@ describe("the account command", () => {
     await run(sqlFor.code("nobody@example.com", "135790", T0));
     expect((await db.prepare(`SELECT count(*) AS n FROM sign_in_codes`).first<{ n: number }>())!.n).toBe(0);
     expect(await verifyCode(db, "nobody@example.com", "135790", "", T0)).toBeNull();
+    await db
+      .prepare(`INSERT INTO users (id, email, role, state, invite_expires_at, enabled, created_by, created_at) VALUES ('late', 'late@example.com', 'staff', 'invited', ?, 1, 't', ?)`)
+      .bind(T0 - 1, T0)
+      .run();
+    await run(sqlFor.code("late@example.com", "135790", T0));
+    expect((await db.prepare(`SELECT count(*) AS n FROM sign_in_codes`).first<{ n: number }>())!.n).toBe(0);
   });
 
   it("changes an email address and signs that account out", async () => {

@@ -6,6 +6,8 @@
 //     within 7 days. An invite is tied to its email address and holds no secret.
 //   - An owner cannot switch off, remove or lower their own account, so a copy always keeps
 //     at least the owner who is making the change.
+//     The database statement itself also refuses to take away the last working owner (two
+//     owners acting on each other at the same moment).
 //   - Switching off or removing an account ends its sessions in the same step.
 import type { AppUser, Role } from "./session";
 import { INVITE_TTL, endAllSessions, logEvent } from "./signin";
@@ -71,6 +73,11 @@ export function changeProblem(actor: Pick<AppUser, "id">, target: { id: string }
   return "You can't lower your own level. Another owner can.";
 }
 
+/** True for every account except the last active, switched-on owner. Part of each risky statement. */
+const NOT_LAST_OWNER = `(role <> 'owner' OR enabled = 0 OR state <> 'active'
+  OR (SELECT count(*) FROM users WHERE role = 'owner' AND enabled = 1 AND state = 'active') > 1)`;
+const LAST_OWNER = "A copy needs at least one owner.";
+
 /** Adds a person as an invite. The caller sends the invite email. */
 export async function invite(
   db: D1Database,
@@ -107,7 +114,11 @@ export async function setRole(db: D1Database, actor: AppUser, id: string, role: 
   if (row.role === role) return;
   const problem = role === "staff" ? changeProblem(actor, row, "lower") : null;
   if (problem) throw new Error(problem);
-  await db.prepare(`UPDATE users SET role = ? WHERE id = ?`).bind(role, id).run();
+  const changed = await db
+    .prepare(`UPDATE users SET role = ? WHERE id = ? AND (? = 'owner' OR ${NOT_LAST_OWNER}) RETURNING id`)
+    .bind(role, id, role)
+    .first();
+  if (!changed) throw new Error(LAST_OWNER);
   await logEvent(db, { kind: "level_changed", email: row.email, actor: actor.email, origin }, now);
 }
 
@@ -118,7 +129,11 @@ export async function setEnabled(db: D1Database, actor: AppUser, id: string, ena
     const problem = changeProblem(actor, row, "off");
     if (problem) throw new Error(problem);
   }
-  await db.prepare(`UPDATE users SET enabled = ? WHERE id = ?`).bind(enabled ? 1 : 0, id).run();
+  const changed = await db
+    .prepare(`UPDATE users SET enabled = ? WHERE id = ? AND (? = 1 OR ${NOT_LAST_OWNER}) RETURNING id`)
+    .bind(enabled ? 1 : 0, id, enabled ? 1 : 0)
+    .first();
+  if (!changed) throw new Error(LAST_OWNER);
   if (!enabled) await endAllSessions(db, row);
   await logEvent(db, { kind: enabled ? "account_on" : "account_off", email: row.email, actor: actor.email, origin }, now);
 }
@@ -128,7 +143,8 @@ export async function remove(db: D1Database, actor: AppUser, id: string, origin:
   const row = await find(db, id);
   const problem = changeProblem(actor, row, "remove");
   if (problem) throw new Error(problem);
-  await db.prepare(`DELETE FROM users WHERE id = ?`).bind(id).run();
+  const removed = await db.prepare(`DELETE FROM users WHERE id = ? AND ${NOT_LAST_OWNER} RETURNING id`).bind(id).first();
+  if (!removed) throw new Error(LAST_OWNER);
   await endAllSessions(db, row);
   await logEvent(db, { kind: "account_removed", email: row.email, actor: actor.email, origin }, now);
 }

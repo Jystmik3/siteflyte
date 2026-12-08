@@ -14,7 +14,7 @@ import {
   signOutEverywhere,
 } from "@/server/accounts";
 import { inviteMail, mailerFor } from "@/server/email";
-import { ensureOwnerMiddleware } from "@/server/middleware";
+import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware";
 import { currentUser } from "@/server/session";
 import { allowEmail, coarseOrigin, logEvent, normalizeEmail } from "@/server/signin";
 
@@ -48,12 +48,14 @@ async function sendInvite(to: string, by: string): Promise<string | null> {
   }
 }
 
-/** The Accounts page: everyone with an account and the sign-in log. Owner only. */
+/** The Accounts page: everyone with an account and the sign-in log. Staff get nothing. */
 export const getAccounts = createServerFn()
-  .middleware([ensureOwnerMiddleware])
+  .middleware([ensureUserMiddleware])
   .handler(async ({ context: { user } }) => {
+    if (!isOwner(user)) return { allowed: false as const };
     const now = Date.now();
     return {
+      allowed: true as const,
       me: user.id,
       now,
       accounts: await listAccounts(env.DB, now),

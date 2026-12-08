@@ -26,19 +26,13 @@ import {
 } from "@/serverFunctions/accounts";
 
 export const Route = createFileRoute("/accounts")({
-  // Staff are refused by the server (403): the page then shows a plain note.
-  loader: async () => {
-    try {
-      return { allowed: true as const, ...(await getAccounts()) };
-    } catch {
-      return { allowed: false as const };
-    }
-  },
+  // Staff get `allowed: false` from the server and see a plain note.
+  loader: () => getAccounts(),
   head: () => ({ meta: [{ title: "Accounts · SiteFlyte" }] }),
   component: AccountsPage,
 });
 
-type Loaded = Awaited<ReturnType<typeof getAccounts>>;
+type Loaded = Extract<Awaited<ReturnType<typeof getAccounts>>, { allowed: true }>;
 type Account = Loaded["accounts"][number];
 
 // One fixed zone (a per-copy setting later) so the server render and the browser agree.

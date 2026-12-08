@@ -81,6 +81,10 @@ describe("small pieces", () => {
   it("keys limits on the caller's address and logs only a coarse origin", () => {
     expect(addressKey(new Headers({ "cf-connecting-ip": "203.0.113.77" }))).toBe("203.0.113.77");
     expect(addressKey(new Headers({ "cf-connecting-ip": "2001:db8:1:2:3:4:5:6" }))).toBe("2001:db8:1:2::/64");
+    // Shorthand and full forms of one /64 give one key.
+    for (const ip of ["2001:db8::1", "2001:db8::2", "2001:0db8:0:0:9:9:9:9", "2001:db8:0:0::5"])
+      expect(addressKey(new Headers({ "cf-connecting-ip": ip }))).toBe("2001:db8:0:0::/64");
+    expect(addressKey(new Headers({ "cf-connecting-ip": "::1" }))).toBe("0:0:0:0::/64");
     expect(addressKey(new Headers())).toBe("local");
     expect(coarseOrigin(new Headers({ "cf-connecting-ip": "203.0.113.77" }), "US")).toBe("US 203.0.113.x");
     expect(coarseOrigin(new Headers({ "cf-connecting-ip": "2001:db8:1:2:3:4:5:6" }), "DE")).toBe("DE 2001:db8:1::");
@@ -334,6 +338,16 @@ describe("limits", () => {
     for (let i = 0; i < 40; i++)
       if (await allowCodeRequest(db, OWNER, `10.0.${i}.1`, dayStart + i * 16 * MIN)) allowed++;
     expect(allowed).toBe(LIMITS.requestsPerEmail[1].max);
+  });
+
+  it("does not spend the day's allowance on requests the 15-minute limit refused", async () => {
+    const dayStart = Math.floor(T0 / DAY) * DAY;
+    for (let i = 0; i < 30; i++) await allowCodeRequest(db, OWNER, `10.0.${i}.1`, dayStart);
+    // Three were allowed; the other 27 must not count toward the 12 a day.
+    let allowed = 3;
+    for (let w = 1; w <= 3; w++)
+      for (let i = 0; i < 3; i++) if (await allowCodeRequest(db, OWNER, `10.9.${w}.${i}`, dayStart + w * 15 * MIN)) allowed++;
+    expect(allowed).toBe(12);
   });
 
   it("allows 10 code requests per network address per 15 minutes", async () => {

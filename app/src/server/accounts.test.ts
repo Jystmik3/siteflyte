@@ -105,6 +105,23 @@ describe("changing accounts", () => {
     expect((await listAccounts(db, T0))[0]).toMatchObject({ role: "owner", status: "active" });
   });
 
+  it("the database refuses to take away the last working owner, whoever asks", async () => {
+    // As if a second owner's request raced this one: the actor is not the target.
+    const other = { id: "ghost", email: "ghost@example.com", role: "owner" as const };
+    await expect(setRole(db, other, owner.id, "staff", "", T0)).rejects.toThrow(/at least one owner/);
+    await expect(setEnabled(db, other, owner.id, false, "", T0)).rejects.toThrow(/at least one owner/);
+    await expect(remove(db, other, owner.id, "", T0)).rejects.toThrow(/at least one owner/);
+    // With a second working owner it is allowed; an invited owner does not count as one.
+    const second = await invite(db, owner, { email: "two@example.com", name: "", role: "owner" }, "", T0);
+    await expect(remove(db, other, owner.id, "", T0)).rejects.toThrow(/at least one owner/);
+    await signIn("two@example.com");
+    await setRole(db, other, owner.id, "staff", "", T0);
+    await expect(setRole(db, other, second.id, "staff", "", T0)).rejects.toThrow(/at least one owner/);
+    // An invited owner can always be removed.
+    const third = await invite(db, owner, { email: "three@example.com", name: "", role: "owner" }, "", T0);
+    await remove(db, other, third.id, "", T0);
+  });
+
   it("fails plainly for an account that is gone", async () => {
     await expect(setEnabled(db, owner, "nope", false, "", T0)).rejects.toThrow(/no longer exists/);
   });

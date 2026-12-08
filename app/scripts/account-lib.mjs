@@ -53,13 +53,14 @@ export const sqlFor = {
         `DELETE FROM sign_in_codes WHERE email = ${q(email)} AND source = 'recovery';`,
         `INSERT INTO sign_in_codes (id, email, code_hash, source, created_at, expires_at)
            SELECT ${q(id)}, ${q(email)}, ${q(codeHash(id, email, code))}, 'recovery', ${now}, ${now + CODE_TTL}
-           WHERE EXISTS (SELECT 1 FROM users WHERE email = ${q(email)} AND enabled = 1);`,
+           WHERE EXISTS (SELECT 1 FROM users WHERE email = ${q(email)} AND enabled = 1
+             AND (state = 'active' OR invite_expires_at > ${now}));`,
         event("recovery_code_issued", email, now),
       ].join("\n"),
       done: [
         `One-time code for ${email}: ${code}`,
         `It works once, for 10 minutes. On the sign-in page, enter ${email}, choose "I already have a code", and enter it.`,
-        `(If ${email} has no switched-on account on this copy, the code does nothing.)`,
+        `(If ${email} has no switched-on account on this copy, or an invite that has run out, the code does nothing.)`,
         `This is recorded in the copy's sign-in log.`,
       ].join("\n"),
     };

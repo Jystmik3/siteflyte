@@ -15,6 +15,9 @@ import { getMe } from "@/serverFunctions/accounts";
 
 export const Route = createRootRoute({
   // Who is signed in, for the bar on every page. Signed out (the sign-in page): nobody.
+  // Kept for a minute, so moving between pages does not ask again each time. Signing in and
+  // out are full page loads, which always ask.
+  staleTime: 60_000,
   loader: async () => {
     try {
       return await getMe();

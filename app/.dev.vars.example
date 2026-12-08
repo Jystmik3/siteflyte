@@ -1,6 +1,18 @@
 # Copy to .dev.vars for local development. Never commit .dev.vars.
-# Local stand-in for sign-in (until real sign-in lands): the person every local request is
-# signed in as. It only works in `pnpm dev` on localhost; a built or deployed copy ignores it.
-DEV_SIGN_IN_EMAIL=you@example.com
+
+# Signing in locally. Leave everything below unset and sign-in works as on a real copy, except
+# that no email is sent: the message with the code is printed in the `pnpm dev` terminal.
+# Create your local owner first:  pnpm account owner you@example.com --local
+
+# Shortcut: skip sign-in and be this (made-up) owner on every local request. It only works in
+# `pnpm dev` on localhost; a built or deployed copy ignores it.
+# DEV_SIGN_IN_EMAIL=you@example.com
+
+# To send real email from local development, set a sender address (see the README, "Email").
+# With EMAIL_FROM unset, codes are printed instead.
+# EMAIL_PROVIDER=resend
+# EMAIL_FROM=signin@yourdomain.com
+# RESEND_API_KEY=
+
 # Optional: the key shared with a converter you run.
 # CONVERTER_KEY=

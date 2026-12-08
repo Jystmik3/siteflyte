@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+# Local stand-in for sign-in (until real sign-in lands): the person every local request is
+# signed in as. It only works in `pnpm dev` on localhost; a built or deployed copy ignores it.
+DEV_SIGN_IN_EMAIL=you@example.com
+# Optional: the key shared with a converter you run.
+# CONVERTER_KEY=

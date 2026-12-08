@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SiteFlyte</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <strong>SiteFlyte</strong><span class="sep">|</span><span id="site-name">…</span><span class="sep">—</span><span id="flight">…</span>
+    <span class="sep">|</span><span>2D ·</span> <a id="to-3d" href="./3d.html" style="color:var(--accent)">3D</a>
+  </header>
+  <nav id="timeline" class="timeline" aria-label="Flight dates"></nav>
+  <aside class="panel">
+    <h2>Layers</h2>
+    <label><input type="checkbox" id="lyr-ortho" checked /> Orthomosaic</label>
+    <label><input type="checkbox" id="lyr-dsm" /> DSM (elevation)</label>
+    <label hidden><input type="checkbox" id="lyr-panos" checked /> 360° panoramas<span id="pano-count"></span></label>
+    <label hidden><input type="checkbox" id="lyr-photos" checked /> Drone photos<span id="photo-count"></span></label>
+    <label hidden><input type="checkbox" id="lyr-videos" checked /> Drone videos<span id="video-count"></span></label>
+    <div id="plans" hidden>
+      <h2>Plans</h2>
+      <div id="plan-list"></div>
+    </div>
+    <label for="basemap" style="padding-bottom:0">Basemap</label>
+    <select id="basemap" class="basemap">
+      <option value="streets" selected>Streets (OpenStreetMap)</option>
+      <option value="satellite">Satellite (USGS)</option>
+      <option value="topo">Topographic (USGS)</option>
+      <option value="none">None</option>
+    </select>
+    <div id="change-wrap" hidden>
+      <label><input type="checkbox" id="lyr-change" /> Elevation change (2 − 1)</label>
+      <div id="change-legend" class="legend" hidden>
+        <div class="legend-bar"></div>
+        <div class="legend-ticks"><span id="change-min">−5 ft</span><span>lower · 0 · higher</span><span id="change-max">+5 ft</span></div>
+        <label>Color range <select id="change-scale">
+          <option value="1">± 1 ft</option><option value="2">± 2 ft</option><option value="5" selected>± 5 ft</option>
+          <option value="10">± 10 ft</option><option value="20">± 20 ft</option></select></label>
+        <div class="legend-note">Changes under 0.25 ft are not colored. Red: lower on date 2 (removed). Blue: higher (added).</div>
+      </div>
+    </div>
+    <section id="compare"></section>
+    <h2>Measure</h2>
+    <div class="tools">
+      <button data-tool="none" class="on">Pan</button>
+      <button data-tool="LineString">Distance</button>
+      <button data-tool="Polygon">Area</button>
+      <button data-tool="Volume">Volume</button>
+      <button id="clear">Clear</button>
+    </div>
+    <div id="vol-opts" class="volopts" hidden>
+      <label>Base surface
+        <select id="vol-base">
+          <option value="triangulated" selected>Triangulated (vertices)</option>
+          <option value="plane">Best-fit plane</option>
+          <option value="lowest">Lowest vertex</option>
+          <option value="highest">Highest vertex</option>
+          <option value="average">Average of vertices</option>
+          <option value="custom">Custom elevation</option>
+        </select>
+      </label>
+      <label id="vol-custom-wrap" hidden>Elevation (ft) <input id="vol-custom" type="number" step="0.01" /></label>
+      <label><input type="checkbox" id="vol-full" /> Force full resolution (large areas)</label>
+    </div>
+    <p id="measure-hint" class="hint"></p>
+    <ol id="measure-list" class="measure-list" hidden></ol>
+    <div id="result" class="result">Pick a tool, click points, double-click to finish.</div>
+    <section id="handover" hidden></section>
+    <h2>Status</h2>
+    <div id="status" class="result">Loading…</div>
+  </aside>
+  <main id="map"></main>
+  <aside id="details" class="details" aria-label="Measurement details" hidden>
+    <div class="details-head">
+      <h2 id="d-title">Measurement</h2>
+      <button id="d-close" class="d-close" aria-label="Close details" title="Close">×</button>
+    </div>
+    <p id="d-empty" class="d-empty" hidden></p>
+    <div id="d-body" class="d-body">
+    <div id="d-edit">
+      <label for="d-name">Name</label>
+      <input id="d-name" maxlength="80" placeholder="e.g. Stockpile A, north curb line" autocomplete="off" />
+      <label for="d-desc">Description</label>
+      <textarea id="d-desc" rows="6" maxlength="2000" placeholder="Notes for the team"></textarea>
+    </div>
+    <div id="d-read" hidden>
+      <div id="d-read-name" class="d-read-name"></div>
+      <div id="d-read-desc" class="d-read-desc"></div>
+    </div>
+    <div id="d-style">
+      <label id="d-colors-label">Color</label>
+      <div id="d-colors" class="d-colors" role="radiogroup" aria-labelledby="d-colors-label"></div>
+      <label for="d-opacity">Opacity <span id="d-opacity-val" class="d-opacity-val"></span></label>
+      <input id="d-opacity" class="d-opacity" type="range" min="10" max="100" step="5" />
+    </div>
+    <div id="d-status" class="d-status" aria-live="polite"></div>
+    <h3>Measurement</h3>
+    <div id="d-detail" class="result"></div>
+    <button id="d-profile" class="d-profile" hidden>Elevation profile</button>
+    <p id="d-meta" class="d-meta"></p>
+    <button id="d-delete" class="d-delete">Delete</button>
+    </div>
+  </aside>
+  <button id="details-handle" class="details-handle" aria-controls="details"></button>
+  <section id="profile" class="profile" aria-label="Elevation profile" hidden></section>
+  <div id="plan-edit" class="plan-edit" role="toolbar" aria-label="Place the plan" hidden>
+    <strong id="plan-edit-name">Plan</strong>
+    <span id="plan-edit-hint" class="plan-edit-hint">Drag to move · corner to scale · round handle to rotate (Shift: 15° steps)</span>
+    <label>Rotation <input id="plan-rot" type="number" step="0.1" inputmode="decimal" />°</label>
+    <label>Width <input id="plan-width" type="number" step="1" min="1" inputmode="decimal" /> ft</label>
+    <label title="Fit only rotation and position: use when the width (the plan's scale) is known"><input id="plan-keep-width" type="checkbox" /> Keep width</label>
+    <button id="plan-match" class="plan-btn" aria-pressed="false">Match points</button>
+    <button id="plan-cancel" class="plan-btn">Cancel</button>
+    <button id="plan-save" class="plan-btn primary">Save placement</button>
+    <div id="plan-pairs" class="plan-pairs" hidden></div>
+  </div>
+  <section id="vid" class="vid" aria-labelledby="vid-title" hidden>
+    <div class="vid-head">
+      <div class="pano-titles"><h2 id="vid-title">Video</h2><span id="vid-meta"></span></div>
+      <button id="vid-close" class="pano-close" aria-label="Close the video" title="Close (Esc)">×</button>
+    </div>
+    <video id="vid-player" controls playsinline preload="metadata"></video>
+    <p class="vid-hint">The gold marker follows the drone. Click the path to jump there.</p>
+  </section>
+  <div id="pano" class="pano" role="dialog" aria-modal="true" aria-labelledby="pano-title" hidden>
+    <div class="pano-head">
+      <div class="pano-titles"><h2 id="pano-title">Panorama</h2><span id="pano-meta"></span></div>
+      <button id="pano-close" class="pano-close" aria-label="Close" title="Close (Esc)">×</button>
+    </div>
+    <div id="pano-view" class="pano-view"></div>
+  </div>
+  <footer class="statusbar">
+    <span id="crs-text"></span>
+    <span id="coords">—</span>
+  </footer>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

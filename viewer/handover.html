@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Deliverable handover · SiteFlyte</title>
+  <style>
+    html, body { margin: 0; background: #eef0f3; }
+    .ho-bar { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 10px; font: 14px system-ui, sans-serif; }
+    .ho-bar button { background: #C62828; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+    .ho-bar a { color: #1E5BD8; }
+    .ho-page { background: #fff; max-width: 8.5in; margin: 0 auto 24px; padding: 0.6in; box-shadow: 0 1px 6px rgba(0,0,0,.15); }
+    .ho-error { font: 14px system-ui, sans-serif; text-align: center; padding: 40px; }
+    @media print { html, body { background: #fff; } .ho-bar { display: none; } .ho-page { box-shadow: none; margin: 0; padding: 0; max-width: none; } }
+  </style>
+</head>
+<body>
+  <div class="ho-bar"><button id="print" type="button">Print or save as PDF</button><a id="back" href="./map.html">Back to the map</a></div>
+  <div id="sheet" class="ho-page"></div>
+  <script type="module" src="./handover-page.js"></script>
+</body>
+</html>

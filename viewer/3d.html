@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>3D · SiteFlyte</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <strong>SiteFlyte</strong><span class="sep">|</span><span id="site-name">…</span><span class="sep">—</span><span id="flight">…</span>
+    <span class="sep">|</span><a id="to-2d" href="./map.html" style="color:var(--accent)">2D</a> <span>· 3D</span>
+  </header>
+  <nav id="timeline" class="timeline" aria-label="Flight dates"></nav>
+  <aside class="panel">
+    <h2>Layers</h2>
+    <label><input type="checkbox" id="lyr-pc" checked /> Point cloud</label>
+    <label><input type="checkbox" id="lyr-mesh" /> Textured mesh</label>
+    <section id="compare"></section>
+    <h2>Point size</h2>
+    <input type="range" id="pt-size" min="1" max="6" step="1" value="2" />
+    <h2>Measure</h2>
+    <div class="tools">
+      <button data-tool="none" class="on">Pan</button>
+      <button data-tool="Point">Point</button>
+      <button data-tool="Distance">Distance</button>
+      <button data-tool="Area">Area</button>
+      <button data-tool="Volume">Volume</button>
+      <button id="clear">Clear</button>
+    </div>
+    <div id="vol-opts" class="volopts" hidden>
+      <label>Base surface
+        <select id="vol-base">
+          <option value="triangulated" selected>Triangulated (vertices)</option>
+          <option value="plane">Best-fit plane</option>
+          <option value="lowest">Lowest vertex</option>
+          <option value="highest">Highest vertex</option>
+          <option value="average">Average of vertices</option>
+          <option value="custom">Custom elevation</option>
+        </select>
+      </label>
+      <label id="vol-custom-wrap" hidden>Elevation (ft) <input id="vol-custom" type="number" step="0.01" /></label>
+      <label><input type="checkbox" id="vol-full" /> Force full resolution (large areas)</label>
+    </div>
+    <p id="measure-hint" class="hint"></p>
+    <ol id="measure-list" class="measure-list" hidden></ol>
+    <div id="result" class="result">Pick a tool, click points on the point cloud, double-click to finish.</div>
+    <section id="handover" hidden></section>
+    <h2>Status</h2>
+    <div id="status" class="result">Loading…</div>
+  </aside>
+  <div id="view"></div>
+  <aside id="details" class="details" aria-label="Measurement details" hidden>
+    <div class="details-head">
+      <h2 id="d-title">Measurement</h2>
+      <button id="d-close" class="d-close" aria-label="Close details" title="Close">×</button>
+    </div>
+    <p id="d-empty" class="d-empty" hidden></p>
+    <div id="d-body" class="d-body">
+    <div id="d-edit">
+      <label for="d-name">Name</label>
+      <input id="d-name" maxlength="80" placeholder="e.g. Stockpile A, north curb line" autocomplete="off" />
+      <label for="d-desc">Description</label>
+      <textarea id="d-desc" rows="6" maxlength="2000" placeholder="Notes for the team"></textarea>
+    </div>
+    <div id="d-read" hidden>
+      <div id="d-read-name" class="d-read-name"></div>
+      <div id="d-read-desc" class="d-read-desc"></div>
+    </div>
+    <div id="d-style">
+      <label id="d-colors-label">Color</label>
+      <div id="d-colors" class="d-colors" role="radiogroup" aria-labelledby="d-colors-label"></div>
+      <label for="d-opacity">Opacity <span id="d-opacity-val" class="d-opacity-val"></span></label>
+      <input id="d-opacity" class="d-opacity" type="range" min="10" max="100" step="5" />
+    </div>
+    <div id="d-status" class="d-status" aria-live="polite"></div>
+    <h3>Measurement</h3>
+    <div id="d-detail" class="result"></div>
+    <button id="d-profile" class="d-profile" hidden>Elevation profile</button>
+    <p id="d-meta" class="d-meta"></p>
+    <button id="d-delete" class="d-delete">Delete</button>
+    </div>
+  </aside>
+  <button id="details-handle" class="details-handle" aria-controls="details"></button>
+  <section id="profile" class="profile" aria-label="Elevation profile" hidden></section>
+  <footer class="statusbar">
+    <span id="crs-text"></span><span id="info">—</span>
+  </footer>
+  <script type="module" src="./main3d.js"></script>
+</body>
+</html>

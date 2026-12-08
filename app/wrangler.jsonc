@@ -1,0 +1,36 @@
+// The SiteFlyte app: one Cloudflare Worker with a D1 database (DB) and an R2 bucket (files).
+// Names and ids below are placeholders for a new copy; the install steps in the README
+// replace them. Secrets are never written here: set them with `wrangler secret put`.
+//   CONVERTER_KEY   signs the calls between the app and its flight converter (optional;
+//                   without it a flight upload fails with "The converter isn't set up yet.")
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "siteflyte",
+  "main": "src/entry.worker.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Note: request logs include addresses, and a share link's token is part of its address.
+  "observability": { "enabled": true },
+  // Answer only on the copy's own domain.
+  "workers_dev": false,
+  "preview_urls": false,
+  "upload_source_maps": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "siteflyte",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  // Lowercase binding name on purpose: the code reads env.files.
+  "r2_buckets": [{ "binding": "files", "bucket_name": "siteflyte-files" }],
+  "vars": {
+    // The name markups made by signed-in staff are signed with.
+    "ORG_NAME": "SiteFlyte",
+    // The flight converter's address (converter/worker). Empty: uploads say it isn't set up.
+    "CONVERTER_URL": ""
+  }
+  // A custom domain is added per copy, for example:
+  // "routes": [{ "pattern": "yourname.siteflyte.app", "custom_domain": true }]
+}

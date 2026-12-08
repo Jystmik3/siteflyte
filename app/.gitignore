@@ -1,0 +1,19 @@
+node_modules
+.DS_Store
+
+# build output, generated types and local dev state
+dist/
+.wrangler/
+worker-configuration.d.ts
+.output/
+.tanstack/
+
+# local secrets, never committed
+.dev.vars*
+!.dev.vars.example
+.env
+.env.local
+.env.production
+
+# the built viewer (from ../viewer, `npm run build:portal`): it can carry a basemap key
+public/viewer/

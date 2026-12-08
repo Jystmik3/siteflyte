@@ -1,0 +1,820 @@
+import { useRouter } from "@tanstack/react-router";
+import { Heading, Text } from "@astryxdesign/core/Text";
+import { FolderOpen, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/client/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/client/components/ui/dialog";
+import { Input } from "@/client/components/ui/input";
+import { Spinner } from "@/client/components/ui/spinner";
+import {
+  classifyExports,
+  formatGB,
+  formatSize,
+  mapSources,
+  PART_SIZE,
+  partBytes,
+  planResume,
+  type Classified,
+  type JobView,
+  type Role,
+} from "@/client/lib/flightFiles";
+
+/*
+ * Manage page: flights. Pick a photogrammetry export folder (or its files); the browser finds the
+ * orthomosaic, DSM, point cloud and mesh, uploads them in 50 MiB parts that can resume after a
+ * stop, then asks the converter to build the web version (src/server/flights.ts). Admin only.
+ */
+
+type Flight = { dir: string; date: string; label: string; layers: string[] };
+type Picked = { files: File[]; found: Classified };
+type Plan = { fileIndex: number; parts: number[] }[];
+
+const RETRIES = 3;
+const POLL_MS = 10_000;
+const ROLE_NAME: Record<Role, string> = {
+  ortho: "Orthomosaic",
+  dsm: "Elevation model (DSM)",
+  pointcloud: "Point cloud",
+  mesh: "3D mesh",
+};
+const STEP_NAME = {
+  check: "Check the files",
+  ortho: "Orthomosaic",
+  dsm: "Elevation model",
+  pointcloud: "Point cloud",
+  mesh: "3D mesh",
+  publish: "Publish",
+} as const;
+const STEP_STATE = {
+  pending: "Waiting",
+  running: "Working",
+  done: "Done",
+  skipped: "Skipped",
+  failed: "Failed",
+} as const;
+
+class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+class Canceled extends Error {}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+/** "Nov 17" from a yyyymmdd folder name. */
+const shortDate = (dir: string) =>
+  `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}`;
+
+async function api<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      cache: "no-store",
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new HttpError("Couldn't reach the server. Check the connection.");
+  }
+  if (!res.ok)
+    throw new HttpError(
+      (await res.text()).slice(0, 300) || `Failed (${res.status})`,
+      res.status,
+    );
+  return (await res.json()) as T;
+}
+
+const retryable = (e: unknown) =>
+  e instanceof HttpError &&
+  (e.status === undefined ||
+    e.status >= 500 ||
+    e.status === 408 ||
+    e.status === 429);
+
+const message = (e: unknown) =>
+  e instanceof Error ? e.message : "That didn't work.";
+
+export function FlightsSection({
+  code,
+  flights,
+}: {
+  code: string;
+  flights: Flight[];
+}) {
+  const router = useRouter();
+  const base = `/data/${code.toLowerCase()}/flights`;
+  const [jobs, setJobs] = useState<JobView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [date, setDate] = useState("");
+  const [label, setLabel] = useState("");
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [deleting, setDeleting] = useState<Flight | null>(null);
+  const [active, setActive] = useState<{ id: string; dir: string } | null>(
+    null,
+  );
+  const [progress, setProgress] = useState<{ sent: number; total: number }>({
+    sent: 0,
+    total: 0,
+  });
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(
+    null,
+  );
+  const [jobErrors, setJobErrors] = useState<Record<string, string>>({});
+  const [working, setWorking] = useState<string | null>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const pickFor = useRef<string | null>(null);
+  const sources = useRef<Map<string, Map<number, File>>>(new Map());
+  const canceled = useRef(false);
+  const xhr = useRef<XMLHttpRequest | null>(null);
+  const converting = useRef<Set<string>>(new Set());
+  const busy = active !== null;
+
+  const load = useCallback(async () => {
+    try {
+      const { jobs: list } = await api<{ jobs: JobView[] }>(`${base}/jobs`);
+      setJobs(list);
+      // A conversion that just finished: the flight list on this page has changed.
+      const now = new Set(
+        list.filter((j) => j.state === "converting").map((j) => j.id),
+      );
+      const finished = [...converting.current].some(
+        (id) => list.find((j) => j.id === id)?.state === "done",
+      );
+      converting.current = now;
+      if (finished) await router.invalidate();
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [base, router]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+  // Conversion steps change while the page is open; look every 10 seconds.
+  useEffect(() => {
+    if (busy) return;
+    const t = setInterval(() => void load(), POLL_MS);
+    return () => clearInterval(t);
+  }, [load, busy]);
+
+  function put(url: string, blob: Blob, sent: (n: number) => void) {
+    return new Promise<void>((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      xhr.current = x;
+      x.open("PUT", url);
+      x.setRequestHeader("content-type", "application/octet-stream");
+      x.upload.onprogress = (e) => sent(e.loaded);
+      x.onload = () =>
+        x.status >= 200 && x.status < 300
+          ? resolve()
+          : reject(
+              new HttpError(
+                x.responseText.slice(0, 300) || `Upload failed (${x.status})`,
+                x.status,
+              ),
+            );
+      x.onerror = () => reject(new HttpError("Upload failed: network error."));
+      x.onabort = () => reject(new Canceled());
+      x.send(blob);
+    });
+  }
+
+  /** One request, tried again up to 3 times when it failed for a reason that may pass. */
+  async function withRetry<T>(work: () => Promise<T>): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      if (canceled.current) throw new Canceled();
+      try {
+        return await work();
+      } catch (e) {
+        if (e instanceof Canceled || !retryable(e) || tries >= RETRIES) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** tries));
+      }
+    }
+  }
+
+  /** Sends the parts in `todo`, completes each file, then starts the conversion. */
+  async function runUpload(job: JobView, plan: Plan) {
+    const source = sources.current.get(job.id);
+    if (!source) return;
+    canceled.current = false;
+    setError(null);
+    setFailed(null);
+    setActive({ id: job.id, dir: job.dir });
+    const total = job.files.reduce((s, f) => s + f.size, 0);
+    let before = job.files.reduce(
+      (s, f, i) =>
+        s +
+        (f.done
+          ? f.size
+          : (job.partsDone[i] ?? []).reduce(
+              (t, n) => t + partBytes(f.size, n),
+              0,
+            )),
+      0,
+    );
+    setProgress({ sent: before, total });
+    try {
+      for (const { fileIndex, parts } of plan) {
+        const meta = job.files[fileIndex];
+        const file = source.get(fileIndex);
+        if (!file) throw new Error(`${meta.name} isn't picked.`);
+        for (const n of parts) {
+          const from = (n - 1) * PART_SIZE;
+          const blob = file.slice(from, from + partBytes(meta.size, n));
+          await withRetry(() =>
+            put(
+              `${base}/jobs/${job.id}/files/${fileIndex}/parts/${n}`,
+              blob,
+              (sent) => setProgress({ sent: before + sent, total }),
+            ),
+          );
+          before += blob.size;
+          setProgress({ sent: before, total });
+        }
+        await withRetry(() =>
+          api<JobView>(
+            `${base}/jobs/${job.id}/files/${fileIndex}/complete`,
+            "POST",
+          ),
+        );
+      }
+      if (canceled.current) throw new Canceled();
+      await api<JobView>(`${base}/jobs/${job.id}/start`, "POST");
+      sources.current.delete(job.id);
+    } catch (e) {
+      if (e instanceof Canceled) {
+        sources.current.delete(job.id);
+        await api(`${base}/jobs/${job.id}`, "DELETE").catch(() => {});
+      } else {
+        setFailed({ id: job.id, message: message(e) });
+      }
+    }
+    setActive(null);
+    await load();
+  }
+
+  /** After a failed part: look at what the server has, send the rest. */
+  async function retryUpload(id: string) {
+    try {
+      const job = await api<JobView>(`${base}/jobs/${id}`);
+      const plan = planResume(job, job.files);
+      if (job.state !== "uploading" || !plan.ok) {
+        setFailed(null);
+        await load();
+        return;
+      }
+      await runUpload(job, plan.todo);
+    } catch (e) {
+      setFailed({ id, message: message(e) });
+    }
+  }
+
+  function cancelUpload() {
+    canceled.current = true;
+    xhr.current?.abort();
+  }
+
+  function readPicked(list: FileList | null): Picked | null {
+    if (!list || list.length === 0) return null;
+    const all = Array.from(list);
+    const found = classifyExports(
+      all.map((f) => ({
+        name: f.name,
+        size: f.size,
+        path: f.webkitRelativePath || f.name,
+      })),
+    );
+    return { files: all, found };
+  }
+
+  function onPicked(list: FileList | null) {
+    const target = pickFor.current;
+    const p = readPicked(list);
+    for (const el of [folder.current, files.current]) if (el) el.value = "";
+    if (!p) return;
+    if (target === null) {
+      setError(null);
+      setPicked(p);
+      setDate(p.found.date ?? "");
+      setLabel("");
+      return;
+    }
+    const job = jobs?.find((j) => j.id === target);
+    if (!job) return;
+    const refuse = (text: string) =>
+      setJobErrors((m) => ({ ...m, [target]: text }));
+    if (p.found.error) return refuse(p.found.error);
+    const plan = planResume(job, p.found.inputs);
+    if (!plan.ok) return refuse(plan.error);
+    setJobErrors((m) => ({ ...m, [target]: "" }));
+    sources.current.set(job.id, mapSources(job.files, p.found.inputs, p.files));
+    void runUpload(job, plan.todo);
+  }
+
+  function pick(kind: "folder" | "files", job: string | null) {
+    pickFor.current = job;
+    (kind === "folder" ? folder : files).current?.click();
+  }
+
+  const dir = date.replace(/-/g, "");
+  const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const existing = dateOk ? flights.find((f) => f.dir === dir) : undefined;
+
+  async function startNew() {
+    if (!picked || picked.found.error || !dateOk) return;
+    setConfirmReplace(false);
+    setError(null);
+    try {
+      const job = await api<JobView>(`${base}/jobs`, "POST", {
+        dir,
+        label: label.trim(),
+        replace: !!existing,
+        files: picked.found.inputs.map(({ role, name, size }) => ({
+          role,
+          name,
+          size,
+        })),
+      });
+      sources.current.set(
+        job.id,
+        mapSources(job.files, picked.found.inputs, picked.files),
+      );
+      setPicked(null);
+      const plan = planResume(job, job.files);
+      if (plan.ok) await runUpload(job, plan.todo);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  async function act(id: string, work: () => Promise<unknown>) {
+    setWorking(id);
+    setJobErrors((m) => ({ ...m, [id]: "" }));
+    try {
+      await work();
+    } catch (e) {
+      setJobErrors((m) => ({ ...m, [id]: message(e) }));
+    }
+    setWorking(null);
+    await load();
+  }
+
+  async function deleteFlight() {
+    if (!deleting) return;
+    const f = deleting;
+    setDeleting(null);
+    setError(null);
+    try {
+      await api(`${base}/${f.dir}`, "DELETE");
+      await router.invalidate();
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  const mine = active?.id ?? failed?.id ?? null;
+  const unfinished = (jobs ?? []).filter(
+    (j) => j.state === "uploading" && j.id !== mine,
+  );
+  const others = (jobs ?? []).filter((j) => j.state !== "uploading");
+  const activeJob = jobs?.find((j) => j.id === mine);
+  const pct = progress.total
+    ? Math.min(100, Math.floor((progress.sent / progress.total) * 100))
+    : 0;
+
+  return (
+    <section className="space-y-3">
+      <Heading level={2}>Flights</Heading>
+      <Text type="supporting" color="secondary">
+        Upload the export folder from your photogrammetry software. The
+        orthomosaic, elevation model (DSM), point cloud and 3D mesh are found by
+        their names and converted
+        for the web; clients see the flight when it is done. Uploading a date
+        that already has a flight replaces it.
+      </Text>
+      {error && <p className="text-destructive">{error}</p>}
+
+      <ul className="divide-y divide-border rounded-lg border border-border">
+        {flights.length === 0 && (
+          <li className="px-3 py-2 text-muted-foreground">None yet</li>
+        )}
+        {flights.map((f) => (
+          <li key={f.dir} className="flex items-center gap-3 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <span className="font-medium">{f.date}</span>
+              {f.label && <span> · {f.label}</span>}
+              <span className="text-muted-foreground">
+                {" "}
+                · {f.layers.join(", ")}
+              </span>
+            </div>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Delete the ${shortDate(f.dir)} flight`}
+              onClick={() => setDeleting(f)}
+            >
+              <Trash2 />
+            </Button>
+          </li>
+        ))}
+      </ul>
+
+      {(active || failed) && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <p className="font-medium">
+            {active || activeJob
+              ? `${shortDate((active?.dir ?? activeJob?.dir)!)} flight`
+              : "Upload"}
+            {failed ? " · Stopped" : " · Uploading"}
+          </p>
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            className="h-2 overflow-hidden rounded-full bg-muted"
+          >
+            <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {formatSize(progress.sent)} of {formatSize(progress.total)} ({pct}%)
+            {!failed && ". Keep this page open until it finishes."}
+          </p>
+          {failed && <p className="text-destructive">{failed.message}</p>}
+          <div className="flex gap-2">
+            {failed ? (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void retryUpload(failed.id)}
+              >
+                Retry
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                failed
+                  ? void act(failed.id, async () => {
+                      await api(`${base}/jobs/${failed.id}`, "DELETE");
+                      sources.current.delete(failed.id);
+                      setFailed(null);
+                    })
+                  : cancelUpload()
+              }
+            >
+              Cancel upload
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {unfinished.map((j) => (
+        <div
+          key={j.id}
+          className="space-y-2 rounded-lg border border-border p-3"
+        >
+          <p className="font-medium">
+            {shortDate(j.dir)} flight · Upload not finished
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {j.files.filter((f) => f.done).length} of {j.files.length} files
+            uploaded ({formatSize(j.files.reduce((s, f) => s + f.size, 0))} in
+            all).
+          </p>
+          {jobErrors[j.id] && (
+            <p className="text-destructive">{jobErrors[j.id]}</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => pick("folder", j.id)}
+            >
+              <FolderOpen /> Pick the same files to continue
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => pick("files", j.id)}
+            >
+              Choose files instead
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || working === j.id}
+              onClick={() =>
+                void act(j.id, () => api(`${base}/jobs/${j.id}`, "DELETE"))
+              }
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ))}
+
+      {others.map((j) => (
+        <JobCard
+          key={j.id}
+          job={j}
+          error={jobErrors[j.id]}
+          working={working === j.id}
+          onRetry={() =>
+            void act(j.id, () => api(`${base}/jobs/${j.id}/retry`, "POST"))
+          }
+          onDismiss={() =>
+            void act(j.id, () => api(`${base}/jobs/${j.id}`, "DELETE"))
+          }
+        />
+      ))}
+
+      <input
+        ref={folder}
+        type="file"
+        hidden
+        multiple
+        {...({ webkitdirectory: "" } as Record<string, string>)}
+        onChange={(e) => onPicked(e.target.files)}
+      />
+      <input
+        ref={files}
+        type="file"
+        hidden
+        multiple
+        onChange={(e) => onPicked(e.target.files)}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" disabled={busy} onClick={() => pick("folder", null)}>
+          <FolderOpen /> Pick the export folder
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => pick("files", null)}
+        >
+          Pick files
+        </Button>
+        {busy && <Spinner className="text-muted-foreground" />}
+      </div>
+
+      {picked && !busy && (
+        <div className="space-y-3 rounded-lg border border-border p-3">
+          <p className="font-medium">
+            {picked.found.inputs.length > 0
+              ? `Found ${picked.found.inputs.length} files (${formatGB(picked.found.totalBytes)})`
+              : "Nothing to upload in that pick"}
+          </p>
+          <ul className="space-y-0.5 text-xs">
+            {(["ortho", "dsm", "pointcloud"] as const).map((r) => {
+              const f = picked.found.inputs.find((i) => i.role === r);
+              return (
+                <li key={r} className={f ? "" : "text-muted-foreground"}>
+                  {ROLE_NAME[r]}:{" "}
+                  {f ? `${f.name} (${formatSize(f.size)})` : "not found"}
+                </li>
+              );
+            })}
+            <li
+              className={
+                picked.found.missing.includes("mesh")
+                  ? "text-muted-foreground"
+                  : ""
+              }
+            >
+              {ROLE_NAME.mesh}:{" "}
+              {picked.found.missing.includes("mesh")
+                ? "not found"
+                : `${picked.found.inputs.filter((i) => i.role === "mesh").length} files`}
+            </li>
+          </ul>
+          {picked.found.missing.length > 0 && !picked.found.error && (
+            <p className="text-xs text-muted-foreground">
+              Without the{" "}
+              {picked.found.missing
+                .map(
+                  (m) =>
+                    ({
+                      dsm: "DSM",
+                      pointcloud: "point cloud",
+                      mesh: "3D mesh",
+                    })[m],
+                )
+                .join(", ")}
+              , the flight goes live without those layers.
+            </p>
+          )}
+          {picked.found.ignored.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {picked.found.ignored.length} other files in the folder are not
+              uploaded.
+            </p>
+          )}
+          {picked.found.error && (
+            <p className="text-destructive">{picked.found.error}</p>
+          )}
+          {!picked.found.error && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-xs font-medium">Flight date</span>
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs font-medium">Label (optional)</span>
+                <Input
+                  value={label}
+                  maxLength={80}
+                  placeholder="e.g. After grading"
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+          {existing && (
+            <p className="text-xs text-muted-foreground">
+              {existing.date} already has a flight. Uploading replaces it.
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={!!picked.found.error || !dateOk}
+              onClick={() =>
+                existing ? setConfirmReplace(true) : void startNew()
+              }
+            >
+              <Upload /> Upload and convert
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setPicked(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Dialog open={confirmReplace} onOpenChange={setConfirmReplace}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Replace the {shortDate(dir)} flight?</DialogTitle>
+            <DialogDescription>
+              The flight on that date is replaced by this upload. This
+              can&apos;t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button onClick={() => void startNew()}>Replace</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Delete the {deleting ? shortDate(deleting.dir) : ""} flight?
+            </DialogTitle>
+            <DialogDescription>
+              Clients will no longer see it. This can&apos;t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>
+              Cancel
+            </DialogClose>
+            <Button variant="destructive" onClick={() => void deleteFlight()}>
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+function JobCard({
+  job,
+  error,
+  working,
+  onRetry,
+  onDismiss,
+}: {
+  job: JobView;
+  error?: string;
+  working: boolean;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const state =
+    job.state === "converting"
+      ? "Converting"
+      : job.state === "done"
+        ? job.live.includes("3d")
+          ? "Live"
+          : "Live in 2D"
+        : "Failed";
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3">
+      <p className="flex items-center gap-2 font-medium">
+        {job.state === "converting" && <Spinner />}
+        <span>
+          {shortDate(job.dir)} flight{job.label ? ` · ${job.label}` : ""} ·{" "}
+          <span className={job.state === "failed" ? "text-destructive" : ""}>
+            {state}
+          </span>
+        </span>
+      </p>
+      {job.state === "converting" && !job.steps && (
+        <p className="text-xs text-muted-foreground">Starting…</p>
+      )}
+      {job.steps && job.state !== "done" && (
+        <ul className="space-y-0.5 text-xs">
+          {(Object.keys(STEP_NAME) as (keyof typeof STEP_NAME)[]).map((k) => (
+            <li key={k} className="flex gap-2">
+              <span className="w-36">{STEP_NAME[k]}</span>
+              <span
+                className={
+                  job.steps![k] === "failed"
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+                }
+              >
+                {STEP_STATE[job.steps![k]]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {job.state === "failed" && (
+        <p className="text-destructive">
+          {job.message ?? "The conversion failed."}
+        </p>
+      )}
+      {job.warnings.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+          {job.warnings.map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="text-destructive">{error}</p>}
+      {job.state !== "converting" && (
+        <div className="flex gap-2">
+          {job.state === "failed" && (
+            <Button size="sm" disabled={working} onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={working}
+            onClick={onDismiss}
+          >
+            {job.state === "failed" ? "Cancel" : "Dismiss"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

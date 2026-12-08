@@ -1,0 +1,305 @@
+/* Layer order first (Astryx with Tailwind v4): reset lowest, Astryx in the
+   middle, Tailwind utilities last. Must stay above the tailwindcss import. */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./shadcn.css";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/fonts.css";
+@import "../../themes/wdd/wdd.css";
+
+/* The base look: shadcn components on
+   Base UI (src/client/components/ui), colored by the variables below. Change
+   a color here, not in a component. No font is set: the system font. */
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* At --radius 0.5rem this scale equals Tailwind's defaults, so existing
+     rounded-* classes do not change. Fields (rounded-lg) are 0.5rem and cards
+     (rounded-xl) are 0.75rem. */
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-3xl: calc(var(--radius) * 3);
+  --radius-4xl: calc(var(--radius) * 4);
+}
+
+:where(:root),
+[data-theme="light"] {
+  color-scheme: light;
+  --radius: 0.5rem;
+  --background: oklch(95.5% 0 0);
+  --foreground: oklch(20% 0 0);
+  --card: oklch(100% 0 0);
+  --card-foreground: oklch(20% 0 0);
+  --popover: oklch(100% 0 0);
+  --popover-foreground: oklch(20% 0 0);
+  --primary: #1e5bd8; /* brand blue */
+  --primary-foreground: oklch(100% 0 0);
+  --secondary: oklch(97% 0 0);
+  --secondary-foreground: oklch(20% 0 0);
+  --muted: oklch(97% 0 0);
+  --muted-foreground: oklch(20% 0 0 / 60%);
+  --accent: oklch(97% 0 0);
+  --accent-foreground: oklch(20% 0 0);
+  --destructive: oklch(65% 0.2 25);
+  --success: oklch(65% 0.18 145);
+  --success-foreground: oklch(100% 0 0);
+  --warning: oklch(80% 0.15 80);
+  --warning-foreground: oklch(25% 0.05 80);
+  --info: oklch(70% 0.15 230);
+  --info-foreground: oklch(100% 0 0);
+  --border: oklch(92% 0 0);
+  --input: oklch(82% 0 0);
+  --ring: #1e5bd8;
+  --chart-1: oklch(57.5% 0.163 255.5);
+  --chart-2: oklch(67.1% 0.175 40.6);
+  --chart-3: oklch(66.9% 0.141 162.1);
+  --chart-4: oklch(76.4% 0.161 75.1);
+  --chart-5: oklch(71.6% 0.141 357.4);
+  --sidebar: oklch(91% 0 0);
+  --sidebar-foreground: oklch(20% 0 0);
+  --sidebar-primary: #1e5bd8;
+  --sidebar-primary-foreground: oklch(100% 0 0);
+  --sidebar-accent: oklch(20% 0 0 / 8%);
+  --sidebar-accent-foreground: oklch(20% 0 0);
+  --sidebar-border: oklch(86% 0 0);
+  --sidebar-ring: #1e5bd8;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(18% 0 0);
+  --foreground: oklch(92% 0 0);
+  --card: oklch(23% 0 0);
+  --card-foreground: oklch(92% 0 0);
+  --popover: oklch(25% 0 0);
+  --popover-foreground: oklch(92% 0 0);
+  --primary: #4f82ea; /* brand blue, lighter for dark */
+  --primary-foreground: oklch(100% 0 0);
+  --secondary: oklch(28% 0 0);
+  --secondary-foreground: oklch(92% 0 0);
+  --muted: oklch(18% 0 0);
+  --muted-foreground: oklch(92% 0 0 / 60%);
+  --accent: oklch(28% 0 0);
+  --accent-foreground: oklch(92% 0 0);
+  --destructive: oklch(65% 0.2 25);
+  --success: oklch(65% 0.18 145);
+  --success-foreground: oklch(100% 0 0);
+  --warning: oklch(80% 0.15 80);
+  --warning-foreground: oklch(25% 0.05 80);
+  --info: oklch(70% 0.15 230);
+  --info-foreground: oklch(100% 0 0);
+  --border: oklch(30% 0 0);
+  --input: oklch(40% 0 0);
+  --ring: #4f82ea;
+  --chart-1: oklch(62.2% 0.161 255.1);
+  --chart-2: oklch(62.2% 0.173 40.1);
+  --chart-3: oklch(62.1% 0.128 163.1);
+  --chart-4: oklch(67% 0.143 73.2);
+  --chart-5: oklch(62.2% 0.171 0.8);
+  --sidebar: oklch(24% 0 0);
+  --sidebar-foreground: oklch(92% 0 0);
+  --sidebar-primary: #4f82ea;
+  --sidebar-primary-foreground: oklch(100% 0 0);
+  --sidebar-accent: oklch(100% 0 0 / 8%);
+  --sidebar-accent-foreground: oklch(92% 0 0);
+  --sidebar-border: oklch(31% 0 0);
+  --sidebar-ring: #4f82ea;
+}
+
+html,
+body {
+  @apply m-0 bg-background text-foreground;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Thin scrollbars in the muted text color, in both themes. */
+:root {
+  scrollbar-color: color-mix(in oklch, currentColor 35%, transparent)
+    transparent;
+}
+
+/* Prevent Safari mobile from zooming on input focus (requires 16px minimum).
+   This rule is outside a layer, so it beats every utility. shadcn controls
+   (the ones with data-slot) are left out: they are 16px below md and 14px
+   from md up through their own utilities. */
+input:not([data-slot]),
+textarea:not([data-slot]),
+select:not([data-slot]) {
+  @apply text-base;
+}
+
+/* Safe area utilities for mobile devices */
+@layer utilities {
+  .pb-safe {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0.5rem) + 0.5rem);
+  }
+}
+
+/* Touch device optimizations */
+@media (pointer: coarse) {
+  html {
+    touch-action: none;
+  }
+  body {
+    touch-action: pan-x pan-y;
+  }
+}
+
+/* Client logo preview on the Manage page: the viewer header's color (viewer style.css --panel). */
+.client-logo-preview {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #1d2128;
+  color: #9aa3ae;
+}
+.client-logo-preview img {
+  display: block;
+  max-height: 36px;
+  max-width: 240px;
+}
+.client-logo-preview p,
+.client-logo-preview span {
+  color: #9aa3ae;
+}
+
+/* Home page Map view (src/client/components/SitesMap.tsx): a list of sites beside a map of
+   their pins. Theme colors come from the portal's light/dark variables. */
+.sites-map {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  /* Fills the window below the bar, the page title and the Map/List switch. */
+  height: max(460px, calc(100dvh - 232px));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--card);
+}
+.sites-map-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+.sites-map-search {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.sites-map-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sites-map-list > li {
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.sites-map-list > li.on {
+  border-left-color: #c62828;
+  background: var(--muted);
+}
+.sites-map-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sites-map-row:focus-visible {
+  outline: 2px solid var(--ring, #1e5bd8);
+  outline-offset: -2px;
+}
+.sites-map-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.sites-map-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+.sites-map-empty {
+  padding: 12px;
+}
+.sites-map-canvas {
+  min-width: 0;
+  min-height: 0;
+  /* Leaflet panes sit above the page's sticky header otherwise. */
+  z-index: 0;
+  isolation: isolate;
+}
+@media (max-width: 760px) {
+  .sites-map {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 300px auto;
+    height: auto;
+  }
+  .sites-map-canvas {
+    grid-row: 1;
+  }
+  .sites-map-panel {
+    border-right: 0;
+    border-top: 1px solid var(--border);
+  }
+  .sites-map-list {
+    max-height: none;
+  }
+}

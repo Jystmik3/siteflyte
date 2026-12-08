@@ -1,0 +1,246 @@
+import { sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+
+// A client site. `code` is the 4-character site code (DEMO), stored uppercase;
+// its flights live in R2 under `sites/<code lowercase>/<yyyymmdd>/`.
+// No longer read (kept so no data is lost): the earlier hosted version let several pilots
+// share one copy, each owning their sites. Every copy now belongs to one organization.
+export const pilots = sqliteTable("pilots", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(), // lowercase
+  name: text("name"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .default(sql`(current_timestamp)`),
+});
+
+export const sites = sqliteTable("sites", {
+  code: text("code").primaryKey(),
+  name: text("name").notNull(),
+  client: text("client"),
+  // The site's coordinate system, set once (the first flight
+  // upload claims it). All null until then.
+  // Horizontal: crsCode "EPSG:6428" or "custom"; crsWkt/crsProj4 as read from the
+  // flight; crsUnit "ftUS" | "ft" | "m".
+  crsCode: text("crs_code"),
+  crsName: text("crs_name"),
+  crsWkt: text("crs_wkt"),
+  crsProj4: text("crs_proj4"),
+  crsUnit: text("crs_unit"),
+  // Vertical: null = not set yet, "none" = heights with no datum, else "EPSG:6360" or
+  // the datum's name. vUnit "ftUS" | "ft" | "m".
+  vDatum: text("v_datum"),
+  vName: text("v_name"),
+  vUnit: text("v_unit"),
+  // The display-DSM grid, "minx,miny,maxx,maxy" in EPSG:3857.
+  dsmGrid: text("dsm_grid"),
+  // No longer read (see pilots above).
+  ownerPilotId: text("owner_pilot_id").references(() => pilots.id),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .default(sql`(current_timestamp)`),
+});
+
+// No longer read (kept so no data is lost): named client access. Clients use share links.
+export const siteMembers = sqliteTable(
+  "site_members",
+  {
+    siteCode: text("site_code").notNull(),
+    email: text("email").notNull(),
+    addedBy: text("added_by").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (t) => [primaryKey({ columns: [t.siteCode, t.email] })],
+);
+
+// Share links: anyone with the link sees one site, no sign-in. Only the
+// SHA-256 of the token is stored; the token is shown once when created.
+export const shareLinks = sqliteTable("share_links", {
+  id: text("id").primaryKey(),
+  siteCode: text("site_code").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  label: text("label").notNull(),
+  // "view": sees the site and saved markups, draws only in its own browser.
+  // "edit": may also save and delete the site's shared markups.
+  mode: text("mode", { enum: ["view", "edit"] })
+    .notNull()
+    .default("view"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  expiresAt: text("expires_at"),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .default(sql`(current_timestamp)`),
+  lastUsedAt: text("last_used_at"),
+});
+
+// Saved markups (measurements) on a site's 2D map, shared by everyone who can
+// open the site. `geometry` is a GeoJSON LineString or Polygon in lon/lat.
+// `n` is the number shown on the map, per site. `by` is who made it, as shown
+// to viewers (a link's label, or the organization's name).
+export const markups = sqliteTable(
+  "markups",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    n: integer("n").notNull(),
+    kind: text("kind", { enum: ["Distance", "Area", "Volume"] }).notNull(),
+    geometry: text("geometry").notNull(),
+    label: text("label").notNull(),
+    detail: text("detail").notNull(),
+    // Optional, set in the viewer's details panel by anyone who can edit.
+    name: text("name").notNull().default(""),
+    description: text("description").notNull().default(""),
+    // How it's drawn, set in the details panel: "#rrggbb" ("" = the viewer's default yellow)
+    // and opacity in percent (10-100).
+    color: text("color").notNull().default(""),
+    opacity: integer("opacity").notNull().default(100),
+    by: text("by").notNull(),
+    // Who may change it besides the site's managers: "u:<user id>" or "s:<share link id>".
+    // Null on markups made before 2026-12-07: only managers change those.
+    owner: text("owner"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (t) => [index("markups_site_code").on(t.siteCode)],
+);
+
+// Drone photos, 360° panoramas and videos, pinned on the 2D map where they were taken.
+// Admins upload them on the Manage page; everyone who can open the site sees them.
+// Files live in R2 under `sites/<code>/panos/<id>/`: thumb.jpg (preview), phone.jpg
+// (shown first: 4096 wide for a panorama, 2048 for a photo), original.jpg (admins
+// only), plus tiles.bin (a panorama's full-resolution tiles) or full.jpg (a photo at
+// full size, metadata stripped). A video is video.mp4 (the version to show, e.g. a graded
+// 1080p export) plus thumb.jpg, and its flight path in `track`.
+// `flightDir` files it under a flight date (yyyymmdd).
+// `ready` turns on once every file is uploaded, so a half-finished upload never shows.
+export const panoramas = sqliteTable(
+  "panoramas",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    // "pano" (a 360° sphere), "photo" (a regular drone photo) or "video".
+    kind: text("kind").notNull().default("pano"),
+    flightDir: text("flight_dir").notNull(),
+    name: text("name").notNull().default(""),
+    description: text("description").notNull().default(""),
+    lat: real("lat").notNull(),
+    lon: real("lon").notNull(),
+    // Meters above the takeoff point (the drone's relative altitude).
+    heightM: real("height_m"),
+    // Compass heading of the image's center, degrees (0 = north).
+    yaw: real("yaw").notNull().default(0),
+    // Camera tilt, degrees (0 = level, -90 = straight down); photos only.
+    pitch: real("pitch"),
+    takenAt: text("taken_at"),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    // Full-resolution tiles, packed into tiles.bin: JSON { cols, rows, tiles: [[offset, length], ...] }
+    // in row-major order. The viewer loads only the tiles in view.
+    tiles: text("tiles"),
+    // A video's flight path, read from the drone's original file: JSON
+    // { points: [[seconds, lat, lon, heightM, gimbalYaw, gimbalPitch], ...] }.
+    track: text("track"),
+    ready: integer("ready", { mode: "boolean" }).notNull().default(false),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (t) => [index("panoramas_site_code").on(t.siteCode)],
+);
+
+// Plan overlays: drawings laid over the map (src/server/overlays.ts). They belong to the
+// site, not a flight. The browser cuts each into an image pyramid of tiles, packed into
+// R2 `sites/<code>/overlays/<id>/tiles.bin` (with `original`, as uploaded, for admins).
+// `transform` is null until an admin places it in the viewer; until then only admins see it.
+export const overlays = sqliteTable(
+  "overlays",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    name: text("name").notNull().default(""),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    // JSON { tile, format, levels: [{ w, h, cols, rows }], tiles: [[offset, length], ...] }
+    tiles: text("tiles").notNull(),
+    // JSON { lon, lat, mpp (ground meters per plan pixel), rotation (degrees clockwise) }
+    transform: text("transform"),
+    // The starting opacity, 10–100; each viewer can change their own.
+    opacity: integer("opacity").notNull().default(70),
+    ready: integer("ready", { mode: "boolean" }).notNull().default(false),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (t) => [index("overlays_site_code").on(t.siteCode)],
+);
+
+// A flight upload and its conversion in the cloud converter. Raw files go to R2 under
+// `sites/<code>/jobs/<id>/in/`; the converter writes the packs and flight.json.
+// `dir` is the flight date (yyyymmdd); `replace` = overwrite an existing flight of that date.
+export const flightJobs = sqliteTable(
+  "flight_jobs",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    dir: text("dir").notNull(),
+    label: text("label").notNull().default(""),
+    replace: integer("replace", { mode: "boolean" }).notNull().default(false),
+    state: text("state", {
+      enum: ["uploading", "converting", "done", "failed", "canceled"],
+    })
+      .notNull()
+      .default("uploading"),
+    // Bumped on each (re)start; part of the converter container's name.
+    attempt: integer("attempt").notNull().default(0),
+    // JSON: the files to upload (role, name, size).
+    files: text("files").notNull(),
+    error: text("error"),
+    // JSON string[] of warnings from the converter.
+    warnings: text("warnings").notNull().default("[]"),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+    // Converter run time, minutes.
+    minutes: real("minutes"),
+  },
+  (t) => [
+    index("flight_jobs_site_code").on(t.siteCode),
+    // One live upload or conversion per site and date: two at once would race the same packs.
+    uniqueIndex("flight_jobs_one_active_per_date")
+      .on(t.siteCode, t.dir)
+      .where(sql`state IN ('uploading', 'converting')`),
+  ],
+);
+
+// The parts of each file's multipart upload that finished, so an upload can resume.
+export const flightJobParts = sqliteTable(
+  "flight_job_parts",
+  {
+    jobId: text("job_id").notNull(),
+    fileIndex: integer("file_index").notNull(),
+    partNumber: integer("part_number").notNull(),
+    etag: text("etag").notNull(),
+    size: integer("size").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.jobId, t.fileIndex, t.partNumber] })],
+);

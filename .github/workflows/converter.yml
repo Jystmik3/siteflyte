@@ -1,0 +1,60 @@
+# The cloud flight converter (converter/): tests the Worker and the container on every push
+# and pull request that touches it. Deploys the Worker siteflyte-converter (and builds and pushes its
+# container image) only when run by hand from the Actions tab (workflow_dispatch).
+name: converter
+on:
+  push:
+    paths: ["converter/**", ".github/workflows/converter.yml"]
+  pull_request:
+    paths: ["converter/**", ".github/workflows/converter.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: converter/worker/package-lock.json
+      - name: Worker tests and types
+        working-directory: converter/worker
+        run: |
+          npm ci
+          npm test
+          npx tsc --noEmit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Container tests that need no GDAL
+        working-directory: converter/container/tests
+        run: python -m unittest -v test_packs test_publish test_units
+      - name: Build the container image
+        run: docker build -t siteflyte-converter-test converter/container
+      - name: All container tests, inside the image
+        run: docker run --rm siteflyte-converter-test /opt/conda/envs/geo/bin/python -m unittest discover -v -s /app/tests
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency: converter-deploy
+    defaults:
+      run:
+        working-directory: converter/worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: converter/worker/package-lock.json
+      - run: npm ci
+      - run: npx wrangler --version
+      - run: npx wrangler deploy

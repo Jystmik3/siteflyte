@@ -1,0 +1,965 @@
+import 'ol/ol.css';
+import Map from 'ol/Map.js';
+import View from 'ol/View.js';
+import TileLayer from 'ol/layer/Tile.js';
+import WebGLTileLayer from 'ol/layer/WebGLTile.js';
+import VectorLayer from 'ol/layer/Vector.js';
+import OSM from 'ol/source/OSM.js';
+import XYZ from 'ol/source/XYZ.js';
+import GeoTIFF from 'ol/source/GeoTIFF.js';
+import VectorSource from 'ol/source/Vector.js';
+import Draw from 'ol/interaction/Draw.js';
+import Modify from 'ol/interaction/Modify.js';
+import Collection from 'ol/Collection.js';
+import Feature from 'ol/Feature.js';
+import Point from 'ol/geom/Point.js';
+import { computeProfile, renderProfile } from './profile.js';
+import ScaleLine from 'ol/control/ScaleLine.js';
+import Attribution from 'ol/control/Attribution.js';
+import { Style, Stroke, Fill, Text, Circle as CircleStyle } from 'ol/style.js';
+import proj4 from 'proj4';
+import { register } from 'ol/proj/proj4.js';
+import { transform } from 'ol/proj.js';
+import { openDsm, computeVolume, computeChange, sampleHeights } from './volume.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt } from './measure.js';
+import { siteCrs, dsmDisplayFt, footerText } from './crs.js';
+import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
+import GeoJSON from 'ol/format/GeoJSON.js';
+import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
+import { setupPanoramas, closePanorama } from './panoramas.js';
+import { setupOverlays } from './overlays.js';
+import { NO_FLIGHTS } from './flightfiles.js';
+
+const $ = (id) => document.getElementById(id);
+const status = (msg) => { $('status').textContent = msg; };
+
+const site = await loadSite();
+if (!site.flights.length) {
+  status(NO_FLIGHTS);
+  $('flight').textContent = '';
+  $('site-name').textContent = site.name ?? site.site;
+  decorateHeader(site);
+  document.title = `${site.name ?? site.site} · SiteFlyte`;
+  // A module can't return early: wait forever so nothing below runs (and nothing is logged).
+  await new Promise(() => {});
+}
+// The site's own coordinate system (from site.json; EPSG:6428 when it has none stored).
+const crs = siteCrs(site);
+proj4.defs(crs.key, crs.proj4);
+register(proj4);
+$('crs-text').textContent = footerText(site).map;
+let view = parseView(site);
+// `flight` is what single view shows; in compare it's flight 1 (left/top). Layers *B are flight 2.
+let flight = view.compare ? view.a : view.flight;
+
+// Basemaps. USGS National Map tiles are public domain (US only, cached to zoom 16, upscaled beyond).
+const usgs = (service, label) => new XYZ({
+  url: `https://basemap.nationalmap.gov/arcgis/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`,
+  maxZoom: 16, crossOrigin: 'anonymous',
+  attributions: `${label}: <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a>`,
+});
+// Esri (ArcGIS Location Platform, basemap-only key restricted by referrer; set VITE_ESRI_KEY in .env, see .env.example).
+// Without a key the Esri options are left out and USGS satellite remains.
+const ESRI_KEY = import.meta.env.VITE_ESRI_KEY;
+const POWERED = '<a href="https://www.esri.com" target="_blank" rel="noopener">Powered by Esri</a>';
+const esriImagery = () => new XYZ({
+  url: `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ESRI_KEY}`,
+  maxZoom: 22, crossOrigin: 'anonymous',
+  attributions: `Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community | ${POWERED}`,
+});
+// Static basemap tiles are 512 px, so their level 0 matches OpenLayers' 512 px grid directly.
+const esriStatic = (style, credit) => new XYZ({
+  url: `https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/${style}/static/tile/{z}/{y}/{x}?token=${ESRI_KEY}`,
+  tileSize: 512, maxZoom: 22, crossOrigin: 'anonymous',
+  attributions: `${credit} | ${POWERED}`,
+});
+const BASEMAPS = {
+  streets: () => new OSM(),
+  ...(ESRI_KEY && {
+    'esri-imagery': esriImagery,
+    'esri-hybrid': esriImagery,
+  }),
+  satellite: () => usgs('USGSImageryOnly', 'Imagery'),
+  topo: () => usgs('USGSTopo', 'Topo'),
+};
+if (ESRI_KEY) {
+  document.querySelector('#basemap option[value="satellite"]').insertAdjacentHTML('beforebegin',
+    '<option value="esri-imagery">Satellite (Esri)</option><option value="esri-hybrid">Satellite + labels (Esri)</option>');
+}
+// Esri's "imagery/labels" style is only the transparent label overlay, drawn just above the imagery.
+const LABELS = {
+  'esri-hybrid': () => esriStatic('imagery/labels', 'Labels: Esri, TomTom, Garmin, USGS, © OpenStreetMap contributors'),
+};
+const base = new TileLayer({ source: new OSM() });
+const baseLabels = new TileLayer({ visible: false });
+
+// Same geotiff.js block-cache issue as in volume.js: give COG sources room so tiles don't come back truncated.
+const COG_OPTS = { blockSize: 256 * 1024, cacheSize: 256 };
+const makeOrthoSource = (f) => new GeoTIFF({
+  sources: [{ url: flightFile(f, 'ortho.cog.tif') }], sourceOptions: COG_OPTS, convertToRGB: 'auto', normalize: true, transition: 0,
+});
+const makeDsmSource = (f) => new GeoTIFF({
+  sources: [{ url: flightFile(f, 'dsm.cog.tif') }], sourceOptions: COG_OPTS, normalize: false, interpolate: false, transition: 0,
+});
+const ortho = new WebGLTileLayer({ source: makeOrthoSource(flight) });
+
+// Display DSM (EPSG:3857 COG): GDAL converted the heights to METERS when reprojecting to web mercator
+// (no vertical CRS), so convert back here. `dsmFt` = feet per display-DSM unit (1 m = 3.280833… US survey ft
+// unless the flight says otherwise with `dsmDisplayFt`).
+const dsmFt = dsmDisplayFt(site);
+// One color ramp across ALL flights (so the same color = the same elevation on every date).
+const allFt = site.flights.flatMap((f) => f.dsmRangeFt ?? []);
+const DSM_MIN = Math.min(...allFt) / dsmFt, DSM_MAX = Math.max(...allFt) / dsmFt; // display-DSM units
+const ramp = (t) => DSM_MIN + t * (DSM_MAX - DSM_MIN);
+const DSM_STYLE = {
+    color: ['case',
+      ['!=', ['band', 1], ['band', 1]], [0, 0, 0, 0],            // NaN → transparent
+      ['<', ['band', 1], DSM_MIN - 30], [0, 0, 0, 0],            // tile padding / no data read as 0 → transparent
+      ['interpolate', ['linear'], ['band', 1],
+        ramp(0.00), [43, 131, 186, 1],
+        ramp(0.25), [171, 221, 164, 1],
+        ramp(0.50), [255, 255, 191, 1],
+        ramp(0.75), [253, 174, 97, 1],
+        ramp(1.00), [215, 25, 28, 1]],
+    ],
+};
+const dsm = new WebGLTileLayer({ source: makeDsmSource(flight), visible: false, opacity: 0.85, style: DSM_STYLE });
+// Compare: flight 2's layers, drawn only on its side of the divider.
+const orthoB = new WebGLTileLayer({ visible: false });
+const dsmB = new WebGLTileLayer({ visible: false, opacity: 0.85, style: DSM_STYLE });
+
+// Elevation change (compare only): both dates' display DSMs as bands 1 and 2 of one source, subtracted on
+// the GPU. They must share a grid (same z19 web-mercator tiling and origin); the pipeline builds them that way.
+// Heights in these COGs are display-DSM units (meters; see above). Red = lower on date 2 (removed), blue = higher (added).
+const makeChangeSource = (f1, f2) => new GeoTIFF({
+  sources: [{ url: flightFile(f1, 'dsm.cog.tif') }, { url: flightFile(f2, 'dsm.cog.tif') }],
+  sourceOptions: COG_OPTS, normalize: false, interpolate: false, transition: 0,
+});
+const D = ['-', ['band', 2], ['band', 1]]; // display-DSM units
+const change = new WebGLTileLayer({
+  visible: false,
+  opacity: 0.9,
+  style: {
+    variables: { scale: 5 / dsmFt, dead: 0.25 / dsmFt }, // ± color range and no-change band, display-DSM units
+    color: ['case',
+      ['!=', ['band', 1], ['band', 1]], [0, 0, 0, 0],
+      ['!=', ['band', 2], ['band', 2]], [0, 0, 0, 0],
+      ['<', ['band', 1], DSM_MIN - 30], [0, 0, 0, 0],
+      ['<', ['band', 2], DSM_MIN - 30], [0, 0, 0, 0],
+      ['<', ['abs', D], ['var', 'dead']], [0, 0, 0, 0],
+      ['interpolate', ['linear'], ['/', D, ['var', 'scale']],
+        -1, [178, 24, 43, 1],
+        -0.5, [239, 138, 98, 1],
+        -0.0001, [253, 219, 199, 1],
+        0.0001, [209, 229, 240, 1],
+        0.5, [103, 169, 207, 1],
+        1, [33, 102, 172, 1]],
+    ],
+  },
+});
+
+const drawn = new VectorSource();
+// Measurement colors: yellow = saved markups (and everything when this viewer saves), cyan = this
+// browser's own scratch measurements on a view-only link.
+// Each finished one can also have its own color and opacity, picked in the details panel.
+const SAVED = '#ffcc00', SCRATCH = '#4fd1ff';
+const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+const styleCache = {}; // not `new Map()`: Map here is OpenLayers' map
+const lineStyle = (c, opacity = 1) => {
+  const key = `${c}|${opacity}`;
+  styleCache[key] ??= new Style({
+    stroke: new Stroke({ color: rgba(c, opacity), width: 2.5 }),
+    fill: new Fill({ color: rgba(c, 0.15 * opacity) }),
+    image: new CircleStyle({ radius: 4, fill: new Fill({ color: rgba(c, opacity) }) }),
+  });
+  return styleCache[key];
+};
+const measureStyle = lineStyle(SAVED);
+const scratchStyle = lineStyle(SCRATCH);
+let markupMode = 'local'; // 'edit' | 'view' from the portal; 'local' when there is no markup service (dev)
+const defaultColorOf = (f) => (f.get('saved') || markupMode !== 'view' ? SAVED : SCRATCH);
+const colorOf = (f) => f.get('color') || defaultColorOf(f);
+const opacityOf = (f) => Math.min(100, Math.max(10, Number(f.get('opacity')) || 100)) / 100;
+// Dark label text on light colors, white on dark ones.
+const inkOn = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 140 ? '#14171c' : '#ffffff';
+};
+// Finished measurements keep a number and a short label, drawn on the map and listed in the panel.
+// The label stays solid at any opacity so it can always be read.
+let selected = null; // the measurement open in the details panel
+const halo = new Style({ stroke: new Stroke({ color: '#ffffff', width: 7 }) });
+const finishedStyle = (f) => [...(f === selected ? [halo] : []), lineStyle(colorOf(f), opacityOf(f)), new Style({
+  text: new Text({
+    text: `${f.get('n')}  ${f.get('name') ? `${f.get('name')} · ` : ''}${f.get('label')}`, font: 'bold 13px system-ui, sans-serif', overflow: true,
+    fill: new Fill({ color: inkOn(colorOf(f)) }), backgroundFill: new Fill({ color: colorOf(f) }), padding: [2, 5, 1, 5],
+    offsetY: f.getGeometry().getType() === 'LineString' ? -14 : 0,
+  }),
+})];
+const measures = new VectorLayer({ source: drawn, style: (f) => (f.get('n') ? finishedStyle(f) : (markupMode === 'view' ? scratchStyle : measureStyle)) });
+
+const map = new Map({
+  target: 'map',
+  layers: [base, baseLabels, ortho, orthoB, dsm, dsmB, change, measures],
+  controls: [new ScaleLine({ units: 'us' }), new Attribution({ collapsible: true })],
+  view: new View({ center: [0, 0], zoom: 2, maxZoom: 24 }),
+});
+
+// Drone photos and 360° panoramas: pins for the shown flight; click one to open it.
+const panos = setupPanoramas({
+  map, dataBase: DATA_BASE,
+  toggle: $('lyr-panos'), count: $('pano-count'),
+  photoToggle: $('lyr-photos'), photoCount: $('photo-count'),
+  videoToggle: $('lyr-videos'), videoCount: $('video-count'),
+});
+$('vid-close').onclick = () => panos.closeVideo();
+
+// Plan overlays: under the markups, on every date; admins place them here.
+const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures });
+$('pano-close').onclick = closePanorama;
+
+ortho.getSource().getView().then((v) => {
+  map.getView().fit(v.extent, { padding: [20, 20, 20, 20] });
+}).catch((e) => status(`Ortho failed: ${e.message}`));
+const watchTiles = (src) => src.on('tileloaderror', () => status('A tile failed to load'));
+watchTiles(ortho.getSource());
+
+const syncLayers = () => {
+  ortho.setVisible($('lyr-ortho').checked);
+  dsm.setVisible($('lyr-dsm').checked);
+  orthoB.setVisible(view.compare && $('lyr-ortho').checked);
+  dsmB.setVisible(view.compare && $('lyr-dsm').checked);
+  change.setVisible(view.compare && $('lyr-change').checked);
+  $('change-wrap').hidden = !view.compare;
+  $('change-legend').hidden = !change.getVisible();
+};
+$('lyr-change').onchange = syncLayers;
+$('change-scale').onchange = (e) => {
+  const ft = Number(e.target.value);
+  change.updateStyleVariables({ scale: ft / dsmFt });
+  $('change-max').textContent = `+${ft} ft`;
+  $('change-min').textContent = `−${ft} ft`;
+};
+$('lyr-ortho').onchange = syncLayers;
+const BASEMAP_KEY = 'wdd-portal-basemap';
+function setBasemap(name) {
+  if (!BASEMAPS[name] && name !== 'none') name = 'streets';
+  $('basemap').value = name;
+  base.setVisible(name !== 'none');
+  if (BASEMAPS[name]) base.setSource(BASEMAPS[name]());
+  baseLabels.setVisible(!!LABELS[name]);
+  baseLabels.setSource(LABELS[name] ? LABELS[name]() : null);
+  try { localStorage.setItem(BASEMAP_KEY, name); } catch {}
+}
+$('basemap').onchange = (e) => setBasemap(e.target.value);
+try { setBasemap(localStorage.getItem(BASEMAP_KEY) ?? 'streets'); } catch { setBasemap('streets'); }
+setupSidebar(() => map.updateSize());
+$('lyr-dsm').onchange = syncLayers;
+
+// --- Compare swipe: each side's layers get a layer extent covering only their part of the map.
+// (Not a GL scissor in 'prerender': OpenLayers clears the layer's canvas after that hook, so a scissored clear
+// left stale pixels from earlier frames outside the clip, seen as smeared imagery past a flight's edge.)
+const SIDE_LAYERS = [[ortho, 1], [dsm, 1], [orthoB, 2], [dsmB, 2]];
+function updateClip() {
+  const size = map.getSize();
+  if (!view.compare || !size) { for (const [layer] of SIDE_LAYERS) layer.setExtent(undefined); return; }
+  const [x0, y0, x1, y1] = map.getView().calculateExtent(size);
+  const pad = Math.max(x1 - x0, y1 - y0); // outer edges well past the screen
+  let e1, e2;
+  if (swipe.split === 'h') {
+    const cut = x0 + swipe.pos * (x1 - x0);
+    e1 = [x0 - pad, y0 - pad, cut, y1 + pad]; e2 = [cut, y0 - pad, x1 + pad, y1 + pad];
+  } else {
+    const cut = y1 - swipe.pos * (y1 - y0); // top of the screen is max y
+    e1 = [x0 - pad, cut, x1 + pad, y1 + pad]; e2 = [x0 - pad, y0 - pad, x1 + pad, cut];
+  }
+  for (const [layer, side] of SIDE_LAYERS) layer.setExtent(side === 1 ? e1 : e2);
+}
+const swipe = makeSwipe($('map'), () => updateClip());
+map.getView().on('propertychange', updateClip);
+map.on('change:size', updateClip);
+// Which flight is under a map pixel (compare: depends on the side of the divider).
+const sideAt = (px) => {
+  if (!view.compare) return 1;
+  const [w, h] = map.getSize();
+  return (swipe.split === 'h' ? px[0] / w : px[1] / h) < swipe.pos ? 1 : 2;
+};
+
+// Cursor position in the site CRS (its own units), plus DSM elevation (ft) when the DSM layer is on.
+map.on('pointermove', (e) => {
+  const [x, y] = transform(e.coordinate, 'EPSG:3857', crs.key);
+  let z = '';
+  const side = sideAt(e.pixel);
+  const layer = side === 1 ? dsm : dsmB;
+  if (layer.getVisible()) {
+    const v = layer.getData(e.pixel);
+    if (v && Number.isFinite(v[0])) z = `  Z ${(v[0] * dsmFt).toFixed(2)} ft`;
+  }
+  if (view.compare) z += `  [${side}]`;
+  if (change.getVisible()) {
+    const v = change.getData(e.pixel);
+    if (v && Number.isFinite(v[0]) && Number.isFinite(v[1])) {
+      const d = (v[1] - v[0]) * dsmFt;
+      z += `  ΔZ ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} ft`;
+    }
+  }
+  $('coords').textContent = `E ${x.toFixed(2)}  N ${y.toFixed(2)}${z} ${crs.label}`;
+});
+
+// --- Measuring: geometry is converted to the site CRS and measured on the plane (grid distance), then shown
+// in feet: lengths × hToFt, areas × hToFt² (both 1 on a ftUS or ft site). `toSite` stays in the site's units.
+// Drawn in 2D: x/y only (heights come from the DSM), so the 2D wording is unchanged.
+const toSite = (coords) => coords.map((c) => transform(c.slice(0, 2), 'EPSG:3857', crs.key));
+
+// Short map label for a finished measurement.
+function shortLabel(geom, isVol) {
+  if (geom.getType() === 'LineString') return `${fmt(planarLength(toSite(geom.getCoordinates()), crs.hToFt))} ft`;
+  const sqft = planarArea(toSite(geom.getCoordinates()[0]), crs.hToFt);
+  return `${isVol ? 'Volume · ' : ''}${fmt(sqft, 0)} ft²`;
+}
+
+function describe(geom) {
+  if (geom.getType() === 'LineString') return distanceText(toSite(geom.getCoordinates()), crs);
+  return areaText(toSite(geom.getCoordinates()[0]), crs);
+}
+
+// --- Volume: analysis DSM is the native-CRS COG (the site's grid, exact pixel area); zScale/xyScale turn its heights and pixels into feet.
+const dsmHandles = new globalThis.Map(); // one open COG per flight
+const getDsm = (f = flight) => {
+  const url = `${location.origin}${flightFile(f, 'dsm_native.cog.tif')}`;
+  if (!dsmHandles.has(url)) dsmHandles.set(url, openDsm(url, { zScale: crs.vToFt, xyScale: crs.hToFt }));
+  return dsmHandles.get(url);
+};
+// A volume markup made in 3D keeps its picked heights: 2D then uses them for the base, like 3D does.
+let lastVolumeRing = null, lastVolumeZ = null, lastVolumeFeature = null, volumeRun = 0;
+
+async function runVolume() {
+  if (!lastVolumeRing) return;
+  const run = ++volumeRun; // a newer run wins: an older one finishing late is dropped
+  $('result').textContent = 'Computing volume…';
+  try {
+    const opts = {
+      base: $('vol-base').value,
+      custom: parseFloat($('vol-custom').value),
+      maxPixels: $('vol-full').checked ? Infinity : 16e6, // ≈ full res for stockpile-sized areas
+      vertexZ: lastVolumeZ ?? undefined,
+    };
+    const ring = lastVolumeRing;
+    if (!view.compare) {
+      const r = await computeVolume(await getDsm(), ring, opts);
+      if (run !== volumeRun) return;
+      $('result').textContent = volumeText(r, flight);
+      window.__lastVolume = r;
+    } else {
+      // Same polygon on both dates; each date's own surface (and, for vertex bases, its own base).
+      const [ra, rb] = await Promise.all([view.a, view.b].map(async (f) => computeVolume(await getDsm(f), ring, opts)));
+      const ch = await computeChange(await getDsm(view.a), await getDsm(view.b), ring, opts);
+      if (run !== volumeRun) return;
+      $('result').textContent = compareVolumeText(ch, ra, rb, view.a, view.b);
+      window.__lastVolume = [ra, rb, ch];
+    }
+  } catch (e) { if (run === volumeRun) $('result').textContent = `Volume failed: ${e.message}`; console.error(e); }
+}
+$('vol-base').onchange = () => { $('vol-custom-wrap').hidden = $('vol-base').value !== 'custom'; runVolume(); };
+$('vol-custom').onchange = runVolume;
+$('vol-full').onchange = runVolume;
+
+let draw = null;
+function setTool(type) {
+  if (draw) map.removeInteraction(draw);
+  draw = null;
+  document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === type));
+  $('vol-opts').hidden = type !== 'Volume';
+  syncModify();
+  if (type === 'none') return;
+  const isVol = type === 'Volume';
+  draw = new Draw({ source: drawn, type: isVol ? 'Polygon' : type, style: markupMode === 'view' ? scratchStyle : measureStyle });
+  draw.on('drawstart', (e) => {
+    e.feature.getGeometry().on('change', (ev) => { $('result').textContent = describe(ev.target); });
+  });
+  draw.on('drawend', (e) => {
+    const geom = e.feature.getGeometry();
+    const props = { label: shortLabel(geom, isVol), detail: describe(geom), kind: isVol ? 'Volume' : type === 'LineString' ? 'Distance' : 'Area' };
+    // Open the new measurement's details so it can be named right away.
+    if (markupMode === 'edit') { e.feature.setProperties({ ...props, n: '…' }); saveMarkup(e.feature).then((ok) => ok && openDetails(e.feature)); }
+    else { e.feature.setProperties({ ...props, n: ++measureCount }); setTimeout(() => openDetails(e.feature)); }
+    $('result').textContent = describe(geom);
+    if (isVol) { lastVolumeRing = toSite(geom.getCoordinates()[0]); lastVolumeZ = null; lastVolumeFeature = e.feature; runVolume(); }
+  });
+  map.addInteraction(draw);
+  syncModify();
+}
+document.querySelectorAll('.tools button[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
+
+// --- Adjusting a finished measurement: with Pan, the selected one (if this link may change it) can be
+// reshaped: drag a corner, drag along a line to add a corner, Alt+click a corner to remove it.
+// Markups made in 3D keep their picked heights on corners that didn't move; moved or new corners take
+// the DSM height, so the markup keeps a height on every corner.
+const editTarget = new Collection();
+const modify = new Modify({ features: editTarget });
+map.addInteraction(modify);
+let editBusy = false; // one edit at a time: the next waits until this one is saved
+function syncModify() {
+  const want = !draw && selected && canEdit(selected) && drawn.hasFeature(selected) ? selected : null;
+  if (editTarget.getLength() === (want ? 1 : 0) && (!want || editTarget.item(0) === want)) return;
+  editTarget.clear();
+  if (want) editTarget.push(want);
+}
+let modifyBefore = null, modifyPixel = null;
+modify.on('modifystart', (e) => { modifyBefore = e.features.item(0).getGeometry().clone(); modifyPixel = e.mapBrowserEvent?.pixel ?? null; });
+modify.on('modifyend', (e) => {
+  editBusy = true;
+  modify.setActive(false); // no second edit while this one is computed and saved
+  commitModify(e).finally(() => { editBusy = false; modify.setActive(true); });
+});
+async function commitModify(e) {
+  const f = e.features.item(0);
+  const before = modifyBefore;
+  modifyBefore = null;
+  const geom = f.getGeometry();
+  const isLine = geom.getType() === 'LineString';
+  const ringOf = (g) => (isLine ? g.getCoordinates() : g.getCoordinates()[0]);
+  const old = before ? ringOf(before) : [];
+  let coords = ringOf(geom);
+  // A click without a drag: Modify may have added a corner where the line was clicked. Not an edit.
+  const up = e.mapBrowserEvent?.pixel;
+  const clickOnly = modifyPixel && up && Math.hypot(up[0] - modifyPixel[0], up[1] - modifyPixel[1]) < 3 && coords.length > old.length;
+  const same = coords.length === old.length && coords.every((c, i) => c[0] === old[i][0] && c[1] === old[i][1]);
+  if (clickOnly || same) { if (before && clickOnly) f.setGeometry(before); return; }
+  let z = null;
+  if (old.length && old.every((c) => Number.isFinite(c[2]))) {
+    // Heights: kept where the corner didn't move, from the DSM where it did.
+    z = coords.map((c) => old.find((o) => o[0] === c[0] && o[1] === c[1])?.[2] ?? NaN);
+    const need = z.map((v, i) => (Number.isFinite(v) ? null : i)).filter((i) => i !== null);
+    if (need.length) {
+      try {
+        const ft = await sampleHeights(await getDsm(), toSite(need.map((i) => coords[i])));
+        need.forEach((i, k) => { z[i] = ft[k] / crs.vToFt; });
+      } catch (err) { console.warn('No DSM heights', err); }
+    }
+    if (!z.every(Number.isFinite)) { // no DSM height for a moved corner: undo rather than drop the picked heights
+      if (before) f.setGeometry(before);
+      $('result').textContent = 'Not changed: no surface height at the new corner. Move it onto the DSM.';
+      return;
+    }
+  }
+  coords = coords.map((c, i) => (z ? [c[0], c[1], z[i]] : [c[0], c[1]]));
+  geom.setCoordinates(isLine ? coords : [coords], z ? 'XYZ' : 'XY');
+  const sitePts = toSite(coords).map((p, i) => (z ? [p[0], p[1], z[i]] : p));
+  const open = isLine ? sitePts : sitePts.slice(0, -1);
+  const kind = f.get('kind');
+  let label, detail;
+  try {
+    if (kind === 'Distance') { label = `${fmt(planarLength(open, crs.hToFt))} ft`; detail = distanceText(open, crs); }
+    else if (kind === 'Volume' && z) {
+      const r = await computeVolume(await getDsm(), open, { base: 'triangulated', vertexZ: vertexZFt(open, crs), maxPixels: 16e6 });
+      label = `Volume · ${fmt(r.cutYd3, 1)} yd³ cut`;
+      detail = `${volumeText(r, flight)}
+Base heights picked in 3D.`;
+    } else { label = shortLabel(geom, kind === 'Volume'); detail = areaText(open, crs); }
+  } catch (err) { if (before) f.setGeometry(before); $('result').textContent = `Not changed: ${err.message}`; return; }
+  if (isSaved(f)) {
+    try {
+      const geometry = JSON.parse(geojson.writeGeometry(geom, { decimals: 9 }));
+      const m = await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'PATCH', body: JSON.stringify({ geometry, label, detail }) });
+      f.setProperties({ label: m.label, detail: m.detail });
+    } catch (err) {
+      if (before) f.setGeometry(before);
+      $('result').textContent = `Not saved: ${err.message}`;
+      measures.changed();
+      return;
+    }
+  } else { f.setProperties({ label, detail }); saveScratch(); }
+  renderMeasureList();
+  measures.changed();
+  if (profileOf === f) openProfile(f);
+  if (f === selected) {
+    $('d-detail').textContent = f.get('detail');
+    if (kind === 'Volume') {
+      lastVolumeRing = open.map((p) => [p[0], p[1]]);
+      lastVolumeZ = vertexZFt(open, crs);
+      lastVolumeFeature = f;
+      runVolume();
+    } else $('result').textContent = f.get('detail');
+  }
+}
+
+// --- Elevation profile of the selected Distance line: this date's DSM, or both dates in compare.
+let profileOf = null, profileRun = 0;
+const profileSrc = new VectorSource();
+map.addLayer(new VectorLayer({ source: profileSrc, zIndex: 100, style: new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#ffffff' }), stroke: new Stroke({ color: '#14171c', width: 2 }) }) }) }));
+async function openProfile(f) {
+  profileOf = f;
+  const run = ++profileRun;
+  const el = $('profile');
+  el.hidden = false;
+  el.textContent = 'Reading heights along the line…';
+  const flights = view.compare ? [view.a, view.b] : [flight];
+  try {
+    const corners = toSite(f.getGeometry().getCoordinates());
+    const dsms = await Promise.all(flights.map(async (fl) => ({ dsm: await getDsm(fl), label: fl.date })));
+    const prof = await computeProfile(dsms, corners, crs);
+    if (run !== profileRun || profileOf !== f) return;
+    renderProfile(el, prof, {
+      title: `${f.get('n')} · ${f.get('name') || 'Distance'}: elevation profile`,
+      labels: flights.map((fl) => fl.date),
+      crs,
+      csvName: `${String(site.site ?? 'site').toLowerCase()}-${f.get('n')}-profile.csv`,
+      onHover: (p) => { profileSrc.clear(); if (p) profileSrc.addFeature(new Feature(new Point(transform([p.x, p.y], crs.key, 'EPSG:3857')))); },
+      onClose: closeProfile,
+    });
+  } catch (err) { if (run === profileRun) el.textContent = `Profile failed: ${err.message}`; console.error(err); }
+}
+function closeProfile() { profileOf = null; profileRun++; $('profile').hidden = true; profileSrc.clear(); }
+$('d-profile').onclick = () => { if (selected?.get('kind') === 'Distance') openProfile(selected); };
+// --- Measurements. Saved markups live on the portal, shared by everyone who can open the site:
+// signed-in members and "Can mark up" links save, rename and delete them ('edit'); "View only"
+// links see them read-only and keep their own scratch measurements in this browser ('view').
+// Without the markup service (local dev) everything is browser-only ('local').
+const geojson = new GeoJSON({ featureProjection: 'EPSG:3857' });
+const MARKUPS_URL = `${DATA_BASE}/markups`;
+const MEASURE_KEY = `wdd-portal-measures:${DATA_BASE}`;
+let measureCount = 0; // this browser's scratch numbering
+const isSaved = (f) => !!f.get('saved');
+const finished = () => drawn.getFeatures().filter((f) => f.get('n'));
+const byNumber = (a, b) => (Number(a.get('n')) || 1e9) - (Number(b.get('n')) || 1e9);
+// A saved markup changes only for its maker, the site's pilot and admins (the portal's `mine`;
+// a reply without it, as in dev, leaves every saved markup editable).
+const canEdit = (f) => (isSaved(f) ? markupMode === 'edit' && f.get('mine') !== false : true);
+const rowText = (f) => `${f.get('n')}  ${f.get('name') || f.get('kind')}: ${String(f.get('label')).replace('Volume · ', '')}`;
+
+function savedFeature(m) {
+  const f = geojson.readFeature({ type: 'Feature', geometry: m.geometry, properties: {} });
+  f.setProperties({ saved: true, id: m.id, n: m.n, kind: m.kind, label: m.label, detail: m.detail, name: m.name ?? '', description: m.description ?? '', color: m.color ?? '', opacity: m.opacity ?? 100, by: m.by, createdAt: m.createdAt, mine: m.mine });
+  return f;
+}
+
+async function api(url, opts = {}) {
+  const headers = opts.body ? { 'content-type': 'application/json' } : {};
+  const res = await fetch(url, { cache: 'no-store', ...opts, headers });
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+  return res.json();
+}
+
+async function saveMarkup(f) {
+  try {
+    const geometry = JSON.parse(geojson.writeGeometry(f.getGeometry(), { decimals: 9 }));
+    const m = await api(MARKUPS_URL, { method: 'POST', body: JSON.stringify({ kind: f.get('kind'), label: f.get('label'), detail: f.get('detail'), geometry }) });
+    f.setProperties({ saved: true, id: m.id, n: m.n, by: m.by, createdAt: new Date().toISOString(), name: '', description: '', mine: true });
+    renderMeasureList();
+    return true;
+  } catch (e) {
+    if (drawn.hasFeature(f)) drawn.removeFeature(f);
+    $('result').textContent = `Not saved: ${e.message}`;
+    renderMeasureList();
+    return false;
+  }
+}
+
+async function removeMarkup(f) {
+  if (!isSaved(f)) { drawn.removeFeature(f); return true; }
+  try {
+    await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'DELETE' });
+    if (drawn.hasFeature(f)) drawn.removeFeature(f);
+    return true;
+  } catch (e) { $('result').textContent = `Not removed: ${e.message}`; return false; }
+}
+
+function measureRow(f, canRemove) {
+  const row = document.createElement('li');
+  row.classList.toggle('scratch', defaultColorOf(f) !== SAVED);
+  row.style.borderLeftColor = colorOf(f);
+  row.classList.toggle('selected', f === selected);
+  const txt = document.createElement('button');
+  txt.className = 'row-open';
+  txt.textContent = rowText(f);
+  txt.title = 'Show details';
+  txt.onclick = () => openDetails(f);
+  row.append(txt);
+  if (canRemove) {
+    const del = document.createElement('button');
+    del.className = 'row-del';
+    del.textContent = '×';
+    del.title = `Remove ${isSaved(f) ? 'saved markup' : 'measurement'} ${f.get('n')}`;
+    del.setAttribute('aria-label', del.title);
+    del.onclick = () => removeMarkup(f);
+    row.append(del);
+  }
+  return row;
+}
+
+function renderMeasureList() {
+  const list = $('measure-list');
+  const saved = finished().filter(isSaved).sort(byNumber);
+  const mine = finished().filter((f) => !isSaved(f)).sort(byNumber);
+  const heading = (text) => { const h = document.createElement('li'); h.className = 'heading'; h.textContent = text; return h; };
+  const rows = [];
+  if (markupMode === 'edit') {
+    if (saved.length || mine.length) rows.push(heading('Saved: everyone with access sees these'));
+    rows.push(...[...saved, ...mine].map((f) => measureRow(f, isSaved(f) && canEdit(f))));
+  } else if (markupMode === 'view') {
+    if (saved.length) rows.push(heading('Saved markups'), ...saved.map((f) => measureRow(f, false)));
+    if (mine.length) rows.push(heading('Yours: this browser only'), ...mine.map((f) => measureRow(f, true)));
+  } else {
+    rows.push(...mine.map((f) => measureRow(f, true)));
+  }
+  list.hidden = rows.length === 0;
+  list.replaceChildren(...rows);
+}
+
+// --- Details panel (right side): name, description, the measurement and who made it.
+let pendingSave = null;
+const dStatus = (m) => { $('d-status').textContent = m; };
+
+// The portal stores times in UTC, as "2026-11-20 01:23:45" (SQLite, no zone) or ISO with Z.
+// Show them in the viewer's own time zone: "2026-11-19 6:23 PM".
+function localDateTime(s) {
+  const t = String(s);
+  const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
+  if (Number.isNaN(d.getTime())) return t.slice(0, 10);
+  const p = (n) => String(n).padStart(2, '0');
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`;
+}
+
+function openDetails(f) {
+  if (selected && selected !== f) { flushDetails(); flushStyle(); }
+  selected = f;
+  const editable = canEdit(f);
+  $('d-title').textContent = `${f.get('n')} · ${f.get('kind')}`;
+  $('d-name').value = f.get('name') ?? '';
+  $('d-desc').value = f.get('description') ?? '';
+  $('d-edit').hidden = !editable;
+  $('d-read').hidden = editable;
+  $('d-read-name').textContent = f.get('name') || 'Untitled';
+  $('d-read-desc').textContent = f.get('description') || 'No description.';
+  $('d-detail').textContent = f.get('detail') ?? '';
+  const when = f.get('createdAt') ? ` on ${localDateTime(f.get('createdAt'))}` : '';
+  $('d-meta').textContent = isSaved(f)
+    ? `Saved by ${f.get('by') ?? 'unknown'}${when}. ${markupMode === 'edit' ? 'Everyone with access sees it.' : 'Read-only on this link.'}`
+    : 'Only in this browser.';
+  if (editable) $('d-meta').textContent += ' To adjust it, use Pan: drag a corner, drag a line to add a corner, Alt+click a corner to remove it.';
+  $('d-delete').hidden = !editable;
+  $('d-style').hidden = !editable;
+  $('d-profile').hidden = f.get('kind') !== 'Distance';
+  if (profileOf && profileOf !== f) closeProfile();
+  syncStyleControls(f);
+  dStatus('');
+  $('d-empty').hidden = true;
+  $('d-body').hidden = false;
+  lastOpened = f;
+  syncModify();
+  showPanel(true);
+  renderMeasureList();
+  measures.changed();
+  // Opening a volume shows its result again (with the current base); one made in 3D keeps its heights.
+  // (Not again for the volume just drawn: it is already computing.)
+  if (f.get('kind') === 'Volume' && f.getGeometry().getType() === 'Polygon' && f !== lastVolumeFeature) {
+    const raw = f.getGeometry().getCoordinates()[0];
+    const ring = toSite(raw).map((p, i) => [p[0], p[1], raw[i][2]]);
+    lastVolumeRing = ring.map((p) => [p[0], p[1]]);
+    lastVolumeZ = vertexZFt(ring, crs);
+    lastVolumeFeature = f;
+    $('vol-opts').hidden = false;
+    runVolume();
+  }
+}
+
+// The panel with nothing selected: says how to pick a measurement.
+function openEmptyDetails() {
+  $('d-title').textContent = 'Details';
+  $('d-empty').textContent = finished().length
+    ? 'Click a measurement on the map (with Pan) or in the list on the left to name it and add a description.'
+    : 'No measurements yet. Draw one with Distance, Area or Volume, then name it and add a description here.';
+  $('d-empty').hidden = false;
+  $('d-body').hidden = true;
+  showPanel(true);
+}
+
+function closeDetails() {
+  flushDetails();
+  flushStyle();
+  closeProfile();
+  selected = null;
+  syncModify();
+  showPanel(false);
+  renderMeasureList();
+  measures.changed();
+}
+
+// Tab on the map's right edge: opens the panel on the last measurement looked at (or the newest), or closes it.
+let lastOpened = null;
+const handle = $('details-handle');
+function showPanel(open) {
+  $('details').hidden = !open;
+  document.body.classList.toggle('details-open', open);
+  handle.textContent = open ? '›' : '‹';
+  handle.title = open ? 'Hide the details panel' : 'Show the details panel';
+  handle.setAttribute('aria-label', handle.title);
+  handle.setAttribute('aria-expanded', String(open));
+}
+// Saved markups are swapped for fresh copies on reload, so find the last one again by id.
+function lastOpenedNow() {
+  if (!lastOpened) return null;
+  if (drawn.hasFeature(lastOpened)) return lastOpened;
+  const id = isSaved(lastOpened) ? lastOpened.get('id') : null;
+  return id ? finished().find((f) => f.get('id') === id) ?? null : null;
+}
+handle.onclick = () => {
+  if (!$('details').hidden) { closeDetails(); return; }
+  const all = finished();
+  const f = lastOpenedNow() ?? all[all.length - 1];
+  if (f) openDetails(f); else openEmptyDetails();
+};
+showPanel(false);
+
+function queueDetailsSave() {
+  if (!selected || !canEdit(selected)) return;
+  clearTimeout(pendingSave?.timer);
+  pendingSave = { f: selected, timer: setTimeout(flushDetails, 700) };
+  dStatus('Editing…');
+}
+
+async function flushDetails() {
+  if (!pendingSave) return;
+  const { f, timer } = pendingSave;
+  clearTimeout(timer);
+  pendingSave = null;
+  const name = $('d-name').value.trim();
+  const description = $('d-desc').value.trim();
+  if (name === (f.get('name') ?? '') && description === (f.get('description') ?? '')) { dStatus(''); return; }
+  if (!isSaved(f)) {
+    f.setProperties({ name, description });
+    saveScratch();
+    renderMeasureList();
+    dStatus('Saved in this browser.');
+    return;
+  }
+  dStatus('Saving…');
+  try {
+    const m = await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'PATCH', body: JSON.stringify({ name, description }) });
+    f.setProperties({ name: m.name, description: m.description });
+    renderMeasureList();
+    if (selected === f) dStatus('Saved.');
+  } catch (e) {
+    if (selected === f) dStatus(`Not saved: ${e.message}`);
+  }
+}
+
+// Color and opacity: shown on the map at once, saved after a short pause (the slider sends many changes).
+const PALETTE = [
+  ['#ffcc00', 'Yellow'], ['#ff8c1a', 'Orange'], ['#ff3b30', 'Red'], ['#ff4fd8', 'Pink'],
+  ['#a970ff', 'Purple'], ['#4fd1ff', 'Blue'], ['#34c759', 'Green'], ['#ffffff', 'White'], ['#000000', 'Black'],
+];
+let pendingStyle = null;
+for (const [hex, name] of PALETTE) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'd-swatch';
+  b.dataset.color = hex;
+  b.style.background = hex;
+  b.title = name;
+  b.setAttribute('aria-label', name);
+  b.setAttribute('role', 'radio');
+  // The default color is stored as "" so it follows the viewer's default.
+  b.onclick = () => setStyle({ color: selected && hex === defaultColorOf(selected) ? '' : hex });
+  $('d-colors').append(b);
+}
+function syncStyleControls(f) {
+  const c = colorOf(f);
+  for (const b of $('d-colors').children) b.setAttribute('aria-checked', String(b.dataset.color === c));
+  const pct = Math.round(opacityOf(f) * 100);
+  $('d-opacity').value = String(pct);
+  $('d-opacity-val').textContent = `${pct}%`;
+}
+function setStyle(patch) {
+  const f = selected;
+  if (!f || !canEdit(f)) return;
+  f.setProperties(patch);
+  syncStyleControls(f);
+  renderMeasureList();
+  clearTimeout(pendingStyle?.timer);
+  pendingStyle = { f, timer: setTimeout(flushStyle, 500) };
+  dStatus('Editing…');
+}
+async function flushStyle() {
+  if (!pendingStyle) return;
+  const { f, timer } = pendingStyle;
+  clearTimeout(timer);
+  pendingStyle = null;
+  const color = f.get('color') || '';
+  const opacity = Math.round(opacityOf(f) * 100);
+  if (!isSaved(f)) {
+    saveScratch();
+    if (selected === f) dStatus('Saved in this browser.');
+    return;
+  }
+  if (selected === f) dStatus('Saving…');
+  try {
+    const m = await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'PATCH', body: JSON.stringify({ color, opacity }) });
+    f.setProperties({ color: m.color, opacity: m.opacity });
+    if (selected === f) dStatus('Saved.');
+  } catch (e) {
+    if (selected === f) dStatus(`Not saved: ${e.message}`);
+  }
+}
+$('d-opacity').addEventListener('input', (e) => setStyle({ opacity: Number(e.target.value) }));
+$('d-opacity').addEventListener('change', flushStyle);
+
+$('d-name').addEventListener('input', queueDetailsSave);
+$('d-desc').addEventListener('input', queueDetailsSave);
+$('d-name').addEventListener('blur', flushDetails);
+$('d-desc').addEventListener('blur', flushDetails);
+$('d-close').onclick = closeDetails;
+$('d-delete').onclick = async () => {
+  const f = selected;
+  if (!f) return;
+  if (isSaved(f) && !confirm(`Delete markup ${f.get('n')} for everyone with access to this site?`)) return;
+  pendingSave = null;
+  pendingStyle = null;
+  await removeMarkup(f);
+};
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (plans.editing()) { plans.escape(); return; }
+  if (!$('pano').hidden) { closePanorama(); return; }
+  if (!$('vid').hidden) { panos.closeVideo(); return; }
+  if (!$('details').hidden && !draw) closeDetails();
+});
+drawn.on('removefeature', (e) => {
+  if (e.feature === lastOpened && !restoring) lastOpened = null; // deleted, not just reloaded
+  if (e.feature === selected) { pendingSave = null; pendingStyle = null; closeDetails(); }
+});
+
+// Click a finished measurement on the map (with Pan selected) to open its details.
+const markupAt = (pixel) => map.forEachFeatureAtPixel(pixel, (f) => (f.get('n') ? f : undefined), { layerFilter: (l) => l === measures, hitTolerance: 6 });
+map.on('singleclick', (e) => {
+  if (draw || plans.editing()) return;
+  const p = panos.panoAt(e.pixel);
+  if (p) { panos.open(p, e.coordinate, e.pixel); return; }
+  if (e.originalEvent.altKey && selected) return; // Alt+click removes a corner of the selected markup (Modify)
+  const f = markupAt(e.pixel);
+  if (f === selected && f) return;
+  if (f) openDetails(f);
+  else if (selected) closeDetails();
+});
+map.on('pointermove', (e) => {
+  if (draw || e.dragging) return;
+  const onPin = panos.hover(e.pixel);
+  map.getTargetElement().style.cursor = onPin || markupAt(e.pixel) ? 'pointer' : '';
+});
+
+// Scratch measurements (not saved to the portal) persist in this browser, per site.
+let restoring = false;
+function saveScratch() {
+  if (restoring || markupMode === 'edit') return;
+  const feats = finished().filter((f) => !isSaved(f));
+  try {
+    if (feats.length) localStorage.setItem(MEASURE_KEY, geojson.writeFeatures(feats, { decimals: 9 }));
+    else localStorage.removeItem(MEASURE_KEY);
+  } catch {}
+}
+drawn.on(['addfeature', 'removefeature', 'clear'], () => { renderMeasureList(); saveScratch(); });
+
+async function loadSavedMarkups() {
+  const data = await api(MARKUPS_URL);
+  const keepId = selected && isSaved(selected) ? selected.get('id') : null;
+  const typing = document.activeElement === $('d-name') || document.activeElement === $('d-desc');
+  restoring = true;
+  for (const f of finished().filter(isSaved)) { if (f !== selected) drawn.removeFeature(f); }
+  const fresh = data.markups.map(savedFeature);
+  for (const f of fresh) {
+    if (keepId && f.get('id') === keepId) {
+      // Keep the open feature object; take the latest text unless it's being typed in.
+      if (!typing && !pendingSave) selected.setProperties({ name: f.get('name'), description: f.get('description') });
+      if (!pendingStyle) selected.setProperties({ color: f.get('color'), opacity: f.get('opacity') });
+    } else drawn.addFeature(f);
+  }
+  if (keepId && !fresh.some((f) => f.get('id') === keepId)) drawn.removeFeature(selected);
+  restoring = false;
+  renderMeasureList();
+  if (selected && !typing && !pendingSave && drawn.hasFeature(selected)) openDetails(selected);
+}
+
+$('clear').onclick = async () => {
+  lastVolumeRing = null; lastVolumeZ = null; lastVolumeFeature = null;
+  if (markupMode === 'edit') {
+    // Only the markups this person may change (their own; all of them for the site's pilot and admins).
+    const saved = finished().filter((f) => isSaved(f) && canEdit(f));
+    if (!saved.length) { $('result').textContent = 'No markups of yours to clear.'; return; }
+    if (!confirm(`Delete ${saved.length} saved markup${saved.length > 1 ? 's' : ''} you can change, for everyone with access to this site?`)) return;
+    let failed = 0;
+    for (const f of saved) if (!(await removeMarkup(f))) failed++;
+    $('result').textContent = failed ? `Cleared, but ${failed} couldn't be removed.` : 'Cleared.';
+    return;
+  }
+  for (const f of finished().filter((f) => !isSaved(f))) drawn.removeFeature(f);
+  measureCount = 0;
+  $('result').textContent = 'Cleared.';
+};
+
+(async () => {
+  if (site.markups === 'edit' || site.markups === 'view') {
+    try {
+      markupMode = site.markups;
+      await loadSavedMarkups();
+      // Pick up other people's markups when coming back to the tab.
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !editBusy) loadSavedMarkups().catch(() => {}); });
+    } catch (e) { markupMode = 'local'; console.warn('Saved markups unavailable', e); }
+  }
+  $('measure-hint').textContent = markupMode === 'edit'
+    ? 'Measurements you finish are saved for everyone with access to this site. Click one to name it.'
+    : markupMode === 'view' ? 'Your measurements (blue) stay in this browser. Click one to see details.' : 'Click a measurement to name it.';
+  if (markupMode !== 'edit') {
+    try {
+      const stored = localStorage.getItem(MEASURE_KEY);
+      if (stored) {
+        const feats = geojson.readFeatures(stored).filter((f) => f.get('n') && f.get('label'));
+        feats.forEach((f) => f.unset('saved'));
+        restoring = true;
+        drawn.addFeatures(feats);
+        restoring = false;
+        measureCount = Math.max(0, ...feats.map((f) => Number(f.get('n')) || 0));
+      }
+    } catch (e) { restoring = false; console.warn('Saved measurements could not be restored', e); }
+  }
+  renderMeasureList();
+  measures.changed();
+})();
+
+// --- Timeline / compare: swap layer sources in place; keep the camera, drawings and the last volume polygon.
+function applyView(v) {
+  view = v;
+  flight = v.compare ? v.a : v.flight;
+  history.replaceState(null, '', viewHash(v));
+  $('flight').textContent = v.compare ? `${v.a.date}  ⇄  ${v.b.date}` : flight.date;
+  $('to-3d').href = `./3d.html${location.search}${viewHash(v)}`;
+  ortho.setSource(makeOrthoSource(flight)); watchTiles(ortho.getSource());
+  dsm.setSource(makeDsmSource(flight));
+  if (v.compare) {
+    orthoB.setSource(makeOrthoSource(v.b)); watchTiles(orthoB.getSource());
+    dsmB.setSource(makeDsmSource(v.b));
+    change.setSource(makeChangeSource(flight, v.b));
+    const cs = change.getSource();
+    cs.on('change', () => { if (cs.getState() === 'error') status(`Elevation change unavailable: ${cs.getError()?.message ?? 'the two DSMs are not on the same grid'}`); });
+  }
+  syncLayers();
+  panos.setFlight(flight.dir); // compare: flight 1's panoramas
+  swipe.show(v.compare, v.compare ? v.split : undefined);
+  $('timeline').hidden = v.compare;
+  if (!v.compare) renderTimeline($('timeline'), site, flight, selectFlight);
+  renderHandoverPanel($('handover'), site, flight, v.compare);
+  status(v.compare ? `Comparing ${v.a.date} and ${v.b.date}` : `${flight.date} loaded`);
+  runVolume(); // same polygon, this view's surface(s)
+  if (profileOf) openProfile(profileOf); // the new date(s)
+}
+const selectFlight = (f) => applyView({ compare: false, flight: f });
+$('site-name').textContent = site.name ?? site.site;
+decorateHeader(site);
+document.title = `${site.name ?? site.site} · SiteFlyte`;
+setupComparePanel($('compare'), site, view, applyView);
+applyView(view);
+
+window.__map = map; // for debugging in the browser pane
+window.__selectFlight = (dir) => selectFlight(site.flights.find((f) => f.dir === dir));
+window.__test = { describe, transform, dsm, dsmB, change, computeChange, dsmFt, getDsm, computeVolume, flightFile, applyView, get view() { return view; }, swipe, setRing: (r) => { lastVolumeRing = r; return runVolume(); } };

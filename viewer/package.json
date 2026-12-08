@@ -1,0 +1,30 @@
+{
+  "name": "siteflyte-viewer",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite --port 5180 --host 127.0.0.1",
+    "build": "vite build",
+    "build:portal": "vite build --base /viewer/ --outDir ../app/public/viewer --emptyOutDir"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@giro3d/giro3d": "2.0.7",
+    "@photo-sphere-viewer/compass-plugin": "5.15.1",
+    "@photo-sphere-viewer/core": "5.15.1",
+    "@photo-sphere-viewer/equirectangular-tiles-adapter": "5.15.1",
+    "delaunator": "5.1.0",
+    "geotiff": "3.0.5",
+    "ol": "10.8.0",
+    "proj4": "2.23.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  }
+}

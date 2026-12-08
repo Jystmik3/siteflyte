@@ -1,0 +1,73 @@
+// Measuring math and wording shared by the 2D map and the 3D view, so both report the same numbers.
+// Points are in the site CRS: [x, y] or [x, y, z], x/y in the site's horizontal units and z in its
+// vertical units. Results are in US feet (via crs.hToFt / crs.vToFt). Plain functions, no DOM.
+
+export const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Grid (horizontal) length of a polyline, ft. */
+export const planarLength = (pts, hToFt = 1) =>
+  hToFt * pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+
+/** Plan area of a ring (open or closed), ft². */
+export const planarArea = (ring, hToFt = 1) => hToFt ** 2 * Math.abs(ring.reduce((s, p, i) => {
+  const q = ring[(i + 1) % ring.length]; return s + p[0] * q[1] - q[0] * p[1];
+}, 0) / 2);
+
+const hasZ = (pts) => pts.length > 0 && pts.every((p) => Number.isFinite(p[2]));
+
+/** True 3D length along a polyline whose points all have heights, ft; null otherwise. */
+export function slopeLength(pts, crs) {
+  if (!hasZ(pts)) return null;
+  return pts.slice(1).reduce((s, p, i) => {
+    const q = pts[i];
+    return s + Math.hypot((p[0] - q[0]) * crs.hToFt, (p[1] - q[1]) * crs.hToFt, (p[2] - q[2]) * crs.vToFt);
+  }, 0);
+}
+
+/** "Distance: 123.45 ft", plus slope distance and height change when the points have heights. */
+export function distanceText(pts, crs) {
+  const h = planarLength(pts, crs.hToFt);
+  const s = slopeLength(pts, crs);
+  if (s === null) return `Distance: ${fmt(h)} ft`;
+  const dz = (pts.at(-1)[2] - pts[0][2]) * crs.vToFt;
+  const sign = (x) => (x >= 0 ? '+' : '−');
+  const grade = h > 0 ? ` · grade ${sign(dz)}${fmt(Math.abs((100 * dz) / h), 1)}%` : '';
+  return `Distance: ${fmt(h)} ft (horizontal)\nSlope distance: ${fmt(s)} ft\n` +
+    `Height change: ${sign(dz)}${fmt(Math.abs(dz))} ft${grade}`;
+}
+
+/** "Area: 1,234 ft²  (0.028 ac)\nPerimeter: 140.00 ft" for a ring (open). */
+export function areaText(ring, crs) {
+  const sqft = planarArea(ring, crs.hToFt);
+  const closed = [...ring, ring[0]];
+  return `Area: ${fmt(sqft, 0)} ft²  (${fmt(sqft / 43560, 3)} ac)\nPerimeter: ${fmt(planarLength(closed, crs.hToFt))} ft`;
+}
+
+/** One volume result (from volume.js computeVolume) for a flight. */
+export const volumeText = (r, f) =>
+  `Volume · ${f.date} — ${r.base}\n` +
+  `Cut:  ${fmt(r.cutYd3, 1)} yd³  (${fmt(r.cutFt3, 0)} ft³)\n` +
+  `Fill: ${fmt(r.fillYd3, 1)} yd³  (${fmt(r.fillFt3, 0)} ft³)\n` +
+  `Net:  ${fmt(r.netYd3, 1)} yd³\n` +
+  `Area: ${fmt(r.polygonAreaFt2, 0)} ft²` + (r.nodataPixels ? `  (${fmt(100 * r.nodataPixels / r.pixels, 1)}% no data)` : '') + `\n` +
+  `Terrain ${fmt(r.terrain[0])}–${fmt(r.terrain[1])} ft · base ${fmt(r.baseRange[0])}–${fmt(r.baseRange[1])} ft\n` +
+  `${fmt(r.pixels, 0)} px at ${r.resolutionFt.toFixed(3)} ft · ${r.ms.total} ms`;
+
+/** Compare view: the surface change between two dates and each date's own volume. */
+export function compareVolumeText(ch, ra, rb, a, b) {
+  const d = (x) => `${x >= 0 ? '+' : '−'}${fmt(Math.abs(x), 1)}`;
+  return `Surface change ${a.short ?? a.date} → ${b.short ?? b.date} (inside the polygon)\n` +
+    `Added:   ${fmt(ch.addedYd3, 1)} yd³  (higher on [2])\n` +
+    `Removed: ${fmt(ch.removedYd3, 1)} yd³  (lower on [2])\n` +
+    `Net:     ${d(ch.netYd3)} yd³\n` +
+    `Mean ΔZ ${ch.meanChangeFt >= 0 ? '+' : '−'}${Math.abs(ch.meanChangeFt).toFixed(2)} ft over ${fmt(ch.comparedAreaFt2, 0)} ft²` +
+    (ch.nodataPixels ? ` (${fmt(100 * ch.nodataPixels / ch.pixels, 1)}% not on both dates)` : '') + `\n\n` +
+    `[1] ${volumeText(ra, a)}\n\n[2] ${volumeText(rb, b)}\n\n` +
+    `Stockpile change 1 → 2 (each date on its own base): cut ${d(rb.cutYd3 - ra.cutYd3)} yd³, net ${d(rb.netYd3 - ra.netYd3)} yd³`;
+}
+
+/**
+ * Vertex heights in feet for computeVolume's `vertexZ`, from points picked in 3D (site vertical
+ * units). null when any point has no height, so the DSM is sampled instead (the 2D behavior).
+ */
+export const vertexZFt = (ring, crs) => (hasZ(ring) ? ring.map((p) => p[2] * crs.vToFt) : null);

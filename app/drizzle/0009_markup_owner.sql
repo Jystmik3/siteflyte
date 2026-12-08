@@ -1,0 +1,1 @@
+ALTER TABLE `markups` ADD `owner` text;

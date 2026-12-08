@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { parseNew, parseTileIndex, parseTrack } from "./panoramas";
+
+describe("parseTileIndex", () => {
+  const grid = (cols: number, sizes: number[]) => {
+    let o = 0;
+    return { cols, rows: cols / 2, tiles: sizes.map((s) => [(o += s) - s, s]) };
+  };
+
+  it("accepts tiles packed back to back", () => {
+    const t = grid(4, [10, 20, 30, 40, 50, 60, 70, 80]);
+    expect(parseTileIndex(t)).toEqual(t);
+  });
+
+  it("refuses a grid the viewer can't use", () => {
+    expect(parseTileIndex(grid(6, Array(18).fill(10)))).toBeNull(); // not a power of two
+    expect(parseTileIndex({ ...grid(4, Array(8).fill(10)), rows: 4 })).toBeNull(); // not 2:1
+    expect(parseTileIndex(grid(4, Array(7).fill(10)))).toBeNull(); // a tile missing
+  });
+
+  it("refuses gaps, overlaps and empty tiles", () => {
+    const t = grid(4, Array(8).fill(10));
+    expect(parseTileIndex({ ...t, tiles: t.tiles.map(([o, l], i) => (i === 3 ? [o + 1, l] : [o, l])) })).toBeNull();
+    expect(parseTileIndex({ ...t, tiles: t.tiles.map(([o], i) => (i === 0 ? [o, 0] : [o, 10])) })).toBeNull();
+  });
+});
+
+describe("parseNew", () => {
+  const base = { flightDir: "20261117", lat: 40.01, lon: -100.03, width: 8192, height: 4608, yaw: -54.2 };
+  const tiles = { cols: 2, rows: 1, tiles: [[0, 10], [10, 10]] };
+
+  it("takes a photo without tiles, with its camera tilt", () => {
+    expect(parseNew({ ...base, kind: "photo", pitch: -7.4 })).toMatchObject({
+      kind: "photo",
+      pitch: -7.4,
+      yaw: 305.8,
+      tiles: null,
+    });
+  });
+
+  it("needs tiles for a panorama and refuses them on a photo", () => {
+    expect(parseNew({ ...base, kind: "pano" })).toBeNull();
+    expect(parseNew({ ...base, kind: "pano", tiles })).toMatchObject({ kind: "pano" });
+    expect(parseNew({ ...base, tiles })).toMatchObject({ kind: "pano" }); // older clients
+    expect(parseNew({ ...base, kind: "photo", tiles })).toBeNull();
+  });
+
+  it("refuses an unknown kind or an impossible tilt", () => {
+    expect(parseNew({ ...base, kind: "video" })).toBeNull();
+    expect(parseNew({ ...base, kind: "photo", pitch: -120 })).toBeNull();
+  });
+});
+
+describe("videos", () => {
+  const base = { flightDir: "20261117", lat: 40.01, lon: -100.03, width: 1920, height: 1080 };
+  const track = {
+    points: [
+      [0, 40.0241414, -100.0383437, 26.1, -19, -18],
+      [0.5, 40.0241415, -100.0383512, 26.1, -18.6, -18],
+    ],
+  };
+
+  it("needs a flight path, and only a video may have one", () => {
+    expect(parseNew({ ...base, kind: "video", track })).toMatchObject({ kind: "video", tiles: null });
+    expect(JSON.parse(parseNew({ ...base, kind: "video", track })!.track!)).toEqual(track);
+    expect(parseNew({ ...base, kind: "video" })).toBeNull();
+    expect(parseNew({ ...base, kind: "photo", track })).toBeNull();
+  });
+
+  it("refuses a path that goes back in time or off the map", () => {
+    expect(parseTrack({ points: [track.points[1], track.points[0]] })).toBeNull();
+    expect(parseTrack({ points: [track.points[0], [1, 95, -100.03, 26, 0, -18]] })).toBeNull();
+    expect(parseTrack({ points: [track.points[0]] })).toBeNull();
+    expect(parseTrack({ points: [[0, 40.0, -100.0, null, 0, null], [1, 40.0, -100.0, null, 0, null]] })).not.toBeNull();
+  });
+});

@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.claude/
+
+# local site data for the viewer's dev server
+data/
+
+# viewer build output and local settings (a build can carry a basemap key)
+viewer/dist/
+viewer/.env
+viewer/.env.local
+viewer/.env.*.local
+app/public/viewer/
+
+__pycache__/
+*.pyc

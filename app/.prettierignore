@@ -1,0 +1,9 @@
+.claude/
+public/
+pnpm-lock.yaml
+routeTree.gen.ts
+drizzle/
+dist/
+worker-configuration.d.ts
+# Copied from the shadcn package, kept as it came
+src/client/styles/shadcn.css

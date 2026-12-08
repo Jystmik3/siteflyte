@@ -1,0 +1,567 @@
+"""One conversion job: PIX4Dmatic exports in the portal bucket → the portal's served flight layout.
+
+  check       download the inputs, read their coordinate systems, claim / check the site's
+  ortho, dsm  COGs (the same gdal_translate lines as build_flight.bat) and the thumbnail
+  publish 2D  pack 2d<tag> and flight.json (the map goes live)
+  pointcloud  COPC
+  mesh        3D Tiles (Obj2Tiles); a mesh that fails leaves the flight live without it
+  publish 3D  pack 3d<tag> and flight.json with every layer
+  done        raw inputs deleted
+
+Progress goes to sites/<code>/jobs/<jobId>/status.json at every change (JobStatus), and at
+least every HEARTBEAT_S while the job runs: the portal fails a job whose status is 15 min old.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import traceback
+from datetime import date
+
+import gateway as default_gateway
+from packs import build_pack, chunk_name, now_iso
+from units import TO_FT, display_factor, outside_grid, ratio_disagrees, site_grid
+
+WORK = os.environ.get("WORK_DIR", "/work")
+OBJ2TILES = os.environ.get("OBJ2TILES", "/opt/obj2tiles/Obj2Tiles")
+MESH_TIMEOUT = int(os.environ.get("MESH_TIMEOUT_S", str(40 * 60)))
+# Any one GDAL/PDAL call (audit E-06). A whole run is capped at MAX_RUN_S anyway; this stops a
+# single stuck call from holding the container until then.
+STEP_TIMEOUT = int(os.environ.get("STEP_TIMEOUT_S", str(60 * 60)))
+# Sizes no real flight reaches (audit E-04): a 1,000-acre site at 1.5 cm is about 1.8e10 pixels,
+# and the 7 GB upload limit holds roughly 1e9 LAZ points. A side of 1,000,000 px is about 9 miles
+# at 1.5 cm: room for a long road or pipeline corridor, whose total pixels stay small. A file over these is refused before
+# GDAL or PDAL starts on it, so a small file claiming a huge size can't fill the disk or the hours.
+MAX_PIXELS = 5 * 10**10
+MAX_SIDE = 1_000_000
+MAX_POINTS = 3 * 10**9
+MAX_WKT = 20_000
+TOO_BIG = ("The {what} is larger than SiteFlyte takes ({size}). Export it at a coarser resolution, "
+           "or split the site into smaller flights.")
+# data.ts caches a flight's pack list for 60 s: a pack is deleted at least 120 s after the
+# flight.json that stopped naming it.
+GRACE_S = 120
+# status.json's updatedAt is rewritten this often while a step runs (a 40-min mesh writes no
+# step change); the portal's STALL_MS is 15 min.
+HEARTBEAT_S = 150
+# The portal fails a run older than this (flights.ts MAX_RUN_MS) and may start a new attempt,
+# which writes the same status.json: an old run's heartbeat must not outlive it.
+MAX_RUN_S = 75 * 60
+JSON = "application/json"
+
+STEPS = ("check", "ortho", "dsm", "pointcloud", "mesh", "publish")
+PACK_NAME = re.compile(r"^[a-z0-9]{1,8}$")
+FILE_NAME = re.compile(r"^[A-Za-z0-9 _.+()-]{1,200}$")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+LAYER_ORDER = ("ortho", "dsm", "pointcloud", "mesh")
+PACK_2D = ("ortho.cog.tif", "dsm.cog.tif", "dsm_native.cog.tif", "thumb.jpg")
+
+GEOGRAPHIC = ("The files are in latitude/longitude. Export from PIX4Dmatic in a projected system, "
+              "such as State Plane or UTM.")
+TOO_MANY_RETRIES = "This upload has been retried too many times. Cancel it and upload the flight again."
+DISPLAY_CHECK = "The elevation colors for this flight may be off: its heights didn't convert as expected."
+OUTSIDE_GRID = "Part of this flight's elevation is outside the site's elevation grid and won't show in color."
+MESH_FAILED = "The 3D mesh couldn't be built; the flight is live without it."
+NO_CLOUD_SYSTEM = "The point cloud had no coordinate system, so it was given the site's."
+ROLE_NAMES = {"ortho": "orthomosaic", "dsm": "elevation model (DSM)", "pointcloud": "point cloud"}
+
+GDAL_CACHE = ["--config", "GDAL_CACHEMAX", "4096"]
+ORTHO_COG = ["-of", "COG", "-co", "TILING_SCHEME=GoogleMapsCompatible", "-co", "COMPRESS=WEBP", "-co", "QUALITY=85",
+             "-co", "RESAMPLING=BILINEAR", "-co", "OVERVIEW_RESAMPLING=AVERAGE", "-co", "NUM_THREADS=ALL_CPUS",
+             "-co", "BIGTIFF=IF_SAFER", "-co", "ADD_ALPHA=YES"]
+DSM_DISPLAY_COG = ["-of", "COG", "-co", "TARGET_SRS=EPSG:3857", "-co", "RES=0.29858214173897", "-co", "BLOCKSIZE=256",
+                   "-co", "COMPRESS=LERC_DEFLATE", "-co", "MAX_Z_ERROR=0.003", "-co", "RESAMPLING=AVERAGE",
+                   "-co", "OVERVIEW_RESAMPLING=AVERAGE", "-co", "NUM_THREADS=ALL_CPUS"]
+DSM_NATIVE_COG = ["-of", "COG", "-co", "COMPRESS=LERC_ZSTD", "-co", "MAX_Z_ERROR=0.01", "-co", "BLOCKSIZE=512",
+                  "-co", "OVERVIEW_RESAMPLING=AVERAGE", "-co", "NUM_THREADS=ALL_CPUS", "-co", "BIGTIFF=IF_SAFER"]
+
+
+class JobFailed(Exception):
+    """Ends the job with this plain message for the Manage page."""
+
+
+# ---------- pure parts (tested locally)
+
+def pack_tag(job_id, attempt):
+    """First 5 characters of the job id + last digit of the attempt: pack names of 8 characters."""
+    return f"{job_id[:5]}{str(attempt)[-1]}"
+
+
+def base_entry(job):
+    d = job["dir"]
+    day = date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+    short = f"{MONTHS[day.month - 1]} {day.day}"
+    label = (job.get("label") or "").strip() or f"{short}, {day.year} flight"
+    return {"dir": d, "date": day.isoformat(), "short": short, "label": label, "jobId": job["jobId"]}
+
+
+def flight_entry(base, extra, layers, packs):
+    entry = {k: v for k, v in base.items() if k != "jobId"}
+    entry.update({k: v for k, v in extra.items() if v is not None})
+    entry["layers"] = [l for l in LAYER_ORDER if l in layers]
+    entry["packs"] = list(packs)
+    entry["publishedAt"] = now_iso()
+    entry["jobId"] = base["jobId"]
+    return entry
+
+
+def flight_vertical(found):
+    """The flight's heights (claim Vertical) from the DSM and point cloud; JobFailed if they differ.
+
+    A file with a system but no vertical one counts as datum "none". Only a point cloud with no
+    system at all is left out: it gets the site's system. None when neither file was uploaded.
+    """
+    heights = [(r, found[r]) for r in ("dsm", "pointcloud") if r in found and found[r].horizontal]
+    if not heights:
+        return None
+    verticals = [d.vertical or {"datum": "none", "name": "", "unit": None} for _, d in heights]
+    if len({v["datum"] for v in verticals}) > 1:
+        names = [v["name"] or "no height system" for v in verticals]
+        raise JobFailed(f"The elevation model and the point cloud have different height systems "
+                        f"({names[0]} and {names[1]}). Export them again in one system.")
+    return verticals[0]
+
+
+def delete_pack(gw, prefix, name, chunks=None):
+    """Chunks first, the index last (so a cut-off delete can be finished from the index)."""
+    if chunks is None:
+        index = gw.get_json(f"{prefix}/{name}.json")
+        chunks = int(index.get("chunks", 0)) if isinstance(index, dict) else 0
+    for i in range(chunks):
+        gw.delete(f"{prefix}/{chunk_name(name, i)}")
+    gw.delete(f"{prefix}/{name}.json")
+
+
+def retire(gw, prefix, names, sleep=time.sleep):
+    """Deletes packs flight.json no longer names, once the portal's 60 s pack cache has let go."""
+    names = [n for n in dict.fromkeys(names) if PACK_NAME.match(n)]
+    if not names:
+        return
+    sleep(GRACE_S)
+    for name in names:
+        delete_pack(gw, prefix, name)
+
+
+def publish(gw, site, dir, entry, packs, previous, sleep=time.sleep):
+    """Uploads packs [(index, folder)], then flight.json; then deletes the `previous` packs it
+    no longer names, GRACE_S later (`sleep` is how the wait happens)."""
+    prefix = f"sites/{site}/{dir}"
+    for index, folder in packs:
+        name = index["pack"]
+        for i in range(index["chunks"]):
+            gw.put(f"{prefix}/{chunk_name(name, i)}", os.path.join(folder, chunk_name(name, i)))
+        gw.put(f"{prefix}/{name}.json", os.path.join(folder, f"{name}.json"), content_type=JSON)
+    gw.put(f"{prefix}/flight.json", json.dumps(entry).encode(), content_type=JSON)
+    retire(gw, prefix, [p for p in previous if p not in entry["packs"]], sleep)
+
+
+# ---------- status.json
+
+class Status:
+    def __init__(self, gw, job, now=now_iso):
+        self.gw = gw
+        self.now = now
+        self.key = f"sites/{job['site']}/jobs/{job['jobId']}/status.json"
+        t = now()
+        self.data = {"jobId": job["jobId"], "attempt": job["attempt"], "state": "running",
+                     "steps": {s: "pending" for s in STEPS}, "live": [], "message": None, "warnings": [],
+                     "startedAt": t, "updatedAt": t, "finishedAt": None}
+        self.current = "check"
+        self._lock = threading.Lock()  # one write at a time: the job's and the heartbeat's
+        self._stop = threading.Event()
+        self._beat = None
+
+    def write(self):
+        with self._lock:
+            self.data["updatedAt"] = self.now()
+            try:
+                body = json.dumps(self.data).encode()
+                self.gw.put(self.key, body, content_type=JSON)
+            except Exception as e:  # the portal fails a job whose status stalls; keep converting
+                print(f"status write failed: {e}", flush=True)
+
+    def start_heartbeat(self, interval=HEARTBEAT_S, max_run=MAX_RUN_S, clock=time.monotonic):
+        """Rewrites status.json every `interval` s while the job runs, for at most `max_run` s;
+        finish() stops it."""
+        until = clock() + max_run
+        def beat():
+            while not self._stop.wait(interval):
+                if clock() > until:
+                    return
+                if self.data["state"] == "running":
+                    self.write()
+        self._beat = threading.Thread(target=beat, name="status-heartbeat", daemon=True)
+        self._beat.start()
+
+    def stop_heartbeat(self):
+        self._stop.set()
+        if self._beat is not None and self._beat is not threading.current_thread():
+            self._beat.join(timeout=5)
+
+    def step(self, name, state):
+        if state == "running":
+            self.current = name
+        self.data["steps"][name] = state
+        self.write()
+
+    def warn(self, text):
+        if text not in self.data["warnings"]:
+            self.data["warnings"].append(text)
+            self.write()
+
+    def live(self, packs):
+        self.data["live"] = list(packs)
+        self.write()
+
+    def finish(self, state, message=None):
+        self.stop_heartbeat()  # before the final write: no beat may follow it
+        self.data["state"] = state
+        self.data["message"] = message
+        if state == "failed" and self.data["steps"].get(self.current) == "running":
+            self.data["steps"][self.current] = "failed"
+        self.data["finishedAt"] = now_iso()
+        self.write()
+
+
+# ---------- the job
+
+def validate(job):
+    """Raises ValueError unless the job is a JobRequest whose inputs sit under its own folder."""
+    if not isinstance(job, dict):
+        raise ValueError("job is not an object")
+    if not re.fullmatch(r"[a-z0-9]{26}", str(job.get("jobId", ""))):
+        raise ValueError("bad jobId")
+    if not isinstance(job.get("attempt"), int) or isinstance(job["attempt"], bool) or job["attempt"] < 1:
+        raise ValueError("bad attempt")
+    if not re.fullmatch(r"[a-z0-9]{4}", str(job.get("site", ""))):
+        raise ValueError("bad site")
+    if not re.fullmatch(r"\d{8}", str(job.get("dir", ""))):
+        raise ValueError("bad dir")
+    if not isinstance(job.get("label", ""), str):
+        raise ValueError("bad label")
+    inputs = job.get("inputs")
+    if not isinstance(inputs, dict) or not inputs.get("ortho"):
+        raise ValueError("no orthomosaic")
+    base = f"sites/{job['site']}/jobs/{job['jobId']}/in/"
+    for role in ("ortho", "dsm", "pointcloud"):
+        if inputs.get(role):
+            _check_key(inputs[role], base + role + "/")
+    mesh = inputs.get("mesh") or []
+    if not isinstance(mesh, list):
+        raise ValueError("bad mesh")
+    for key in mesh:
+        _check_key(key, base + "mesh/")
+    prev = job.get("previousPacks", [])
+    if not isinstance(prev, list) or not all(isinstance(p, str) and PACK_NAME.match(p) for p in prev):
+        raise ValueError("bad previousPacks")
+
+
+def _check_key(key, folder):
+    name = key[len(folder):] if isinstance(key, str) and key.startswith(folder) else ""
+    if not FILE_NAME.match(name) or name in (".", ".."):
+        raise ValueError(f"bad input key {key!r}")
+
+
+def sh(args, log=None, timeout=STEP_TIMEOUT):
+    print("$", " ".join(a if len(a) < 200 else a[:60] + "…" for a in args), flush=True)
+    if log:
+        with open(log, "w") as f:
+            subprocess.run(args, check=True, stdout=f, stderr=subprocess.STDOUT, timeout=timeout)
+    else:
+        subprocess.run(args, check=True, timeout=timeout)
+
+
+def run(job, gw=default_gateway, sleep=time.sleep):
+    validate(job)
+    site, dir_, job_id, attempt = job["site"], job["dir"], job["jobId"], job["attempt"]
+    prefix = f"sites/{site}/{dir_}"
+    tag = pack_tag(job_id, attempt)
+    name2d, name3d = f"2d{tag}", f"3d{tag}"
+    previous = list(job.get("previousPacks", []))
+    inputs = job["inputs"]
+    work = os.path.join(WORK, f"{job_id}-{attempt}")
+    src, out, packs_dir = (os.path.join(work, d) for d in ("in", "out", "packs"))
+    st = Status(gw, job)
+    st.start_heartbeat()
+    # Pack objects uploaded but not yet live {name: chunks}; when the 2D flight.json went up.
+    state = {"uploaded": {}, "flight_2d_at": None}
+
+    try:
+        # Pack tags repeat every 10 attempts: never overwrite (and later delete) a live pack.
+        if name2d in previous or name3d in previous:
+            raise JobFailed(TOO_MANY_RETRIES)
+        shutil.rmtree(work, ignore_errors=True)
+        for d in (src, out, packs_dir):
+            os.makedirs(d)
+        for role in ("dsm", "pointcloud", "mesh"):
+            if not inputs.get(role):
+                st.data["steps"][role] = "skipped"
+
+        # 1. check
+        st.step("check", "running")
+        local = {}
+        for role in ("ortho", "dsm", "pointcloud"):
+            if inputs.get(role):
+                local[role] = gw.get(inputs[role], os.path.join(src, role, inputs[role].rsplit("/", 1)[1]))
+        mesh_dir = os.path.join(src, "mesh")
+        for key in inputs.get("mesh") or []:
+            gw.get(key, os.path.join(mesh_dir, key.rsplit("/", 1)[1]))
+        reply, found = check(gw, job, local)
+        st.step("check", "done")
+
+        # 2. ortho, dsm
+        st.step("ortho", "running")
+        sh(["gdal_translate", "-q", *ORTHO_COG, *GDAL_CACHE, local["ortho"], os.path.join(out, "ortho.cog.tif")])
+        sh(["gdal_translate", "-q", "-of", "JPEG", "-outsize", "512", "0", "-b", "1", "-b", "2", "-b", "3",
+            os.path.join(out, "ortho.cog.tif"), os.path.join(out, "thumb.jpg")])
+        os.remove(local["ortho"])
+        st.step("ortho", "done")
+        layers, extra = ["ortho"], {}
+        if "dsm" in local:
+            st.step("dsm", "running")
+            extra.update(dsm(local["dsm"], out, reply, found["dsm"], st))
+            os.remove(local["dsm"])
+            layers.append("dsm")
+            st.step("dsm", "done")
+
+        # 3. publish 2D
+        st.step("publish", "running")
+        base = base_entry(job)
+        files = [(n, os.path.join(out, n)) for n in PACK_2D if os.path.exists(os.path.join(out, n))]
+        index2d = build_pack(name2d, files, packs_dir, site=site, dir=dir_)
+        for _, path in files:  # disk: the pack holds them now
+            os.remove(path)
+        state["uploaded"][name2d] = index2d["chunks"]
+        publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d]), [(index2d, packs_dir)], [])
+        state["flight_2d_at"] = time.monotonic()
+        del state["uploaded"][name2d]  # live now: kept even if a later step fails
+        for i in range(index2d["chunks"]):
+            os.remove(os.path.join(packs_dir, chunk_name(name2d, i)))
+        st.step("publish", "done")
+        st.live(["2d"])
+
+        # 4. point cloud
+        files3d = []
+        if "pointcloud" in local:
+            st.step("pointcloud", "running")
+            target = os.path.join(out, "pointcloud.copc.laz")
+            cmd = ["pdal", "translate", local["pointcloud"], target, "--writer", "writers.copc",
+                   "--writers.copc.threads=4"]
+            if not found["pointcloud"].horizontal:
+                cmd.append(f"--writers.copc.a_srs={reply['horizontal']['wkt']}")
+                st.warn(NO_CLOUD_SYSTEM)
+            sh(cmd)
+            os.remove(local["pointcloud"])
+            files3d.append(("pointcloud.copc.laz", target))
+            layers.append("pointcloud")
+            st.step("pointcloud", "done")
+
+        # 5. mesh
+        if inputs.get("mesh"):
+            st.step("mesh", "running")
+            mesh_files, offset = mesh(mesh_dir, out, work)
+            shutil.rmtree(mesh_dir, ignore_errors=True)
+            if mesh_files:
+                files3d += mesh_files
+                extra["meshOffset"] = offset
+                layers.append("mesh")
+                st.step("mesh", "done")
+            else:
+                st.data["steps"]["mesh"] = "failed"
+                st.warn(MESH_FAILED)
+
+        # 6. publish 3D; then retire the replaced flight's packs, GRACE_S after the 2D flight.json
+        since_2d = state["flight_2d_at"]
+
+        def wait_since_2d(seconds):
+            sleep(max(0.0, seconds - (time.monotonic() - since_2d)))
+
+        if files3d:
+            st.step("publish", "running")
+            index3d = build_pack(name3d, files3d, packs_dir, site=site, dir=dir_)
+            for _, path in files3d:
+                os.remove(path)
+            state["uploaded"][name3d] = index3d["chunks"]
+            publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d, name3d]), [(index3d, packs_dir)], [])
+            del state["uploaded"][name3d]  # live
+            st.data["steps"]["publish"] = "done"
+            st.live(["2d", "3d"])
+        _quietly(retire, gw, prefix, previous, wait_since_2d)
+
+        # 7. done
+        for key in _input_keys(inputs):
+            _quietly(gw.delete, key)
+        st.finish("done")
+    except Exception as e:
+        if isinstance(e, JobFailed):
+            message = str(e)
+        else:
+            traceback.print_exc()
+            message = f"The conversion failed at the {st.current} step. Retry it."
+        st.finish("failed", message)
+        _clean_up(gw, prefix, state, previous, sleep)
+    finally:
+        st.stop_heartbeat()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _clean_up(gw, prefix, state, previous, sleep):
+    """Failed: delete this attempt's pack objects that aren't live. If the new 2D went live, the
+    packs it replaced are named nowhere now: retire them too. Raw files stay for Retry."""
+    for name, chunks in state["uploaded"].items():
+        _quietly(delete_pack, gw, prefix, name, chunks)
+    since = state["flight_2d_at"]
+    if since is not None:
+        _quietly(retire, gw, prefix, previous, lambda s: sleep(max(0.0, s - (time.monotonic() - since))))
+
+
+def _quietly(fn, *args):
+    """Clean-up: a failure leaves an orphan object behind, not a failed job."""
+    try:
+        fn(*args)
+    except Exception:
+        traceback.print_exc()
+
+
+def _input_keys(inputs):
+    keys = [inputs[r] for r in ("ortho", "dsm", "pointcloud") if inputs.get(r)]
+    return keys + list(inputs.get("mesh") or [])
+
+
+def size_check(role, size):
+    """JobFailed when a file is bigger than any real flight. size: ("pixels", width, height) for
+    a raster, ("points", count) for a point cloud."""
+    what = ROLE_NAMES[role]
+    if size[0] == "pixels":
+        _, w, h = size
+        if w > MAX_SIDE or h > MAX_SIDE or w * h > MAX_PIXELS:
+            raise JobFailed(TOO_BIG.format(what=what, size=f"{w:,} × {h:,} pixels"))
+    elif size[1] > MAX_POINTS:
+        raise JobFailed(TOO_BIG.format(what=what, size=f"{size[1]:,} points"))
+
+
+# ---------- steps that need GDAL / PDAL / Obj2Tiles
+
+def check(gw, job, local):
+    """Reads every file's system, claims the site's, and fails on any mismatch.
+    Returns (claim reply, {role: Detected})."""
+    import crsinfo
+
+    found = {}
+    for role, path in local.items():
+        try:
+            found[role] = crsinfo.detect(path)
+        except crsinfo.UnsupportedUnit:
+            raise JobFailed(f"The {ROLE_NAMES[role]} uses a unit other than meters, feet or US survey feet. "
+                            "Export it again in a system that uses one of those.")
+    for role, path in local.items():
+        size_check(role, crsinfo.size_of(path))
+    for role, d in found.items():
+        if d.geographic:
+            raise JobFailed(GEOGRAPHIC)
+        if not d.horizontal and role != "pointcloud":
+            raise JobFailed(f"The {ROLE_NAMES[role]} has no coordinate system. "
+                            "Export it again from PIX4Dmatic with one.")
+    ortho = found["ortho"]
+    for role, d in found.items():
+        if d.horizontal and not crsinfo.same_horizontal(ortho.wkt, d.wkt):
+            raise JobFailed(f"The files are in different coordinate systems: the orthomosaic is in "
+                            f"{ortho.horizontal['name']}, the {ROLE_NAMES[role]} in {d.horizontal['name']}. "
+                            "Export them again in one system.")
+
+    vertical = flight_vertical(found)
+    grid = site_grid(crsinfo.footprint_3857(local["dsm"])) if "dsm" in local else None
+
+    def claim(horizontal):
+        try:
+            return gw.claim({"jobId": job["jobId"], "attempt": job["attempt"], "site": job["site"],
+                             "horizontal": horizontal, "vertical": vertical, "grid": grid})
+        except default_gateway.Refused as e:
+            if e.status == 409:
+                raise JobFailed("This conversion was stopped or started again.")
+            raise
+
+    reply = claim(ortho.horizontal)
+    site_h = reply.get("horizontal") or {}
+    if not site_h.get("wkt") or not crsinfo.same_horizontal(ortho.wkt, site_h["wkt"]):
+        raise JobFailed(crsinfo.describe_mismatch(ortho.horizontal, site_h, "horizontal"))
+    # The portal fills the site's heights and grid only for a horizontal identical to the stored
+    # one (code and WKT). The same system written differently (a custom WKT) passes the check
+    # above but filled nothing: claim again with the site's own horizontal, copied exactly.
+    exact = (site_h.get("code"), site_h["wkt"]) == (ortho.horizontal["code"], ortho.horizontal["wkt"])
+    if not exact and ((vertical and not reply.get("vertical")) or (grid and not reply.get("grid"))):
+        try:  # unfilled heights only cost the height lock: keep the first reply if this fails
+            reply = claim({**ortho.horizontal, "code": site_h.get("code"), "wkt": site_h["wkt"]})
+        except JobFailed:
+            raise
+        except Exception as e:
+            print(f"second claim failed: {e}", flush=True)
+    if vertical and reply.get("vertical") and vertical["datum"] != reply["vertical"]["datum"]:
+        raise JobFailed(crsinfo.describe_mismatch(vertical, reply["vertical"], "vertical"))
+    # The reply's WKT goes to PDAL as an argument later (audit E-05): it must still be a system
+    # osr reads and the same one, whichever claim it came from.
+    final_wkt = (reply.get("horizontal") or {}).get("wkt")
+    if (not isinstance(final_wkt, str) or len(final_wkt) > MAX_WKT
+            or not crsinfo.same_horizontal(ortho.wkt, final_wkt)):
+        raise JobFailed(crsinfo.describe_mismatch(ortho.horizontal, reply.get("horizontal") or {}, "horizontal"))
+    return reply, found
+
+
+def dsm(path, out, reply, found, st):
+    """The analysis DSM (native) and the display DSM (site grid); returns dsmRangeFt, dsmDisplayFt."""
+    import crsinfo
+
+    native = os.path.join(out, "dsm_native.cog.tif")
+    display = os.path.join(out, "dsm.cog.tif")
+    footprint = crsinfo.footprint_3857(path)
+    # The site's grid; this flight's own if the site has none (its system wasn't stored exactly).
+    grid = reply.get("grid") or site_grid(footprint)
+    sh(["gdal_translate", "-q", *DSM_NATIVE_COG, *GDAL_CACHE, path, native])
+    sh(["gdal_translate", "-q", *DSM_DISPLAY_COG, "-co", "EXTENT=" + ",".join(repr(float(v)) for v in grid),
+        *GDAL_CACHE, path, display])
+    if outside_grid(footprint, grid):
+        st.warn(OUTSIDE_GRID)
+    v_unit = (found.vertical or {}).get("unit")
+    to_ft = TO_FT[v_unit or found.horizontal["unit"]]
+    lo, hi = crsinfo.min_max(native)
+    _, display_hi = crsinfo.min_max(display)
+    factor = display_factor(v_unit, found.horizontal["unit"])
+    if ratio_disagrees(hi * to_ft, display_hi or 0, factor):
+        st.warn(DISPLAY_CHECK)
+    return {"dsmRangeFt": [round(lo * to_ft, 2), round(hi * to_ft, 2)], "dsmDisplayFt": factor}
+
+
+def mesh(mesh_dir, out, work):
+    """Obj2Tiles into out/mesh; returns ([(path in pack, local path)], meshOffset) or ([], None)."""
+    objs = sorted(n for n in os.listdir(mesh_dir) if n.lower().endswith(".obj")) if os.path.isdir(mesh_dir) else []
+    offset_file = os.path.join(mesh_dir, "offset.xyz")
+    target = os.path.join(out, "mesh")
+    log = os.path.join(work, "obj2tiles.log")
+    try:
+        if not objs or not os.path.exists(offset_file):
+            raise RuntimeError("mesh: no .obj or no offset.xyz")
+        with open(offset_file) as f:  # three numbers: a few dozen bytes (audit E-02)
+            offset = [float(v) for v in f.read(256).split()[:3]]
+        if len(offset) != 3:
+            raise RuntimeError("mesh: offset.xyz isn't three numbers")
+        sh([OBJ2TILES, "--lods", "2", "--divisions", "3", "--unlit", os.path.join(mesh_dir, objs[0]), target],
+           log=log, timeout=MESH_TIMEOUT)
+        if not os.path.exists(os.path.join(target, "tileset.json")):
+            raise RuntimeError("mesh: Obj2Tiles wrote no tileset.json")
+        shutil.copyfile(offset_file, os.path.join(target, "offset.xyz"))
+    except Exception:
+        traceback.print_exc()
+        if os.path.exists(log):
+            with open(log, errors="replace") as f:
+                print(f.read()[-4000:], flush=True)
+        shutil.rmtree(target, ignore_errors=True)
+        return [], None
+    files = []
+    for root, _, names in os.walk(target):
+        for n in names:
+            p = os.path.join(root, n)
+            files.append(("mesh/" + os.path.relpath(p, target).replace(os.sep, "/"), p))
+    return sorted(files), offset

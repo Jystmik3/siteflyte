@@ -1,0 +1,180 @@
+:root { --bg:#14171c; --panel:#1d2128; --line:#2c323c; --text:#e6e9ee; --muted:#9aa3ae; --accent:#2f8fff; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, sans-serif; }
+body { display:grid; grid-template: "top top" 44px "tl tl" auto "panel map" 1fr "foot foot" 28px / 260px 1fr; }
+.topbar .client-logo { display:block; height:28px; width:auto; max-width:180px; object-fit:contain; flex:none; }
+@media (max-width:600px) { .topbar .client-logo { height:20px; max-width:80px; } }
+.topbar { grid-area:top; display:flex; gap:8px; align-items:center; padding:0 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+.sep { color:var(--muted); }
+.panel { grid-area:panel; padding:10px 14px; border-right:1px solid var(--line); background:var(--panel); overflow:auto; }
+.panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 8px; }
+.panel label { display:block; padding:4px 0; }
+.tools { display:flex; flex-wrap:wrap; gap:6px; }
+.tools button { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; }
+.tools button.on { background:var(--accent); border-color:var(--accent); }
+.volopts { margin-top:10px; display:grid; gap:6px; }
+.volopts label { padding:0; }
+.volopts select, .volopts input[type=number] { width:100%; margin-top:3px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; }
+.result { margin-top:8px; padding:8px; background:#262b33; border-radius:6px; font-variant-numeric:tabular-nums; white-space:pre-line; }
+#map, #view { grid-area:map; position:relative; overflow:hidden; }
+.statusbar { grid-area:foot; display:flex; justify-content:space-between; padding:0 14px; align-items:center; font-size:12px; color:var(--muted); border-top:1px solid var(--line); background:var(--panel); }
+.ol-scale-line { bottom:10px; left:10px; }
+/* Flight dates: a thin strip under the top bar, same on every screen. One line, a dot per flight,
+   dates alternating above and below. Hidden in compare (the row then collapses). */
+.timeline { grid-area:tl; display:flex; padding:0 10px; border-bottom:1px solid var(--line); background:var(--panel); overflow-x:auto; }
+.timeline:empty { display:none; }
+.tl-rail { flex:1 0 auto; position:relative; height:52px; }
+.tl-line { position:absolute; left:0; right:0; top:50%; height:2px; margin-top:-1px; background:#5b6573; }
+.tl-dot { position:absolute; top:50%; width:32px; height:32px; margin:-16px 0 0 -16px; padding:0; background:none; border:0; cursor:pointer; color:var(--muted); font:12px system-ui, sans-serif; }
+.tl-dot::before { content:""; position:absolute; left:50%; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:var(--panel); border:2px solid #9aa3ae; box-sizing:border-box; }
+.tl-dot:hover { color:var(--text); }
+.tl-dot:hover::before { border-color:var(--text); }
+.tl-dot.on { color:var(--text); font-weight:600; }
+.tl-dot.on::before { width:16px; height:16px; margin:-8px 0 0 -8px; background:var(--accent); border-color:#fff; }
+.tl-date { position:absolute; left:50%; bottom:calc(50% + 8px); transform:translateX(-50%); white-space:nowrap; line-height:1; }
+.tl-dot.below .tl-date { bottom:auto; top:calc(50% + 8px); }
+/* End labels lean inward so they stay on screen. */
+.tl-dot.first .tl-date { left:6px; transform:none; }
+.tl-dot.last .tl-date { left:auto; right:6px; transform:none; }
+/* Compare: divider over the map/3D view. --pos is set from JS. */
+.swipe { position:absolute; inset:0; z-index:4; pointer-events:none; --pos:50%; }
+.swipe-line { position:absolute; background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.4); }
+.swipe[data-split=h] .swipe-line { left:var(--pos); top:0; bottom:0; width:2px; transform:translateX(-1px); }
+.swipe[data-split=v] .swipe-line { top:var(--pos); left:0; right:0; height:2px; transform:translateY(-1px); }
+.swipe-handle { position:absolute; pointer-events:auto; width:30px; height:30px; border-radius:50%; border:2px solid #fff; background:#1d2128; color:#fff; font:bold 14px system-ui; cursor:ew-resize; touch-action:none; transform:translate(-50%,-50%); }
+.swipe[data-split=h] .swipe-handle { left:var(--pos); top:50%; }
+.swipe[data-split=v] .swipe-handle { top:var(--pos); left:50%; cursor:ns-resize; rotate:90deg; }
+.swipe-badge, .badge { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:4px; background:#f5c400; color:#111; font:bold 12px system-ui; }
+.swipe-badge { position:absolute; }
+.swipe[data-split=h] .b1 { left:calc(var(--pos) - 26px); top:10px; }
+.swipe[data-split=h] .b2 { left:calc(var(--pos) + 6px); top:10px; }
+.swipe[data-split=v] .b1 { top:calc(var(--pos) - 26px); left:10px; }
+.swipe[data-split=v] .b2 { top:calc(var(--pos) + 6px); left:10px; }
+.cmp-pick { display:flex !important; gap:8px; align-items:center; }
+.cmp-pick select { flex:1; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; }
+.cmp-on .tools { margin-top:6px; }
+/* Elevation change legend */
+.legend { margin:4px 0 6px 22px; display:grid; gap:4px; font-size:12px; color:var(--muted); }
+.legend-bar { height:10px; border-radius:3px; background:linear-gradient(90deg,#b2182b,#ef8a62,#fddbc7 49.9%,transparent 49.9%,transparent 50.1%,#d1e5f0 50.1%,#67a9cf,#2166ac); }
+.legend-ticks { display:flex; justify-content:space-between; }
+.legend select { margin-left:6px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px; }
+.legend label { padding:0 !important; }
+.legend-note { font-size:11px; }
+/* Sidebar collapse handle: a tab on the map's left edge. */
+body.panel-collapsed { grid-template-columns: 0 1fr; }
+body.panel-collapsed .panel { visibility:hidden; padding:0; border:0; overflow:hidden; }
+.panel-handle { grid-area:map; align-self:center; justify-self:start; z-index:6; width:20px; height:56px; padding:0; border:1px solid var(--line); border-left:0; border-radius:0 8px 8px 0; background:var(--panel); color:var(--text); font:bold 16px system-ui; cursor:pointer; }
+.panel-handle:hover { background:#262b33; }
+.panel select.basemap { width:100%; margin:2px 0 6px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; }
+/* Finished measurements, numbered to match their map labels. */
+.measure-list { list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.measure-list li { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:4px 4px 4px 8px; background:#262b33; border-left:3px solid #ffcc00; border-radius:6px; font-variant-numeric:tabular-nums; }
+.measure-list button { background:none; border:0; color:var(--text); font-size:16px; line-height:1; padding:2px 6px; cursor:pointer; border-radius:4px; }
+.measure-list button:hover { background:#3a404a; }
+.measure-list li.scratch { border-left-color:#4fd1ff; }
+.measure-list li.heading { background:none; border:0; padding:6px 0 0; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#9aa3ad; }
+.panel .hint:empty { display:none; }
+.panel .hint { margin:6px 0 0; font-size:12px; color:#9aa3ad; }
+/* Details panel: right side of the map, for the selected measurement. */
+.details { grid-area:map; justify-self:end; align-self:stretch; z-index:7; width:300px; max-width:85vw; display:flex; flex-direction:column; gap:6px; padding:12px 14px; background:var(--panel); border-left:1px solid var(--line); overflow:auto; box-shadow:-6px 0 16px rgba(0,0,0,.25); }
+.details-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.details h2 { margin:0; font-size:15px; }
+.details h3 { margin:10px 0 0; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+.details label { display:block; margin-top:8px; font-size:12px; color:var(--muted); }
+.details input, .details textarea { width:100%; margin-top:3px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; resize:vertical; }
+.details input:focus, .details textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+.d-close { background:none; border:0; color:var(--text); font-size:20px; line-height:1; padding:2px 8px; border-radius:4px; cursor:pointer; }
+.d-close:hover { background:#3a404a; }
+.d-read-name { font-weight:600; font-size:15px; margin-top:6px; }
+.d-read-desc { white-space:pre-wrap; color:var(--text); }
+.d-status { min-height:16px; font-size:12px; color:var(--muted); }
+.d-meta { margin:4px 0 0; font-size:12px; color:var(--muted); }
+.d-delete { align-self:flex-start; margin-top:8px; background:none; color:#ff8a80; border:1px solid #6b3a3a; border-radius:6px; padding:5px 10px; cursor:pointer; }
+.d-delete:hover { background:#3a2626; }
+.measure-list li.selected { outline:1px solid #fff; }
+.measure-list .row-open { flex:1; min-width:0; text-align:left; background:none; border:0; color:var(--text); font:inherit; padding:0; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.measure-list .row-open:hover { text-decoration:underline; }
+/* Details panel handle: a tab on the map's right edge (mirrors the sidebar's). It sits on the panel's left edge while the panel is open. */
+.details-handle { grid-area:map; align-self:center; justify-self:end; z-index:8; width:20px; height:56px; padding:0; border:1px solid var(--line); border-right:0; border-radius:8px 0 0 8px; background:var(--panel); color:var(--text); font:bold 16px system-ui; cursor:pointer; }
+.details-handle:hover { background:#262b33; }
+body.details-open .details-handle { margin-right:min(300px, 85vw); }
+.d-body { display:flex; flex-direction:column; gap:6px; }
+.d-body[hidden] { display:none; }
+.d-empty { margin:8px 0 0; color:var(--muted); font-size:13px; line-height:1.45; }
+/* Details panel: color swatches and opacity slider. */
+.d-colors { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+.d-swatch { width:24px; height:24px; padding:0; border:1px solid rgba(255,255,255,.35); border-radius:50%; cursor:pointer; }
+.d-swatch:hover { transform:scale(1.1); }
+.d-swatch[aria-checked="true"] { outline:2px solid var(--text); outline-offset:2px; }
+.details input.d-opacity { padding:0; border:0; background:none; accent-color:var(--accent); }
+.d-opacity-val { float:right; font-variant-numeric:tabular-nums; }
+/* Handover: short version of the client handover sheet for the shown flight. */
+.ho-panel { display:grid; gap:6px; padding:8px; background:#262b33; border-radius:6px; font-size:12.5px; }
+.ho-panel span { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.ho-panel .ho-open { color:var(--accent); font-weight:600; margin-top:2px; }
+/* 360° panorama: full-window overlay above the map and panels. */
+.pano { position:fixed; inset:0; z-index:50; display:flex; flex-direction:column; background:#0b0d10; }
+.pano[hidden] { display:none; }
+.pano-head { display:flex; align-items:center; gap:12px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+.pano-titles { flex:1; min-width:0; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.pano-titles h2 { margin:0; font-size:15px; }
+.pano-titles span { color:var(--muted); font-size:13px; }
+.pano-close { background:none; border:0; color:var(--text); font-size:24px; line-height:1; padding:2px 10px; border-radius:4px; cursor:pointer; }
+.pano-close:hover { background:#3a404a; }
+.pano-view { flex:1; min-height:0; }
+
+/* Drone video: a small player over the map's top-left corner, clear of the dates and details. */
+.vid { grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(440px, calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.vid[hidden] { display:none; }
+.vid-head { display:flex; align-items:center; gap:8px; padding:6px 8px 6px 12px; border-bottom:1px solid var(--line); }
+.vid video { display:block; width:100%; aspect-ratio:16/9; background:#000; }
+.vid-hint { margin:0; padding:6px 12px; font-size:12px; color:var(--muted); }
+
+/* Plan overlays: a row per plan in Layers; a toolbar while placing one. */
+.plan-row { padding:4px 0 6px; }
+.plan-row label { padding:2px 0; }
+.plan-controls { display:flex; align-items:center; gap:6px; padding-left:22px; }
+.plan-controls input[type=range] { flex:1; min-width:0; accent-color:var(--accent); }
+.plan-pct { width:34px; text-align:right; font-size:12px; color:var(--muted); }
+.plan-adjust { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:2px 8px; font-size:12px; cursor:pointer; }
+.plan-adjust:hover { background:#3a404a; }
+.plan-row .hint { padding-left:22px; }
+.plan-edit { grid-area:map; align-self:start; justify-self:center; z-index:9; margin-top:12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; max-width:calc(100% - 24px); padding:8px 12px; background:rgba(29,33,40,.96); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.35); font-size:13px; }
+.plan-edit[hidden] { display:none; }
+.plan-edit-hint { color:var(--muted); font-size:12px; }
+.plan-edit input { width:76px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px 6px; }
+.plan-btn { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+.plan-btn:hover { background:#3a404a; }
+.plan-btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.plan-btn[aria-pressed=true] { background:#f59e0b; border-color:#f59e0b; color:#111; }
+.plan-edit input[type=checkbox] { width:auto; }
+/* Matched point pairs while placing: number, how far off the fit leaves it, remove. */
+.plan-pairs { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding-top:6px; border-top:1px solid var(--line); font-size:12px; }
+.plan-pair { display:inline-flex; align-items:center; gap:4px; padding:2px 4px 2px 6px; background:#262b33; border:1px solid var(--line); border-radius:6px; font-variant-numeric:tabular-nums; }
+.plan-pair b { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:#f59e0b; color:#111; font-size:10px; }
+.plan-pair.worst { border-color:#ef4444; }
+.plan-pair button { background:none; border:0; color:var(--muted); cursor:pointer; padding:0 3px; font-size:14px; line-height:1; }
+.plan-pair button:hover { color:var(--text); }
+.plan-pairs .fit { color:var(--muted); }
+.plan-pairs .warn { flex-basis:100%; color:#fbbf24; }
+/* 3D measuring: labels drawn over the canvas */
+.m3-labels { position:absolute; inset:0; pointer-events:none; overflow:hidden; z-index:2; }
+.m3-label { position:absolute; left:0; top:0; pointer-events:auto; white-space:nowrap; border:0; border-radius:4px; padding:2px 6px; font:600 12px system-ui; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,.5); }
+.m3-label.selected { outline:2px solid #fff; outline-offset:1px; }
+/* Elevation profile: a panel along the bottom of the map / 3D view */
+.d-profile { margin-top:6px; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; }
+.d-profile:hover { border-color:var(--accent); }
+.profile { grid-area:map; align-self:end; z-index:6; margin:0 8px 8px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; box-shadow:0 -4px 16px rgba(0,0,0,.3); max-height:48%; overflow:auto; }
+body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
+.profile-head { display:flex; gap:10px; align-items:center; }
+.profile-read { flex:1; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.profile-head button:not(.d-close) { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+.profile-chart { width:100%; height:auto; display:block; margin-top:4px; touch-action:none; }
+.profile-chart .grid { stroke:var(--line); stroke-width:1; }
+.profile-chart .tick { fill:var(--muted); font:11px system-ui, sans-serif; }
+.profile-chart .series { fill:none; stroke-width:2; }
+.profile-chart .corner { stroke:#ffffff; stroke-dasharray:3 4; opacity:.35; }
+.profile-chart .cursor { stroke:#ffffff; stroke-width:1; }
+.profile-stats > div { border-left:3px solid; padding-left:6px; margin-top:4px; font-size:12px; }
+.profile-stats .profile-note { border:0; padding:0; color:var(--muted); font-size:11px; }

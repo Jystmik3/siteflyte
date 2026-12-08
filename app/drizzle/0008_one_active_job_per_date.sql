@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `flight_jobs_one_active_per_date` ON `flight_jobs` (`site_code`,`dir`) WHERE state IN ('uploading', 'converting');

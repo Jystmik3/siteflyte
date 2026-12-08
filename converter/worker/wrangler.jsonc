@@ -1,0 +1,26 @@
+// siteflyte-converter: the portal's cloud flight converter (src/index.ts) and its container
+// (../container). Deployed only by the converter workflow, run by hand (workflow_dispatch).
+// Secret CONVERTER_KEY (the same as the portal's) is set with `wrangler secret put CONVERTER_KEY`;
+// it is never written here.
+// The instance (standard-4) is chosen in Job's container start (src/index.ts): wrangler
+// 4.171 refuses instance_type and max_instances for Durable Object-managed containers.
+{
+  "name": "siteflyte-converter",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "containers": [
+    {
+      "class_name": "Job",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "../container/Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "JOBS", "class_name": "Job" }] },
+  "exports": { "Job": { "type": "durable-object", "storage": "sqlite" } },
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "siteflyte-files" }
+  ],
+  "vars": { "PORTAL_URL": "https://example.siteflyte.app" },
+  "observability": { "enabled": true }
+}

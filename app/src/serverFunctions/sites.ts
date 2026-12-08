@@ -1,0 +1,180 @@
+import { createServerFn } from "@tanstack/react-start";
+import { ensureUserMiddleware } from "@/server/middleware";
+import { env } from "cloudflare:workers";
+import { asc, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { shareLinks, sites } from "@/db/schema";
+import { isOwner, siteAccess } from "@/server/access";
+import { hashToken, listFlights } from "@/server/data";
+import type { AppUser } from "@/server/session";
+import { siteLocation } from "@/server/siteLocation";
+
+const codeInput = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{4}$/, "A site code is 4 letters or digits"),
+});
+
+/** Signed-in staff manage every site that exists. */
+async function requireManager(user: AppUser, code: string) {
+  if (!(await siteAccess(env, user, code)).manage)
+    throw new Error("You can't manage this site.");
+}
+
+/** The site a share link belongs to, checked against requireManager. */
+async function requireShareManager(user: AppUser, id: string) {
+  const share = await db.query.shareLinks.findFirst({ where: eq(shareLinks.id, id) });
+  if (!share) throw new Error("That link no longer exists.");
+  await requireManager(user, share.siteCode);
+}
+
+/** Every site, for signed-in staff. */
+export const getSites = createServerFn()
+  .middleware([ensureUserMiddleware])
+  .handler(async ({ context: { user } }) => {
+    const rows = await db.select().from(sites).orderBy(asc(sites.code));
+    const withFlights = await Promise.all(
+      rows.map(async (s) => {
+        const flights = await listFlights(env, s.code.toLowerCase());
+        const last = flights.at(-1);
+        return {
+          code: s.code,
+          name: s.name,
+          client: s.client,
+          flights: flights.length,
+          latest: last ? String(last.date) : null,
+          latestDir: last ? String(last.dir) : null,
+          // For the home page's map; null until the first flight sets the site's grid.
+          location: siteLocation(s.dsmGrid),
+          // A new site's map has no Manage link until it has a flight, so the list carries one.
+          manage: true,
+        };
+      }),
+    );
+    return {
+      owner: isOwner(user),
+      email: user.email,
+      sites: withFlights,
+    };
+  });
+
+export const createSite = createServerFn({ method: "POST" })
+  .middleware([ensureUserMiddleware])
+  .validator(
+    codeInput.extend({
+      name: z.string().trim().min(2).max(120),
+      client: z.string().trim().max(120).optional(),
+    }),
+  )
+  .handler(async ({ data, context: { user } }) => {
+    const code = data.code.toUpperCase();
+    const existing = await db.query.sites.findFirst({
+      where: eq(sites.code, code),
+    });
+    if (existing) throw new Error(`${code} already exists.`);
+    await db.insert(sites).values({
+      code,
+      name: data.name,
+      client: data.client || null,
+      createdBy: user.email,
+    });
+    return { code };
+  });
+
+/** One site, for the site page. Unknown and not-yours look the same. */
+export const getSite = createServerFn()
+  .middleware([ensureUserMiddleware])
+  .validator(codeInput)
+  .handler(async ({ data, context: { user } }) => {
+    const code = data.code.toUpperCase();
+    const access = await siteAccess(env, user, code);
+    if (!access.open) return { found: false as const };
+    const site = (await db.query.sites.findFirst({
+      where: eq(sites.code, code),
+    }))!;
+    const flights = await listFlights(env, code.toLowerCase());
+    const manage = access.manage;
+    return {
+      found: true as const,
+      manage,
+      site: { code: site.code, name: site.name, client: site.client },
+      flights: flights.map((f) => ({
+        dir: String(f.dir),
+        date: String(f.date),
+        label: String(f.label ?? ""),
+        layers: (f.layers as string[]) ?? [],
+      })),
+      shares: manage
+        ? await db
+            .select({
+              id: shareLinks.id,
+              label: shareLinks.label,
+              mode: shareLinks.mode,
+              enabled: shareLinks.enabled,
+              expiresAt: shareLinks.expiresAt,
+              createdAt: shareLinks.createdAt,
+              lastUsedAt: shareLinks.lastUsedAt,
+            })
+            .from(shareLinks)
+            .where(eq(shareLinks.siteCode, code))
+            .orderBy(desc(shareLinks.createdAt))
+        : [],
+    };
+  });
+
+/**
+ * A new share link. "view" sees the site and its saved markups; "edit" may
+ * also save and delete markups. The token is returned once and never stored.
+ */
+export const createShare = createServerFn({ method: "POST" })
+  .middleware([ensureUserMiddleware])
+  .validator(
+    codeInput.extend({
+      label: z.string().trim().min(1).max(80),
+      mode: z.enum(["view", "edit"]).default("view"),
+      days: z.number().int().min(1).max(3650).optional(),
+    }),
+  )
+  .handler(async ({ data, context: { user } }) => {
+    await requireManager(user, data.code);
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const token = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    await db.insert(shareLinks).values({
+      id: crypto.randomUUID(),
+      siteCode: data.code.toUpperCase(),
+      tokenHash: await hashToken(token),
+      label: data.label,
+      mode: data.mode,
+      expiresAt: data.days
+        ? new Date(Date.now() + data.days * 86_400_000).toISOString()
+        : null,
+      createdBy: user.email,
+    });
+    return { path: `/s/${token}` };
+  });
+
+export const setShareEnabled = createServerFn({ method: "POST" })
+  .middleware([ensureUserMiddleware])
+  .validator(z.object({ id: z.string().uuid(), enabled: z.boolean() }))
+  .handler(async ({ data, context: { user } }) => {
+    await requireShareManager(user, data.id);
+    await db
+      .update(shareLinks)
+      .set({ enabled: data.enabled })
+      .where(eq(shareLinks.id, data.id));
+    return { ok: true };
+  });
+
+export const deleteShare = createServerFn({ method: "POST" })
+  .middleware([ensureUserMiddleware])
+  .validator(z.object({ id: z.string().uuid() }))
+  .handler(async ({ data, context: { user } }) => {
+    await requireShareManager(user, data.id);
+    await db.delete(shareLinks).where(eq(shareLinks.id, data.id));
+    return { ok: true };
+  });

@@ -1,0 +1,99 @@
+import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
+import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
+import { Toaster } from "sonner";
+import { Theme } from "@astryxdesign/core/theme";
+import {
+  applyThemePreference,
+  themePreferenceInitScript,
+  useThemePreference,
+} from "@/client/lib/theme";
+// app.css loads the theme's stylesheet itself, after the layer order; the built
+// theme object is imported directly so no second copy of its CSS loads first.
+import { wddTheme } from "@/themes/wdd/wdd.js";
+import appCss from "@/client/styles/app.css?url";
+
+export const Route = createRootRoute({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+    ],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      // No icon yet: the SiteFlyte mark is added before release.
+    ],
+  }),
+  shellComponent: RootDocument,
+});
+
+/** Toasts ("Copied") in the app's theme. */
+function ThemedToaster() {
+  const { themePreference } = useThemePreference();
+  return <Toaster theme={themePreference} position="bottom-right" />;
+}
+
+/** Is the OS set to dark? Follows changes live. Server render assumes light. */
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+function subscribeToOsScheme(onChange: () => void) {
+  const query = window.matchMedia(DARK_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+function useOsPrefersDark() {
+  return useSyncExternalStore(
+    subscribeToOsScheme,
+    () => window.matchMedia(DARK_QUERY).matches,
+    () => false,
+  );
+}
+
+/**
+ * Astryx components follow the same light/dark pick as the rest of the app.
+ * "System" is resolved here: given mode "system", Astryx's Theme removes
+ * data-theme from <html>, which turns the app's own colors light on a dark OS.
+ */
+function AstryxTheme({ children }: { children: ReactNode }) {
+  const { themePreference } = useThemePreference();
+  const osDark = useOsPrefersDark();
+  const mode =
+    themePreference === "system" ? (osDark ? "dark" : "light") : themePreference;
+  return (
+    <>
+      <Theme theme={wddTheme} mode={mode}>
+        {children}
+      </Theme>
+      <KeepPageTheme mode={mode} />
+    </>
+  );
+}
+
+/**
+ * Runs after Theme's layout effect (later sibling), so the first hydrated
+ * frame keeps the theme the init script set instead of the server's guess.
+ */
+function KeepPageTheme({ mode }: { mode: "light" | "dark" }) {
+  useLayoutEffect(() => {
+    applyThemePreference(mode);
+  }, [mode]);
+  return null;
+}
+
+function RootDocument({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Sets the theme before the first paint: dark never flashes light. */}
+        <script
+          dangerouslySetInnerHTML={{ __html: themePreferenceInitScript }}
+        />
+        <HeadContent />
+      </head>
+      <body>
+        <AstryxTheme>{children}</AstryxTheme>
+        <ThemedToaster />
+        <Scripts />
+      </body>
+    </html>
+  );
+}

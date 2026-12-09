@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileCacheControl, flightVersion } from "./data";
+import { fileCacheControl, flightVersion, parsePack } from "./data";
 
 describe("flight file caching", () => {
   it("versions a flight by publishedAt, else its packs", () => {
@@ -18,5 +18,44 @@ describe("flight file caching", () => {
   it("doesn't let a browser keep a file asked for under another version", () => {
     expect(fileCacheControl("v2", "v1")).toBe("no-store");
     expect(fileCacheControl("v2", null)).toBe("no-store");
+  });
+});
+
+describe("pack index checks (audit D-03)", () => {
+  const good = { pack: "o", chunkSize: 16, total: 40, chunks: 3, files: { "a.tif": [0, 30], "b/c.bin": [30, 10] } };
+
+  it("accepts an index the converter writes", () => {
+    const p = parsePack(good, "o");
+    expect(p?.chunkSize).toBe(16);
+    expect(p?.files["a.tif"]).toEqual([0, 30]);
+    expect(p?.files["b/c.bin"]).toEqual([30, 10]);
+  });
+
+  it("names the pack after the file it was read from, not what the index claims", () => {
+    expect(parsePack({ ...good, pack: "../other" }, "o")?.pack).toBe("o");
+  });
+
+  it("refuses a piece size that would break the byte math", () => {
+    for (const chunkSize of [0, -16, 1.5, NaN, "16", null, undefined])
+      expect(parsePack({ ...good, chunkSize }, "o")).toBeNull();
+  });
+
+  it("refuses a file that lies outside the pack", () => {
+    expect(parsePack({ ...good, files: { x: [30, 11] } }, "o")).toBeNull();
+    expect(parsePack({ ...good, files: { x: [-1, 5] } }, "o")).toBeNull();
+    expect(parsePack({ ...good, files: { x: [0, 2 ** 60] } }, "o")).toBeNull();
+    expect(parsePack({ ...good, files: { x: [0] } }, "o")).toBeNull();
+    expect(parsePack({ ...good, files: { x: "0,5" } }, "o")).toBeNull();
+  });
+
+  it("refuses anything that is not an index", () => {
+    for (const raw of [null, "x", 5, [], { ...good, files: [] }, { ...good, total: -1 }])
+      expect(parsePack(raw, "o")).toBeNull();
+  });
+
+  it("does not answer for names every object has", () => {
+    const p = parsePack(good, "o");
+    expect(p?.files["constructor"]).toBeUndefined();
+    expect(p?.files["__proto__"]).toBeUndefined();
   });
 });

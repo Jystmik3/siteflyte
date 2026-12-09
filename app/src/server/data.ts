@@ -270,6 +270,27 @@ export function fileCacheControl(
     : "private, max-age=86400";
 }
 
+/**
+ * A pack index as the converter wrote it, checked before any byte math is done with it
+ * (audit D-03): the piece size must be a whole number above zero and every file must lie
+ * inside the pack. Anything else and the pack is left out, so its files answer 404.
+ */
+export function parsePack(raw: unknown, name: string): Pack | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { chunkSize, total, chunks, files } = raw as Record<string, unknown>;
+  const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  if (!whole(chunkSize) || chunkSize < 1 || !whole(total)) return null;
+  if (!files || typeof files !== "object" || Array.isArray(files)) return null;
+  const checked: Record<string, [number, number]> = Object.create(null);
+  for (const [path, span] of Object.entries(files)) {
+    if (!Array.isArray(span) || span.length !== 2) return null;
+    const [offset, length] = span;
+    if (!whole(offset) || !whole(length) || offset + length > total) return null;
+    checked[path] = [offset, length];
+  }
+  return { pack: name, chunkSize, total, chunks: whole(chunks) ? chunks : Math.ceil(total / chunkSize), files: checked };
+}
+
 type FlightPacks = { version: string | null; packs: Pack[] };
 
 // Pack indexes per flight, cached per isolate for a minute (a 3D pack added
@@ -298,7 +319,7 @@ function getPacks(
         .filter((n) => /^[a-z0-9]{1,8}$/.test(n))
         .map(async (n) => {
           const o = await env.files.get(`${prefix}/${n}.json`);
-          return o ? ((await o.json()) as Pack) : null;
+          return o ? parsePack(await o.json().catch(() => null), n) : null;
         }),
     );
     return {

@@ -334,11 +334,15 @@ function Guide() {
           <ol className={steps}>
             <li>Type a label for who it's for, such as "GC superintendent".</li>
             <li>
-              Choose <UI>View only</UI> or <UI>Can mark up</UI>. "Can mark up"
+              Choose <UI>View only</UI>, <UI>Can mark up</UI> or{" "}
+              <UI>Public</UI>. "Can mark up"
               links save measurements and notes that everyone on the site sees
               (good for the superintendent's team). "View only" links see those
               and can measure in their own browser, without saving (good for
-              subcontractors).
+              subcontractors). "Public" links show only the maps, 3D views,
+              photos and videos for every date: no markups, no plans and no
+              measuring. Use one when the link may be passed around, and
+              remember that anyone who gets it can see the site.
             </li>
             <li>
               Optionally set <UI>Expires in days</UI>, then <UI>Create</UI>.

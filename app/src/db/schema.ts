@@ -75,7 +75,8 @@ export const shareLinks = sqliteTable("share_links", {
   label: text("label").notNull(),
   // "view": sees the site and saved markups, draws only in its own browser.
   // "edit": may also save and delete the site's shared markups.
-  mode: text("mode", { enum: ["view", "edit"] })
+  // "public": the map, photos and videos only; no markups, no measuring, no plans.
+  mode: text("mode", { enum: ["view", "edit", "public"] })
     .notNull()
     .default("view"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),

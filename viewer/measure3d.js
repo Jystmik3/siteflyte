@@ -726,6 +726,8 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
 
   // ---------- start
   (async () => {
+    // Public links: no markups, no measuring (as in 2D).
+    if (site.markups === 'none') return;
     if (site.markups === 'edit' || site.markups === 'view') {
       try {
         mode = site.markups;

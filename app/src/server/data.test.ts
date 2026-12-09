@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileCacheControl, flightVersion, parsePack } from "./data";
+import { fileCacheControl, flightVersion, noIndex, parsePack, shareRights } from "./data";
 
 describe("flight file caching", () => {
   it("versions a flight by publishedAt, else its packs", () => {
@@ -57,5 +57,25 @@ describe("pack index checks (audit D-03)", () => {
     const p = parsePack(good, "o");
     expect(p?.files["constructor"]).toBeUndefined();
     expect(p?.files["__proto__"]).toBeUndefined();
+  });
+});
+
+describe("share link levels", () => {
+  it("lets edit links change markups and view links see them, both with plans", () => {
+    expect(shareRights("edit")).toEqual({ markups: "edit", plans: true });
+    expect(shareRights("view")).toEqual({ markups: "view", plans: true });
+  });
+  it("gives public links no markups and no plans", () => {
+    expect(shareRights("public")).toEqual({ markups: "none", plans: false });
+  });
+  it("keeps share answers out of search engines, redirects included", async () => {
+    const page = noIndex(Response.redirect("https://example.com/viewer/map", 302));
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe("https://example.com/viewer/map");
+    expect(page.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const file = noIndex(new Response("x", { status: 206, headers: { "content-range": "bytes 0-0/9" } }));
+    expect(file.status).toBe(206);
+    expect(file.headers.get("content-range")).toBe("bytes 0-0/9");
+    expect(await file.text()).toBe("x");
   });
 });

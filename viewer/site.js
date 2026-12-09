@@ -14,6 +14,9 @@ export async function loadSite() {
   if (!res.ok) throw new Error(`site.json: HTTP ${res.status}`);
   const site = await res.json();
   site.flights.sort((a, b) => a.dir.localeCompare(b.dir));
+  // Public share links (markups: "none"): hide the measuring tools and markup panels on both
+  // pages (style.css), also when the site has no flights yet.
+  if (site.markups === 'none') document.body.classList.add('no-measure');
   return site;
 }
 

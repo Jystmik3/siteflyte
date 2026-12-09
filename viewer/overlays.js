@@ -221,7 +221,7 @@ const matchStyle = (f) => {
   return numbered(f.get('n'), role === 'pp');
 };
 
-export function setupOverlays({ map, dataBase, list, section, below, onEditChange }) {
+export function setupOverlays({ map, dataBase, list, section, below, onEditChange, off = false }) {
   let overlays = [];
   let canEdit = false;
   const layers = new Map(); // id → layer
@@ -296,6 +296,7 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
   }
 
   async function load() {
+    if (off) { render(); return; } // public links have no plans; don't ask for them
     try {
       const res = await fetch(`${dataBase}/overlays`, { cache: 'no-store' });
       if (!res.ok) return;

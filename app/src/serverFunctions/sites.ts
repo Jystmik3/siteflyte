@@ -126,14 +126,15 @@ export const getSite = createServerFn()
 
 /**
  * A new share link. "view" sees the site and its saved markups; "edit" may
- * also save and delete markups. The token is returned once and never stored.
+ * also save and delete markups; "public" sees the map, photos and videos only.
+ * The token is returned once and never stored.
  */
 export const createShare = createServerFn({ method: "POST" })
   .middleware([ensureUserMiddleware])
   .validator(
     codeInput.extend({
       label: z.string().trim().min(1).max(80),
-      mode: z.enum(["view", "edit"]).default("view"),
+      mode: z.enum(["view", "edit", "public"]).default("view"),
       days: z.number().int().min(1).max(3650).optional(),
     }),
   )

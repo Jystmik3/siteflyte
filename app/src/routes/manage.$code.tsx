@@ -2,6 +2,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import {
   BookOpen,
   Eye,
+  Globe,
   Link2,
   Map as MapIcon,
   PencilRuler,
@@ -144,11 +145,18 @@ function Block({
   );
 }
 
+type ShareMode = "view" | "edit" | "public";
+const MODE_LABEL: Record<ShareMode, string> = {
+  edit: "Can mark up",
+  view: "View only",
+  public: "Public",
+};
+
 function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   const router = useRouter();
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("");
-  const [mode, setMode] = useState<"view" | "edit">("view");
+  const [mode, setMode] = useState<ShareMode>("view");
   const [newLink, setNewLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function run(work: () => Promise<unknown>) {
@@ -168,7 +176,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
 
       <Block
         title="Share links"
-        description="No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser. Turn a link off and it stops working at once."
+        description="No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser; “Public” links show only the maps, photos and videos. Turn a link off and it stops working at once."
       >
         {newLink && (
           <Banner
@@ -199,7 +207,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                       {s.label}
                     </Text>
                     <Text type="supporting" color="secondary">
-                      {s.mode === "edit" ? "Can mark up" : "View only"}
+                      {MODE_LABEL[s.mode]}
                     </Text>
                   </HStack>
                 }
@@ -263,7 +271,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
               <SegmentedControl
                 label="What the link can do"
                 value={mode}
-                onChange={(v) => setMode(v as "view" | "edit")}
+                onChange={(v) => setMode(v as ShareMode)}
               >
                 <SegmentedControlItem
                   value="view"
@@ -275,7 +283,19 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                   label="Can mark up"
                   icon={<Icon icon={PencilRuler} size="sm" />}
                 />
+                <SegmentedControlItem
+                  value="public"
+                  label="Public"
+                  icon={<Icon icon={Globe} size="sm" />}
+                />
               </SegmentedControl>
+              {mode === "public" && (
+                <Banner
+                  status="warning"
+                  title="Anyone who gets this link can see this site"
+                  description="It shows the maps, 3D views, photos and videos for every date, with no sign-in, and it can be passed on. It leaves out markups, plans and the measuring tools. Set an expiry if you can, and turn the link off when it is no longer needed."
+                />
+              )}
               <HStack gap={2} vAlign="end" wrap="wrap">
                 <TextInput
                   label="Expires in days"

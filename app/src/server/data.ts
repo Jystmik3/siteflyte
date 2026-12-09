@@ -100,10 +100,43 @@ export async function handleData(
     return serve(request, env, code, parts.slice(2), manage, "edit");
   }
 
-  if (parts[0] === "s" && parts[1]) {
+  if (parts[0] === "s" && parts[1]) return noIndex(await handleShare(request, env, url, parts));
+  return null;
+}
+
+/** What a share link's level lets its holder see, beyond the flights, photos and videos. */
+export type ShareMode = "view" | "edit" | "public";
+export function shareRights(mode: ShareMode): {
+  markups: "view" | "edit" | "none";
+  plans: boolean;
+} {
+  // "public" is the map alone: no saved markups (names and notes are the team's), no plans.
+  if (mode === "public") return { markups: "none", plans: false };
+  return { markups: mode, plans: true };
+}
+
+/** Share pages and their data stay out of search engines, whoever links to them. */
+export function noIndex(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("x-robots-tag", "noindex, nofollow");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function handleShare(
+  request: Request,
+  env: Env,
+  url: URL,
+  parts: string[],
+): Promise<Response> {
+  {
     const share = await findShare(env, parts[1]);
     if (!share) return notFound("This link is not active.");
     const code = share.siteCode.toLowerCase();
+    const rights = shareRights(share.mode);
     if (parts.length === 2) {
       // The share page itself: the viewer, pointed at this link's data.
       const viewer = new URL("/viewer/map", url);
@@ -111,13 +144,15 @@ export async function handleData(
       return Response.redirect(viewer.toString(), 302);
     }
     if (parts[2] !== "data") return notFound();
-    if (parts[3] === "markups")
+    if (parts[3] === "markups") {
+      if (rights.markups === "none") return notFound();
       return handleMarkups(
         request,
         env,
-        { code, canEdit: share.mode === "edit", by: share.label, owner: `s:${share.id}`, manage: false },
+        { code, canEdit: rights.markups === "edit", by: share.label, owner: `s:${share.id}`, manage: false },
         parts.slice(4),
       );
+    }
     // Share links only read them: every write below needs `admin` (checked in each handler).
     if (parts[3] === "panoramas")
       return handlePanoramas(
@@ -126,12 +161,13 @@ export async function handleData(
         { code, admin: false, by: share.label },
         parts.slice(4),
       );
-    if (parts[3] === "overlays")
+    if (parts[3] === "overlays") {
+      if (!rights.plans) return notFound();
       return handleOverlays(request, env, { code, admin: false, by: share.label }, parts.slice(4));
+    }
     if (parts[3] === "logo") return handleLogo(request, env, { code, admin: false }, parts.slice(4));
-    return serve(request, env, code, parts.slice(3), false, share.mode);
+    return serve(request, env, code, parts.slice(3), false, rights.markups);
   }
-  return null;
 }
 
 // ---------- access
@@ -173,7 +209,7 @@ async function serve(
   code: string,
   rest: string[],
   manage = false,
-  markups: "view" | "edit" = "view",
+  markups: "view" | "edit" | "none" = "view",
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("Method not allowed", { status: 405 });
@@ -220,7 +256,7 @@ async function siteJson(
   env: Env,
   code: string,
   manage: boolean,
-  markups: "view" | "edit",
+  markups: "view" | "edit" | "none",
 ): Promise<Response> {
   const db = drizzle(env.DB, { schema });
   const site = await db.query.sites.findFirst({
@@ -237,7 +273,8 @@ async function siteJson(
       // The client logo's upload time (the viewer's ?v=), or null for none.
       logo,
       manage,
-      // "edit": this viewer may save and delete the site's shared markups.
+      // "edit": this viewer may save and delete the site's shared markups. "view": it sees
+      // them. "none" (public links): no markups and no measuring tools at all.
       markups,
     },
     { headers: { "cache-control": "no-store" } },

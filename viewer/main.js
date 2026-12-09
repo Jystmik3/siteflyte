@@ -215,7 +215,7 @@ const panos = setupPanoramas({
 $('vid-close').onclick = () => panos.closeVideo();
 
 // Plan overlays: under the markups, on every date; admins place them here.
-const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures });
+const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures, off: site.markups === 'none' });
 $('pano-close').onclick = closePanorama;
 
 ortho.getSource().getView().then((v) => {
@@ -899,6 +899,8 @@ $('clear').onclick = async () => {
 };
 
 (async () => {
+  // Public links: no markups, no measuring. The server refuses the markups too.
+  if (site.markups === 'none') return;
   if (site.markups === 'edit' || site.markups === 'view') {
     try {
       markupMode = site.markups;

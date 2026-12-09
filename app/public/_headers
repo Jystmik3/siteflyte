@@ -11,4 +11,5 @@
 # under it in 2D and 3D with a clean console. The 3D view's decoders ship with the viewer
 # (viewer/decoders.js), so no CDN is allowed.
 /viewer/*
+  X-Robots-Tag: noindex, nofollow
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://basemap.nationalmap.gov https://tile.openstreetmap.org https://*.arcgis.com; connect-src 'self' data: blob: https://basemap.nationalmap.gov https://tile.openstreetmap.org https://*.arcgis.com; worker-src 'self' blob:; media-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

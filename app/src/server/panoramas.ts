@@ -137,7 +137,9 @@ export async function handlePanoramas(
             : and(eq(schema.panoramas.siteCode, site), eq(schema.panoramas.ready, true)),
         )
         .orderBy(asc(schema.panoramas.takenAt));
-      return json({ canUpload: access.admin, panoramas: rows.map(publicRow) });
+      // Who uploaded each one is for staff only.
+      const shown = rows.map(publicRow).map((r) => (access.admin ? r : { ...r, createdBy: undefined }));
+      return json({ canUpload: access.admin, panoramas: shown });
     }
     if (!ID.test(id ?? "")) return text("Not found", 404);
     const row = await findRow(db, site, id);

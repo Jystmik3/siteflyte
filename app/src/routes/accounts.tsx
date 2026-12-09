@@ -1,6 +1,6 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { LogOut, MailPlus, Trash2, UserRound } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -15,8 +15,10 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppShell } from "@/client/components/AppShell";
 import { PageHeader } from "@/client/components/PageHeader";
+import { sizeText } from "@/server/usage";
 import {
   getAccounts,
+  getUsage,
   inviteAccount,
   removeAccount,
   resendInvite,
@@ -89,6 +91,7 @@ function AccountsPage() {
         description="Who can sign in to this copy. Clients don't need an account: they use share links."
       />
       <People data={data} />
+      <UsagePanel />
       <Log events={data.events} />
     </AppShell>
   );
@@ -255,6 +258,78 @@ function People({ data }: { data: Loaded }) {
           </form>
         </Card>
       </VStack>
+    </VStack>
+  );
+}
+
+type Usage = Awaited<ReturnType<typeof getUsage>>["sites"];
+
+/** Storage and conversion time per site: the two things a copy pays Cloudflare for. */
+function UsagePanel() {
+  const [sites, setSites] = useState<Usage | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    getUsage()
+      .then((r) => setSites(r.sites))
+      .catch(() => setFailed(true));
+  }, []);
+  const cell = { padding: "6px 10px", textAlign: "left" as const, verticalAlign: "top" as const };
+  const num = { ...cell, textAlign: "right" as const, whiteSpace: "nowrap" as const };
+  const total = (pick: (s: Usage[number]) => number) => (sites ?? []).reduce((sum, s) => sum + pick(s), 0);
+  return (
+    <VStack gap={3}>
+      <VStack gap={1}>
+        <Heading level={2}>Usage</Heading>
+        <Text type="supporting" color="secondary">
+          What each site stores, and how long its flights took to convert. Storage and converter
+          time are what this copy costs to run; nothing here is billed to anyone.
+        </Text>
+      </VStack>
+      <Card padding={2}>
+        {failed ? (
+          <Text color="secondary">Couldn't load usage. Reload the page to try again.</Text>
+        ) : sites === null ? (
+          <Text color="secondary">Adding it up…</Text>
+        ) : sites.length === 0 ? (
+          <Text color="secondary">No sites yet.</Text>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+              <thead>
+                <tr>
+                  <th scope="col" style={{ ...cell, fontWeight: 600 }}>Site</th>
+                  <th scope="col" style={{ ...num, fontWeight: 600 }}>Stored</th>
+                  <th scope="col" style={{ ...num, fontWeight: 600 }}>Files</th>
+                  <th scope="col" style={{ ...num, fontWeight: 600 }}>Flights converted</th>
+                  <th scope="col" style={{ ...num, fontWeight: 600 }}>Conversion minutes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sites.map((s) => (
+                  <tr key={s.code} style={{ borderTop: "1px solid var(--color-border, rgba(128,128,128,.25))" }}>
+                    <td style={{ ...cell, overflowWrap: "anywhere" }}>
+                      {s.name} <Text type="supporting" color="secondary">{s.code}</Text>
+                    </td>
+                    <td style={num}>{sizeText(s.bytes)}</td>
+                    <td style={num}>{s.files.toLocaleString("en-US")}</td>
+                    <td style={num}>{s.flights}</td>
+                    <td style={num}>{s.minutes.toFixed(0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr style={{ borderTop: "2px solid var(--color-border, rgba(128,128,128,.4))", fontWeight: 600 }}>
+                  <td style={cell}>All sites</td>
+                  <td style={num}>{sizeText(total((s) => s.bytes))}</td>
+                  <td style={num}>{total((s) => s.files).toLocaleString("en-US")}</td>
+                  <td style={num}>{total((s) => s.flights)}</td>
+                  <td style={num}>{total((s) => s.minutes).toFixed(0)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </Card>
     </VStack>
   );
 }

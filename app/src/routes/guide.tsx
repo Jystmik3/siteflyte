@@ -90,8 +90,8 @@ function Guide() {
           <p>
             Accounts are for the owner and staff of this copy. To sign in,
             enter your email address and you are sent a 6-digit code; there
-            is no password. The code works once, for 10 minutes. A sign-in
-            lasts 30 days on that device.
+            is no password. The code works once, for 10 minutes, in the
+            browser you asked from. A sign-in lasts 30 days on that device.
           </p>
           <p>
             Your mailbox is the key to your account, so turn on two-step

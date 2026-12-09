@@ -17,6 +17,7 @@ import { inviteMail, mailerFor } from "@/server/email";
 import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware";
 import { currentUser } from "@/server/session";
 import { allowEmail, coarseOrigin, logEvent, normalizeEmail } from "@/server/signin";
+import { siteUsage } from "@/server/usage";
 
 function requestOrigin() {
   const request = getRequest();
@@ -62,6 +63,14 @@ export const getAccounts = createServerFn()
       events: await listEvents(env.DB),
     };
   });
+
+/**
+ * The Usage panel on the Accounts page: storage and conversion time per site. Owner only.
+ * Asked for separately from the page, because it reads the whole file list.
+ */
+export const getUsage = createServerFn()
+  .middleware([ensureOwnerMiddleware])
+  .handler(async () => ({ sites: await siteUsage(env.DB, env.files) }));
 
 const id = z.object({ id: z.string().min(1).max(100) });
 const role = z.enum(["owner", "staff"]);

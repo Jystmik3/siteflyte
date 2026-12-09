@@ -523,7 +523,7 @@ let measureCount = 0; // this browser's scratch numbering
 const isSaved = (f) => !!f.get('saved');
 const finished = () => drawn.getFeatures().filter((f) => f.get('n'));
 const byNumber = (a, b) => (Number(a.get('n')) || 1e9) - (Number(b.get('n')) || 1e9);
-// A saved markup changes only for its maker, the site's pilot and admins (the portal's `mine`;
+// A saved markup changes only for its maker and signed-in staff (the app's `mine`;
 // a reply without it, as in dev, leaves every saved markup editable).
 const canEdit = (f) => (isSaved(f) ? markupMode === 'edit' && f.get('mine') !== false : true);
 const rowText = (f) => `${f.get('n')}  ${f.get('name') || f.get('kind')}: ${String(f.get('label')).replace('Volume · ', '')}`;
@@ -884,7 +884,7 @@ async function loadSavedMarkups() {
 $('clear').onclick = async () => {
   lastVolumeRing = null; lastVolumeZ = null; lastVolumeFeature = null;
   if (markupMode === 'edit') {
-    // Only the markups this person may change (their own; all of them for the site's pilot and admins).
+    // Only the markups this person may change (their own; all of them for signed-in staff).
     const saved = finished().filter((f) => isSaved(f) && canEdit(f));
     if (!saved.length) { $('result').textContent = 'No markups of yours to clear.'; return; }
     if (!confirm(`Delete ${saved.length} saved markup${saved.length > 1 ? 's' : ''} you can change, for everyone with access to this site?`)) return;

@@ -78,4 +78,12 @@ jobs:
           CONVERTER_NAME: ${{ inputs.name }}
           CONVERTER_BUCKET: ${{ inputs.bucket }}
         run: node scripts/deploy-config.mjs
-      - run: npx wrangler deploy -c wrangler.deploy.jsonc
+      # A first deploy can upload the Worker and then fail to apply the container's settings;
+      # Wrangler says to run the same command again, so one retry is built in.
+      - name: Deploy
+        run: |
+          npx wrangler deploy -c wrangler.deploy.jsonc || {
+            echo "The deploy did not finish. Trying once more in 30 seconds."
+            sleep 30
+            npx wrangler deploy -c wrangler.deploy.jsonc
+          }

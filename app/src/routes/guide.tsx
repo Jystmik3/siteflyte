@@ -270,7 +270,8 @@ function Guide() {
               show: an H.264 MP4 of the same clip, not trimmed (for example a
               graded 1080p export). Only the version to show is uploaded. Leave
               it empty to upload the original itself, which works only if the
-              drone recorded H.264 (the portal tells you if it's HEVC). The two
+              drone recorded H.264. Many drones record HEVC (H.265) instead, even
+              though the file is still an MP4; the portal tells you. The two
               must be the same length, or the path won't line up and the portal
               says so under the <UI>Upload video</UI> button.
             </li>

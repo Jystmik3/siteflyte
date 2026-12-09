@@ -168,7 +168,7 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
         );
       if (!shown && (await videoCodecOf(original)) !== "avc1")
         throw new Error(
-          "The drone's original is HEVC, which many browsers can't play. Also pick the version to show: an H.264 MP4 export of the same clip (e.g. 1080p from Resolve).",
+          "This MP4 is recorded in HEVC (H.265), which many browsers can't play. Also pick a version to show: the same clip, not trimmed, exported as MP4 with the H.264 codec (e.g. 1080p from Resolve).",
         );
       const playable = shown ?? original;
       setBusy(`${label}: checking it plays…`);

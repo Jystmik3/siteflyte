@@ -18,5 +18,5 @@ wrangler.*.jsonc
 .env.local
 .env.production
 
-# the built viewer (from ../viewer, `npm run build:portal`): it can carry a basemap key
+# the built viewer (from ../viewer, `npm run build:portal`)
 public/viewer/

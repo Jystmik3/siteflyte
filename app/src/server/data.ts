@@ -8,6 +8,7 @@ import { handleLogo, logoVersion } from "./logo";
 import { handleMarkups } from "./markups";
 import { handleOverlays } from "./overlays";
 import { handlePanoramas } from "./panoramas";
+import { viewerSettings } from "./settings";
 import { siteCrsJson } from "./siteCrs";
 
 /*
@@ -48,6 +49,10 @@ type Env = {
   CONVERTER_KEY?: string;
   CONVERTER_URL?: string;
   ORG_NAME?: string;
+  CONTACT_NAME?: string;
+  CONTACT_PHONE?: string;
+  CONTACT_EMAIL?: string;
+  ESRI_KEY?: string;
 };
 
 const CODE = /^[a-z0-9]{4}$/;
@@ -272,6 +277,8 @@ async function siteJson(
       flights,
       // The client logo's upload time (the viewer's ?v=), or null for none.
       logo,
+      // The copy's own name, contact line and basemap key (src/server/settings.ts).
+      ...viewerSettings(env),
       manage,
       // "edit": this viewer may save and delete the site's shared markups. "view": it sees
       // them. "none" (public links): no markups and no measuring tools at all.

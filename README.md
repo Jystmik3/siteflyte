@@ -158,14 +158,20 @@ logo are not covered by the code license.
 
 | Where | Name | What it does |
 |---|---|---|
-| `app/wrangler.jsonc` vars | `ORG_NAME` | The name staff markups are signed with |
+| `app/wrangler.jsonc` vars | `ORG_NAME` | Your name: signs staff markups and sign-in emails, and heads the handover sheet |
+| `app/wrangler.jsonc` vars | `CONTACT_NAME`, `CONTACT_PHONE`, `CONTACT_EMAIL` | The "Questions:" line at the foot of the handover sheet; each part is optional |
+| `app/wrangler.jsonc` vars | `ESRI_KEY` | Optional Esri basemap key; without it the Esri basemaps are not offered |
 | `app/wrangler.jsonc` vars | `CONVERTER_URL` | The converter Worker's address |
 | secret (app and converter) | `CONVERTER_KEY` | Signs the calls between the app and the converter |
 | `app/wrangler.jsonc` vars | `EMAIL_PROVIDER` | Who sends sign-in emails: `cloudflare` (default) or `resend` |
 | `app/wrangler.jsonc` vars | `EMAIL_FROM` | The address sign-in emails come from |
 | secret (app) | `RESEND_API_KEY` | Only for `EMAIL_PROVIDER` `resend` |
-| `viewer/.env` (build time) | `VITE_ESRI_KEY` | Optional Esri basemap key; without it the Esri basemaps are hidden |
-| `viewer/.env` (build time) | `VITE_ORG_NAME`, `VITE_CONTACT_*` | Name and contact line on the handover sheet |
+
+"vars" means the copy's own config file, `app/wrangler.<name>.jsonc`. Nothing is set when
+the viewer is built: the app sends these to the viewer when a site is opened, so changing one
+takes a deploy of the app and no rebuild.
 
 Basemaps: the sites map uses OpenStreetMap tiles, which have a usage policy every copy
-must follow. Esri basemaps need your own key.
+must follow. Esri basemaps need your own key. The key reaches every browser that opens a
+site, share links included, because browsers fetch the map tiles themselves; make it a
+basemap-only key limited to your copy's address in your Esri account.

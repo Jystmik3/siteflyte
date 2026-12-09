@@ -1,6 +1,5 @@
-// Client handover sheet: one template for the portal panel, the printable page (handover.html)
-// and the PDF that goes out with each delivery (pipeline/handover_pdf.mjs). Plain string building,
-// no DOM, so Node can import it too.
+// Client handover sheet: one template for the viewer's panel and the printable page (handover.html).
+// Plain string building, no DOM, so Node can import it too.
 //
 // Data: the flight's `handover` object in site.json (published inside flight.json, so clients can read
 // everything here; internal QC such as checkpoint results never goes in it):
@@ -15,17 +14,11 @@
 //     "changes": "First flight of this site"
 //   }
 import { siteCrs, coordWords, HEIGHTS_NOTE } from './crs.js';
+import { orgName, contactOf } from './settings.js';
 
-// Who delivers the data: set at build time (see .env.example). `import.meta.env` is undefined in Node
-// (`node --test`), so it is read defensively. A missing value is left off the sheet.
-const env = import.meta.env ?? {};
+// Who delivers the data (the heading and the contact line) is the copy's own setting, read from
+// site.json (settings.js). A part that isn't set is left off the sheet.
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
-export const ORG_NAME = text(env.VITE_ORG_NAME) || 'SiteFlyte';
-export const CONTACT = {
-  name: text(env.VITE_CONTACT_NAME),
-  phone: text(env.VITE_CONTACT_PHONE),
-  email: text(env.VITE_CONTACT_EMAIL),
-};
 
 // The "not a land survey" wording shown on every sheet.
 export const DISCLAIMER =
@@ -50,7 +43,7 @@ export const hasHandover = (flight) => !!flight?.handover && typeof flight.hando
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // "Questions: name, phone, email" for the sheet's footer, with only the parts that are set; '' with none.
-export function contactHtml(c = CONTACT) {
+export function contactHtml(c) {
   const name = text(c?.name), phone = text(c?.phone), email = text(c?.email);
   const parts = [esc(name), esc(phone), email && `<a href="mailto:${esc(email)}">${esc(email)}</a>`].filter(Boolean);
   return parts.length ? `Questions: ${parts.join(', ')}` : '';
@@ -69,7 +62,7 @@ function coordinates(site, h) {
   return { horizontal: h.coordinates?.horizontal ?? w.horizontal, vertical: h.coordinates?.vertical ?? w.vertical };
 }
 
-// The viewer shows feet. A ftUS site (and any site without its own system) is in US survey feet.
+// The viewer shows feet. A ftUS site is in US survey feet; a site with no stored system says plain feet.
 const UNIT_WORDS = { ftUS: { long: 'US survey feet', short: 'US survey ft' }, ft: { long: 'feet', short: 'ft' }, m: { long: 'feet', short: 'ft' } };
 
 // Everything the sheet shows, as plain data (escaped later).
@@ -87,8 +80,8 @@ export function handoverModel(site, flight) {
     delivered: fmtDate(h.delivered),
     files,
     coords: coordinates(site, h),
-    units: UNIT_WORDS[crs.unit] ?? UNIT_WORDS.ftUS,
-    heightsNote: crs.heightsWarning ? HEIGHTS_NOTE : '',
+    units: UNIT_WORDS[crs?.unit] ?? UNIT_WORDS.ft,
+    heightsNote: crs?.heightsWarning ? HEIGHTS_NOTE : '',
     accuracy: h.accuracyChecked ? `${CHECKED_LINE} ${USE_LINE}` : USE_LINE,
     gaps: (Array.isArray(h.gaps) ? h.gaps : []).filter((g) => String(g).trim()),
     changes: h.changes ? String(h.changes) : '',
@@ -102,7 +95,7 @@ export function handoverSheetHtml(site, flight, { portalUrl } = {}) {
   return `
 <article class="ho-sheet">
   <header class="ho-head">
-    <div class="ho-brand">${esc(ORG_NAME)}</div>
+    <div class="ho-brand">${esc(orgName(site))}</div>
     <h1>Deliverable handover</h1>
   </header>
   <table class="ho-facts">
@@ -132,7 +125,7 @@ export function handoverSheetHtml(site, flight, { portalUrl } = {}) {
   <h2>Changes since the last flight</h2>
   <p>${esc(m.changes || 'Not noted for this flight.')}</p>
 
-  <footer class="ho-foot">${m.heightsNote ? `<div>${esc(m.heightsNote)}</div>` : ''}${contactHtml()}</footer>
+  <footer class="ho-foot">${m.heightsNote ? `<div>${esc(m.heightsNote)}</div>` : ''}${contactHtml(contactOf(site))}</footer>
 </article>`;
 }
 

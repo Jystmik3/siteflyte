@@ -9,7 +9,7 @@ import { setLazPerfPath } from '@giro3d/giro3d/sources/las/config.js';
 import { decoderPaths } from './decoders.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
-import { siteCrs, footerText } from './crs.js';
+import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
 import { setupMeasure3d } from './measure3d.js';
 
@@ -24,6 +24,16 @@ if (!site.flights.length) {
   decorateHeader(site);
   document.title = `${site.name ?? site.site} · SiteFlyte`;
   // A module can't return early: wait forever so nothing below runs (and nothing is logged).
+  await new Promise(() => {});
+}
+// The site's own coordinate system (from site.json). Without one nothing can be placed or measured.
+const siteDef = siteCrs(site);
+if (!siteDef) {
+  status(NO_SYSTEM);
+  $('flight').textContent = '';
+  $('site-name').textContent = site.name ?? site.site;
+  decorateHeader(site);
+  document.title = `${site.name ?? site.site} · SiteFlyte`;
   await new Promise(() => {});
 }
 const view = parseView(site);
@@ -44,9 +54,7 @@ if (!view.compare) renderTimeline($('timeline'), site, view.flight, (f) => go({ 
 setupComparePanel($('compare'), site, view, go);
 renderHandoverPanel($('handover'), site, view.flight, view.compare);
 
-// Scene CRS = the site CRS (from site.json; EPSG:6428 when none is stored), so X/Y/Z are in the
-// site's own units, like the point cloud.
-const siteDef = siteCrs(site);
+// Scene CRS = the site CRS, so X/Y/Z are in the site's own units, like the point cloud.
 const crs = CoordinateSystem.register(siteDef.key, siteDef.proj4);
 $('crs-text').textContent = footerText(site).threeD;
 

@@ -1,15 +1,23 @@
 // Shared site/flight state for the 2D and 3D pages.
 // The site manifest (data/<site>/site.json) lists flights; the selected flight lives in the URL hash
 // (#20261103) so switching between 2D and 3D keeps the date.
-// Where the site's data lives. Local development: /demo (Vite serves ../data). In the portal the page passes
-// ?data=/data/<code> (signed-in members) or ?data=/s/<token>/data (share links). Same-origin paths only.
+// Where the site's data lives: the page's address names it, ?data=/data/<code> (signed-in staff) or
+// ?data=/s/<token>/data (share links). Same-origin paths only. With none named there is no site to
+// show; only the viewer's own dev server falls back to /demo (Vite serves ../data there).
 import { hasHandover, handoverPanelHtml } from './handover.js';
 import { flightFileUrl, pickFlight } from './flightfiles.js';
 
 const want = new URLSearchParams(location.search).get('data');
-export const DATA_BASE = want && /^\/[A-Za-z0-9_\-/]+$/.test(want) && !want.includes('//') ? want.replace(/\/$/, '') : '/demo';
+const named = want && /^\/[A-Za-z0-9_\-/]+$/.test(want) && !want.includes('//') ? want.replace(/\/$/, '') : null;
+export const DATA_BASE = named ?? (import.meta.env.DEV ? '/demo' : null);
+export const NO_SITE = 'No site is named in this address. Open the site from its link.';
 
 export async function loadSite() {
+  if (!DATA_BASE) {
+    const el = document.getElementById('status') ?? document.getElementById('sheet');
+    if (el) el.textContent = NO_SITE;
+    await new Promise(() => {}); // nothing to load, and nothing further should run
+  }
   const res = await fetch(`${DATA_BASE}/site.json`, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`site.json: HTTP ${res.status}`);
   const site = await res.json();

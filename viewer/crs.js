@@ -1,13 +1,11 @@
 // The site's coordinate system, as the viewer needs it. Plain functions, no DOM, so `node --test` can load it.
 //
-// site.json (written by the portal) carries `crs`, `units`, `vUnits`, `crsName`, `vName`, `proj4` and
-// `heightsWarning`. A site with no stored system has null/missing values; the viewer then uses
-// NAD83(2011) / Colorado Central (ftUS), EPSG:6428, exactly as it did before sites had their own.
+// site.json (written by the app) carries `crs`, `units`, `vUnits`, `crsName`, `vName`, `proj4` and
+// `heightsWarning`. The system is the site's own, stored when its first flight is converted. A site
+// with none stored (null or missing `proj4`) has no system here either: the viewer never assumes one.
 
-// NAD83(2011) / Colorado Central (ftUS).
-export const EPSG6428_PROJ4 =
-  '+proj=lcc +lat_0=37.8333333333333 +lon_0=-105.5 +lat_1=39.75 +lat_2=38.45 ' +
-  '+x_0=914401.828803658 +y_0=304800.609601219 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=us-ft +no_defs';
+// What the pages say for a site that has flights but no stored system.
+export const NO_SYSTEM = 'This site has no coordinate system on record, so its data cannot be placed on the map. It is set when a flight is converted.';
 
 // Display DSM (EPSG:3857 COG) heights are meters because GDAL converts them when reprojecting; flights
 // built by the cloud converter say otherwise with `dsmDisplayFt`. 1 m = 3937/1200 US survey ft.
@@ -33,16 +31,17 @@ function keyFrom(crs) {
 }
 
 /**
+ * The site's system, or null when it has none stored.
  * @returns {{ key: string, proj4: string, unit: 'ftUS'|'ft'|'m', hToFt: number, vToFt: number,
- *             label: string, name: string, vName: string, heightsWarning: boolean }}
+ *             label: string, name: string, vName: string, heightsWarning: boolean } | null}
  */
 export function siteCrs(site) {
   const s = site ?? {};
-  const own = present(s.proj4);
-  const key = own ? keyFrom(s.crs) : 'EPSG:6428';
-  const proj4 = own ? s.proj4 : EPSG6428_PROJ4;
-  const unit = own ? (isUnit(s.units) ? s.units : unitFromProj4(proj4)) : 'ftUS';
-  const vUnit = own && isUnit(s.vUnits) ? s.vUnits : unit;
+  if (!present(s.proj4)) return null;
+  const key = keyFrom(s.crs);
+  const proj4 = s.proj4;
+  const unit = isUnit(s.units) ? s.units : unitFromProj4(proj4);
+  const vUnit = isUnit(s.vUnits) ? s.vUnits : unit;
   return {
     key,
     proj4,
@@ -50,8 +49,8 @@ export function siteCrs(site) {
     hToFt: TO_FT[unit],
     vToFt: TO_FT[vUnit],
     label: unit,
-    name: present(s.crsName) ? s.crsName : own ? s.crs ?? key : 'NAD83(2011) / Colorado Central (ftUS)',
-    vName: present(s.vName) ? s.vName : own ? '' : 'NAVD88 height (ftUS)',
+    name: present(s.crsName) ? s.crsName : s.crs ?? key,
+    vName: present(s.vName) ? s.vName : '',
     heightsWarning: s.heightsWarning === true,
   };
 }
@@ -63,8 +62,8 @@ export function dsmDisplayFt(site) {
 }
 
 // ---- Client-visible coordinate-system wording ----
-// A site in EPSG:6428 + 6360 keeps the exact wording it has always had on every surface. Any other system
-// builds its text from site.json's crsName / vName, falling back to the code.
+// Text is built from site.json's crsName / vName, falling back to the code. One system has fixed
+// wording, kept from before sites named their own: a site that says it is in EPSG:6428 + 6360.
 
 export const HEIGHTS_NOTE = 'Heights are ellipsoidal, as exported (no vertical datum).';
 
@@ -84,8 +83,7 @@ function codes(site) {
 }
 const isEpsg6428 = (site) => {
   const [hz, vt] = codes(site);
-  const c = siteCrs(site);
-  return c.key === 'EPSG:6428' && (!vt || vt === 'EPSG:6360') && (hz === 'EPSG:6428' || !present(site?.proj4));
+  return hz === 'EPSG:6428' && (!vt || vt === 'EPSG:6360');
 };
 
 // { horizontal, vertical } for the handover sheet.
@@ -94,7 +92,7 @@ export function coordWords(site) {
   const c = siteCrs(site);
   return {
     horizontal: CRS_WORDS[hz] ?? (named(site?.crsName) || hz || ''),
-    vertical: c.heightsWarning ? HEIGHTS_NOTE : CRS_WORDS[vt] ?? (named(site?.vName) || vt || ''),
+    vertical: c?.heightsWarning ? HEIGHTS_NOTE : CRS_WORDS[vt] ?? (named(site?.vName) || vt || ''),
   };
 }
 
@@ -102,6 +100,7 @@ export function coordWords(site) {
 export function footerText(site) {
   if (isEpsg6428(site)) return { map: EPSG6428_MAP_FOOTER, threeD: EPSG6428_3D_FOOTER };
   const c = siteCrs(site);
+  if (!c) return { map: '', threeD: '' };
   const code = present(site?.crs) ? site.crs : c.key;
   const v = c.heightsWarning ? ` · ${HEIGHTS_NOTE}` : c.vName ? ` + ${c.vName}` : '';
   return { map: `${c.name}${v} · ${code}`, threeD: `${c.name} · ${c.label}` };

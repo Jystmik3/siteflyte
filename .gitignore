@@ -5,7 +5,7 @@ node_modules/
 # local site data for the viewer's dev server
 data/
 
-# viewer build output and local settings (a build can carry a basemap key)
+# viewer build output and local settings
 viewer/dist/
 viewer/.env
 viewer/.env.local

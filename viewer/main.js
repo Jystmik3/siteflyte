@@ -22,8 +22,9 @@ import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
 import { openDsm, computeVolume, computeChange, sampleHeights } from './volume.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt } from './measure.js';
-import { siteCrs, dsmDisplayFt, footerText } from './crs.js';
+import { siteCrs, dsmDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
+import { esriKey } from './settings.js';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { setupPanoramas, closePanorama } from './panoramas.js';
@@ -43,8 +44,16 @@ if (!site.flights.length) {
   // A module can't return early: wait forever so nothing below runs (and nothing is logged).
   await new Promise(() => {});
 }
-// The site's own coordinate system (from site.json; EPSG:6428 when it has none stored).
+// The site's own coordinate system (from site.json). Without one nothing can be placed or measured.
 const crs = siteCrs(site);
+if (!crs) {
+  status(NO_SYSTEM);
+  $('flight').textContent = '';
+  $('site-name').textContent = site.name ?? site.site;
+  decorateHeader(site);
+  document.title = `${site.name ?? site.site} · SiteFlyte`;
+  await new Promise(() => {});
+}
 proj4.defs(crs.key, crs.proj4);
 register(proj4);
 $('crs-text').textContent = footerText(site).map;
@@ -58,9 +67,10 @@ const usgs = (service, label) => new XYZ({
   maxZoom: 16, crossOrigin: 'anonymous',
   attributions: `${label}: <a href="https://www.usgs.gov/programs/national-geospatial-program/national-map" target="_blank" rel="noopener">USGS The National Map</a>`,
 });
-// Esri (ArcGIS Location Platform, basemap-only key restricted by referrer; set VITE_ESRI_KEY in .env, see .env.example).
+// Esri (ArcGIS Location Platform, basemap-only key restricted by referrer). The key is the copy's own
+// setting, sent in site.json (settings.js); it is never built into these files.
 // Without a key the Esri options are left out and USGS satellite remains.
-const ESRI_KEY = import.meta.env.VITE_ESRI_KEY;
+const ESRI_KEY = esriKey(site);
 const POWERED = '<a href="https://www.esri.com" target="_blank" rel="noopener">Powered by Esri</a>';
 const esriImagery = () => new XYZ({
   url: `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ESRI_KEY}`,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { binned, profileStats, profileCsv, computeProfile } from './profile.js';
+import { binned, profileStats, profileCsv, computeProfile, zoomRange, panRange } from './profile.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} ≉ ${b}`);
 
@@ -67,4 +67,22 @@ test('CSV header text with commas or quotes stays in its own column (audit F-03)
   const csv = profileCsv({ d: [0], x: [1], y: [2], z: [[3]] }, ['a,"b"'], { label: '=1+1' });
   const head = csv.split('\n')[0];
   assert.equal(head, 'distance_ft,easting_=1+1,northing_=1+1,"elevation_ft_a,""b"""');
+});
+
+test('zooming the chart keeps the anchor in place and stays on the line', () => {
+  const full = [0, 100];
+  assert.deepEqual(zoomRange(full, full, 0.5, 50), [25, 75]);
+  assert.deepEqual(zoomRange(full, full, 0.5, 0), [0, 50]); // anchored at the start
+  assert.deepEqual(zoomRange([25, 75], full, 0.5, 75), [50, 75]); // anchored at the right edge
+  assert.deepEqual(zoomRange([25, 75], full, 10, 50), [0, 100]); // can't zoom out past the line
+  assert.deepEqual(zoomRange([40, 44], full, 0.1, 42, 2), [41, 43]); // not below the minimum
+  const [a, b] = zoomRange([0, 10], full, 2, 0); // zooming out at the start stays at the start
+  assert.deepEqual([a, b], [0, 20]);
+});
+
+test('sliding a zoomed chart stops at the ends of the line', () => {
+  const full = [0, 100];
+  assert.deepEqual(panRange([20, 40], full, 10), [30, 50]);
+  assert.deepEqual(panRange([20, 40], full, -50), [0, 20]);
+  assert.deepEqual(panRange([20, 40], full, 500), [80, 100]);
 });

@@ -82,6 +82,26 @@ export function profileCsv(prof, labels, crs) {
 }
 
 const COLORS = ['#ffcc00', '#4fd1ff'];
+let clipSeq = 0;
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * The chart's visible stretch [a, b] (ft along the line) after a zoom by `factor` (< 1 zooms in),
+ * keeping `anchor` at the same place on screen. Never outside `full`, never shorter than `minSpan`.
+ */
+export function zoomRange([a, b], [lo, hi], factor, anchor, minSpan = 0) {
+  const span = clamp((b - a) * factor, Math.min(minSpan, hi - lo), hi - lo);
+  const t = b > a ? clamp((anchor - a) / (b - a), 0, 1) : 0.5;
+  const start = clamp(anchor - t * span, lo, hi - span);
+  return [start, start + span];
+}
+
+/** The visible stretch slid by `delta` ft, stopped at the ends of the line. */
+export function panRange([a, b], [lo, hi], delta) {
+  const start = clamp(a + delta, lo, hi - (b - a));
+  return [start, start + (b - a)];
+}
 
 /**
  * Draws the profile into `el` (the #profile panel): an SVG chart, summary numbers and a CSV button.
@@ -121,41 +141,81 @@ export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, 
     el.append(p);
     return;
   }
-  let zmin = Infinity, zmax = -Infinity; // a loop: very long lines have too many heights to spread into Math.min
-  for (const v of all) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; }
-  const pad = Math.max(0.5, (zmax - zmin) * 0.08);
-  zmin -= pad; zmax += pad;
-  const d0 = prof.d[0], d1 = prof.d.at(-1) || 1;
-  const sx = (d) => L + ((d - d0) / (d1 - d0 || 1)) * (W - L - R);
-  const sy = (z) => T + (1 - (z - zmin) / (zmax - zmin)) * (H - T - B);
+  const full = [prof.d[0], prof.d.at(-1) || 1];
+  const minSpan = Math.min(full[1] - full[0], Math.max(2, 4 * (full[1] - full[0]) / Math.max(1, prof.d.length - 1)));
+  let range = full.slice(); // the stretch of the line on screen, ft along it
+  const zoomed = () => range[1] - range[0] < (full[1] - full[0]) * 0.999;
+  const zoomBtn = (text, title, fn) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.onclick = fn;
+    return b;
+  };
+  const mid = () => (range[0] + range[1]) / 2;
+  const zoomOut = zoomBtn('−', 'Zoom out', () => setRange(zoomRange(range, full, 1.6, mid(), minSpan)));
+  const zoomIn = zoomBtn('+', 'Zoom in', () => setRange(zoomRange(range, full, 1 / 1.6, mid(), minSpan)));
+  const reset = zoomBtn('Whole line', 'Show the whole line again', () => setRange(full.slice()));
+  csv.before(zoomOut, zoomIn, reset);
+
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.classList.add('profile-chart');
+  const clipId = `profile-clip-${++clipSeq}`;
   const add = (tag, attrs, parent = svg) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); parent.append(n); return n; };
-  // Grid and axis labels: ~5 nice steps each way.
   const nice = (span) => { const raw = span / 5, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw); };
-  const zs = nice(zmax - zmin), ds = nice(d1 - d0);
-  for (let v = Math.ceil(zmin / zs) * zs; v <= zmax; v += zs) {
-    add('line', { x1: L, x2: W - R, y1: sy(v), y2: sy(v), class: 'grid' });
-    add('text', { x: L - 6, y: sy(v) + 4, 'text-anchor': 'end', class: 'tick' }).textContent = fmt(v, zs < 1 ? 1 : 0);
-  }
-  for (let v = Math.ceil(d0 / ds) * ds; v <= d1; v += ds) {
-    add('line', { x1: sx(v), x2: sx(v), y1: T, y2: H - B, class: 'grid' });
-    add('text', { x: sx(v), y: H - 8, 'text-anchor': 'middle', class: 'tick' }).textContent = `${fmt(v, 0)} ft`;
-  }
-  for (const c of prof.cornerD.slice(1, -1)) add('line', { x1: sx(c), x2: sx(c), y1: T, y2: H - B, class: 'corner' });
-  // One line per DSM; gaps in the DSM break the line.
-  prof.z.forEach((zz, k) => {
-    let dAttr = '', pen = false;
-    zz.forEach((v, i) => {
-      if (!Number.isFinite(v)) { pen = false; return; }
-      dAttr += `${pen ? 'L' : 'M'}${sx(prof.d[i]).toFixed(1)} ${sy(v).toFixed(1)}`;
-      pen = true;
+  let sx, cursor;
+  // First sample at or after `target` ft.
+  const indexAt = (target) => {
+    let lo = 0, hi = prof.d.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (prof.d[m] < target) lo = m + 1; else hi = m; }
+    return lo;
+  };
+
+  // Draws the stretch in `range`. Heights are scaled to that stretch, so a zoom shows small changes.
+  function draw() {
+    const [d0, d1] = range;
+    const i0 = Math.max(0, indexAt(d0) - 1), i1 = Math.min(prof.d.length - 1, indexAt(d1) + 1);
+    let zmin = Infinity, zmax = -Infinity;
+    for (const zz of prof.z) for (let i = i0; i <= i1; i++) { const v = zz[i]; if (Number.isFinite(v)) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
+    if (zmin > zmax) for (const v of all) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } // no heights in this stretch
+    const pad = Math.max(0.5, (zmax - zmin) * 0.08);
+    zmin -= pad; zmax += pad;
+    sx = (d) => L + ((d - d0) / (d1 - d0 || 1)) * (W - L - R);
+    const sy = (z) => T + (1 - (z - zmin) / (zmax - zmin)) * (H - T - B);
+    svg.replaceChildren();
+    add('rect', { x: L, y: T, width: W - L - R, height: H - T - B }, add('clipPath', { id: clipId }));
+    // Grid and axis labels: ~5 nice steps each way.
+    const zs = nice(zmax - zmin), ds = nice(d1 - d0);
+    for (let v = Math.ceil(zmin / zs) * zs; v <= zmax; v += zs) {
+      add('line', { x1: L, x2: W - R, y1: sy(v), y2: sy(v), class: 'grid' });
+      add('text', { x: L - 6, y: sy(v) + 4, 'text-anchor': 'end', class: 'tick' }).textContent = fmt(v, zs < 1 ? 1 : 0);
+    }
+    for (let v = Math.ceil(d0 / ds) * ds; v <= d1; v += ds) {
+      add('line', { x1: sx(v), x2: sx(v), y1: T, y2: H - B, class: 'grid' });
+      add('text', { x: sx(v), y: H - 8, 'text-anchor': 'middle', class: 'tick' }).textContent = `${fmt(v, ds < 1 ? 1 : 0)} ft`;
+    }
+    for (const c of prof.cornerD.slice(1, -1)) if (c > d0 && c < d1) add('line', { x1: sx(c), x2: sx(c), y1: T, y2: H - B, class: 'corner' });
+    // One line per DSM; gaps in the DSM break the line.
+    prof.z.forEach((zz, k) => {
+      let dAttr = '', pen = false;
+      for (let i = i0; i <= i1; i++) {
+        const v = zz[i];
+        if (!Number.isFinite(v)) { pen = false; continue; }
+        dAttr += `${pen ? 'L' : 'M'}${sx(prof.d[i]).toFixed(1)} ${sy(v).toFixed(1)}`;
+        pen = true;
+      }
+      add('path', { d: dAttr, class: 'series', stroke: COLORS[k % COLORS.length], 'vector-effect': 'non-scaling-stroke', 'clip-path': `url(#${clipId})` });
     });
-    add('path', { d: dAttr, class: 'series', stroke: COLORS[k % COLORS.length], 'vector-effect': 'non-scaling-stroke' });
-  });
-  const cursor = add('line', { y1: T, y2: H - B, class: 'cursor', visibility: 'hidden', 'vector-effect': 'non-scaling-stroke' });
+    cursor = add('line', { y1: T, y2: H - B, class: 'cursor', visibility: 'hidden', 'vector-effect': 'non-scaling-stroke' });
+    reset.disabled = zoomOut.disabled = !zoomed();
+    zoomIn.disabled = range[1] - range[0] <= minSpan * 1.001;
+    svg.classList.toggle('zoomed', zoomed());
+  }
+  function setRange(r) { range = r; draw(); read.textContent = ''; onHover?.(null); }
+  draw();
   el.append(svg);
 
   // Summary per DSM.
@@ -174,17 +234,22 @@ export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, 
   });
   const note = document.createElement('div');
   note.className = 'profile-note';
-  note.textContent = 'Heights from the elevation model (DSM), one sample per pixel. Rise, fall and length along the ground are measured at 1 ft steps.';
+  note.textContent = 'Heights from the elevation model (DSM), one sample per pixel. Rise, fall and length along the ground are measured at 1 ft steps, over the whole line. ' +
+    'Scroll or pinch on the chart to zoom, drag to slide along the line, double-click for the whole line.';
   sum.append(note);
   el.append(sum);
 
-  // Hover: nearest sample to the pointer.
-  svg.addEventListener('pointermove', (e) => {
+  // Pointer: the nearest sample is read out; the wheel (or a pinch) zooms on the pointer; a drag
+  // slides a zoomed chart along the line; a double-click shows the whole line again.
+  const dAt = (clientX) => {
     const r = svg.getBoundingClientRect();
-    const vx = ((e.clientX - r.left) / r.width) * W;
-    const target = d0 + ((vx - L) / (W - L - R)) * (d1 - d0);
-    let lo = 0, hi = prof.d.length - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (prof.d[mid] < target) lo = mid; else hi = mid; }
+    const vx = ((clientX - r.left) / r.width) * W;
+    return range[0] + ((vx - L) / (W - L - R)) * (range[1] - range[0]);
+  };
+  const perPx = () => (range[1] - range[0]) / ((svg.getBoundingClientRect().width / W) * (W - L - R));
+  function hover(clientX) {
+    const target = Math.min(range[1], Math.max(range[0], dAt(clientX)));
+    const hi = indexAt(target), lo = Math.max(0, hi - 1);
     const i = Math.abs(prof.d[lo] - target) <= Math.abs(prof.d[hi] - target) ? lo : hi;
     cursor.setAttribute('x1', sx(prof.d[i]));
     cursor.setAttribute('x2', sx(prof.d[i]));
@@ -192,6 +257,33 @@ export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, 
     const zText = prof.z.map((zz, k) => `${prof.z.length > 1 ? `${labels[k]} ` : ''}${Number.isFinite(zz[i]) ? `${fmt(zz[i])} ft` : 'no data'}`).join(' · ');
     read.textContent = `${fmt(prof.d[i], 1)} ft: ${zText}`;
     onHover?.({ x: prof.x[i], y: prof.y[i], z: prof.z[0][i] });
+  }
+  const down = new globalThis.Map(); // pointers held on the chart: id → clientX
+  svg.addEventListener('pointerdown', (e) => { down.set(e.pointerId, e.clientX); svg.setPointerCapture?.(e.pointerId); });
+  const up = (e) => { down.delete(e.pointerId); };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  svg.addEventListener('pointermove', (e) => {
+    if (down.has(e.pointerId)) {
+      const before = [...down.values()];
+      down.set(e.pointerId, e.clientX);
+      const after = [...down.values()];
+      if (after.length === 2) { // pinch: zoom on the point between the two fingers
+        const gap0 = Math.abs(before[0] - before[1]), gap1 = Math.abs(after[0] - after[1]);
+        if (gap0 > 4 && gap1 > 4) { range = zoomRange(range, full, gap0 / gap1, dAt((after[0] + after[1]) / 2), minSpan); draw(); }
+        return;
+      }
+      if (zoomed() && before[0] !== after[0]) { range = panRange(range, full, (before[0] - after[0]) * perPx()); draw(); }
+    }
+    hover(e.clientX);
   });
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault(); // the chart zooms; the panel doesn't scroll
+    if (!e.deltaY) return;
+    range = zoomRange(range, full, e.deltaY < 0 ? 0.8 : 1.25, dAt(e.clientX), minSpan);
+    draw();
+    hover(e.clientX);
+  }, { passive: false });
+  svg.addEventListener('dblclick', () => setRange(full.slice()));
   svg.addEventListener('pointerleave', () => { cursor.setAttribute('visibility', 'hidden'); read.textContent = ''; onHover?.(null); });
 }

@@ -20,6 +20,7 @@ import { fromLonLat } from 'ol/proj.js';
 import { Style, Stroke, Fill, Text, Icon, Circle as CircleStyle } from 'ol/style.js';
 import { setupVideos, minutes } from './videos.js';
 import { esc } from './handover.js';
+import { carouselOf, stepIndex } from './carousel.js';
 
 const FT_PER_M = 3.28084;
 const pinStyle = (hover) => new Style({
@@ -178,10 +179,74 @@ export function setupPanoramas({ map, dataBase, toggle, count, photoToggle, phot
         const f = pixel && pinAt(pixel);
         return videos.open(p, coordinate, !!f && f.getGeometry().getType() === 'LineString');
       }
-      return p.kind === 'photo' ? openPhoto(p, dataBase) : openPanorama(p, dataBase);
+      return openStill(p, all, dataBase);
     },
     closeVideo: () => videos.close(),
   };
+}
+
+// --- Stepping through a date's photos (or panoramas) without going back to the map: previous and
+// next buttons, the left and right arrow keys, and a strip of small previews along the bottom.
+let carousel = null; // { list, index, dataBase } of the open still
+let openSeq = 0; // the newest open wins: a panorama still loading its viewer is dropped
+function openStill(p, all, dataBase) {
+  const { list, index } = carouselOf(all, p);
+  carousel = { list, index, dataBase };
+  openSeq++;
+  return p.kind === 'photo' ? openPhoto(p, dataBase) : openPanorama(p, dataBase, openSeq);
+}
+function stepStill(delta) {
+  if (!carousel || carousel.list.length < 2) return;
+  goToStill(stepIndex(carousel.list.length, carousel.index, delta));
+}
+function goToStill(index) {
+  if (!carousel || index === carousel.index) return;
+  carousel.index = index;
+  const p = carousel.list[index];
+  openSeq++;
+  return p.kind === 'photo' ? openPhoto(p, carousel.dataBase) : openPanorama(p, carousel.dataBase, openSeq);
+}
+let stripOf = '';
+function showCarousel() {
+  const nav = document.getElementById('pano-nav'), strip = document.getElementById('pano-strip');
+  if (!nav || !strip) return;
+  const many = !!carousel && carousel.list.length > 1;
+  nav.hidden = strip.hidden = !many;
+  if (!many) { strip.replaceChildren(); stripOf = ''; return; }
+  const { list, index, dataBase } = carousel;
+  document.getElementById('pano-pos').textContent = `${index + 1} of ${list.length}`;
+  const ids = list.map((x) => x.id).join();
+  if (ids !== stripOf) {
+    stripOf = ids;
+    strip.replaceChildren(...list.map((x, i) => {
+      const b = document.createElement('button');
+      b.title = nameOf(x);
+      b.onclick = () => goToStill(i);
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = nameOf(x);
+      img.src = `${dataBase}/panoramas/${x.id}/thumb.jpg`;
+      b.append(img);
+      return b;
+    }));
+  }
+  [...strip.children].forEach((b, i) => {
+    b.classList.toggle('on', i === index);
+    if (i === index) { b.setAttribute('aria-current', 'true'); b.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+    else b.removeAttribute('aria-current');
+  });
+}
+if (typeof document !== 'undefined') {
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  on('pano-prev', () => stepStill(-1));
+  on('pano-next', () => stepStill(1));
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (document.getElementById('pano')?.hidden !== false || document.fullscreenElement) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    stepStill(e.key === 'ArrowLeft' ? -1 : 1);
+  });
 }
 
 function showBox(p) {
@@ -189,6 +254,7 @@ function showBox(p) {
   document.getElementById('pano-meta').textContent = captionOf(p);
   document.getElementById('pano').hidden = false;
   closeViewers();
+  showCarousel();
 }
 
 // A photo in a small OpenLayers map of its own pixels: wheel/pinch zoom, drag to pan.
@@ -218,11 +284,11 @@ function openPhoto(p, dataBase) {
     }
   };
   view.on('change:resolution', sharpen);
-  document.getElementById('pano-close').focus();
+  if (!document.getElementById('pano').contains(document.activeElement)) document.getElementById('pano-close').focus();
 }
 
 let viewer = null;
-async function openPanorama(p, dataBase) {
+async function openPanorama(p, dataBase, seq = openSeq) {
   const [{ Viewer }, { CompassPlugin }, { EquirectangularTilesAdapter }] = await Promise.all([
     import('@photo-sphere-viewer/core'),
     import('@photo-sphere-viewer/compass-plugin'),
@@ -230,6 +296,7 @@ async function openPanorama(p, dataBase) {
     import('@photo-sphere-viewer/core/index.css'),
     import('@photo-sphere-viewer/compass-plugin/index.css'),
   ]);
+  if (seq !== openSeq) return; // another one was opened while the viewer loaded
   const files = `${dataBase}/panoramas/${p.id}`;
   // The 4096-wide copy shows at once; zooming in loads full-resolution tiles for just
   // the part being looked at, so the whole 14400-wide original never has to download.
@@ -262,7 +329,7 @@ async function openPanorama(p, dataBase) {
     loadingTxt: 'Loading the panorama…',
     plugins: [[CompassPlugin, { size: '90px', position: 'top right' }]],
   });
-  document.getElementById('pano-close').focus();
+  if (!document.getElementById('pano').contains(document.activeElement)) document.getElementById('pano-close').focus();
 }
 
 function closeViewers() {
@@ -274,6 +341,8 @@ function closeViewers() {
 }
 
 export function closePanorama() {
+  openSeq++;
+  carousel = null;
   closeViewers();
   const box = document.getElementById('pano');
   if (box) box.hidden = true;

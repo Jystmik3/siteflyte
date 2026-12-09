@@ -12,7 +12,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import proj4 from 'proj4';
 import { openDsm, computeVolume, computeChange, sampleHeights, profileAlong } from './volume.js';
 import { computeProfile, renderProfile } from './profile.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt } from './measure.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt, pointText } from './measure.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
@@ -274,8 +274,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       marker = makeShape([p], false, DRAFT);
       instance.add(marker);
       instance.notifyChange();
-      const u = siteDef.label;
-      result(`X (easting): ${fmt(p[0], 3)} ${u}\nY (northing): ${fmt(p[1], 3)} ${u}\nElevation: ${fmt(ft(p[2]), 2)} ft`);
+      result(pointText(p[0], p[1], ft(p[2]), siteDef.label));
       return;
     }
     if (!draft) draft = { kind: tool, pts: [], obj: null };

@@ -123,6 +123,15 @@ body.details-open .details-handle { margin-right:min(300px, 85vw); }
 .pano-close { background:none; border:0; color:var(--text); font-size:24px; line-height:1; padding:2px 10px; border-radius:4px; cursor:pointer; }
 .pano-close:hover { background:#3a404a; }
 .pano-view { flex:1; min-height:0; }
+.pano-nav { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pano-nav[hidden], .pano-strip[hidden] { display:none; }
+.pano-nav button { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; font-size:20px; line-height:1; padding:3px 12px 5px; cursor:pointer; }
+.pano-nav button:hover { border-color:var(--accent); }
+.pano-strip { display:flex; gap:6px; padding:6px 8px; overflow-x:auto; background:var(--panel); border-top:1px solid var(--line); }
+.pano-strip button { flex:none; padding:0; border:2px solid transparent; border-radius:5px; background:#0b0d10; cursor:pointer; line-height:0; opacity:.7; }
+.pano-strip button:hover { opacity:1; }
+.pano-strip button.on { border-color:var(--accent); opacity:1; }
+.pano-strip img { height:56px; width:84px; object-fit:cover; border-radius:3px; display:block; }
 
 /* Drone video: a small player over the map's top-left corner, clear of the dates and details. */
 .vid { grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(440px, calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
@@ -169,8 +178,10 @@ body.details-open .details-handle { margin-right:min(300px, 85vw); }
 body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
 .profile-head { display:flex; gap:10px; align-items:center; }
 .profile-read { flex:1; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.profile-head button:not(.d-close) { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
-.profile-chart { width:100%; height:auto; display:block; margin-top:4px; touch-action:none; }
+.profile-head button:not(.d-close) { white-space:nowrap; background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+.profile-chart { width:100%; height:auto; display:block; margin-top:4px; touch-action:none; user-select:none; }
+.profile-chart.zoomed { cursor:grab; }
+.profile-head button:disabled { opacity:.45; cursor:default; }
 .profile-chart .grid { stroke:var(--line); stroke-width:1; }
 .profile-chart .tick { fill:var(--muted); font:11px system-ui, sans-serif; }
 .profile-chart .series { fill:none; stroke-width:2; }

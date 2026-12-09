@@ -21,7 +21,7 @@ import proj4 from 'proj4';
 import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
 import { openDsm, computeVolume, computeChange, sampleHeights } from './volume.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt } from './measure.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt, pointText } from './measure.js';
 import { siteCrs, dsmDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
 import { esriKey } from './settings.js';
@@ -374,14 +374,42 @@ $('vol-base').onchange = () => { $('vol-custom-wrap').hidden = $('vol-base').val
 $('vol-custom').onchange = runVolume;
 $('vol-full').onchange = runVolume;
 
-let draw = null;
+// --- Point: click the map to read one point's coordinates and its height on the surface model
+// (the full-detail one, like Volume). A readout only: nothing is saved. In compare, the height is
+// from the date on the clicked side of the divider.
+const pointSrc = new VectorSource();
+map.addLayer(new VectorLayer({ source: pointSrc, zIndex: 101, style: new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: SAVED }), stroke: new Stroke({ color: '#ffffff', width: 2 }) }) }) }));
+let pointRun = 0;
+async function readPoint(e) {
+  const run = ++pointRun;
+  const [x, y] = transform(e.coordinate, 'EPSG:3857', crs.key);
+  const fl = view.compare ? (sideAt(e.pixel) === 1 ? view.a : view.b) : flight;
+  const show = (zFt, noZ) => { $('result').textContent = pointText(x, y, zFt, crs.label, noZ) + (view.compare ? `  (${fl.date})` : ''); };
+  pointSrc.clear();
+  pointSrc.addFeature(new Feature(new Point(e.coordinate)));
+  show(NaN, 'reading…');
+  try {
+    const [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]);
+    if (run === pointRun) show(zFt);
+  } catch (err) { if (run === pointRun) show(NaN, 'no surface model for this date'); console.warn(err); }
+}
+function clearPoint() { pointRun++; pointSrc.clear(); }
+
+let draw = null, tool = 'none';
 function setTool(type) {
   if (draw) map.removeInteraction(draw);
   draw = null;
+  tool = type;
+  clearPoint();
   document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === type));
   $('vol-opts').hidden = type !== 'Volume';
   syncModify();
   if (type === 'none') return;
+  if (type === 'Point') {
+    map.getTargetElement().style.cursor = 'crosshair';
+    $('result').textContent = 'Click the map to read a point\'s coordinates and elevation.';
+    return;
+  }
   const isVol = type === 'Volume';
   draw = new Draw({ source: drawn, type: isVol ? 'Polygon' : type, style: markupMode === 'view' ? scratchStyle : measureStyle });
   draw.on('drawstart', (e) => {
@@ -845,6 +873,7 @@ drawn.on('removefeature', (e) => {
 const markupAt = (pixel) => map.forEachFeatureAtPixel(pixel, (f) => (f.get('n') ? f : undefined), { layerFilter: (l) => l === measures, hitTolerance: 6 });
 map.on('singleclick', (e) => {
   if (draw || plans.editing()) return;
+  if (tool === 'Point') { readPoint(e); return; }
   const p = panos.panoAt(e.pixel);
   if (p) { panos.open(p, e.coordinate, e.pixel); return; }
   if (e.originalEvent.altKey && selected) return; // Alt+click removes a corner of the selected markup (Modify)
@@ -855,6 +884,7 @@ map.on('singleclick', (e) => {
 });
 map.on('pointermove', (e) => {
   if (draw || e.dragging) return;
+  if (tool === 'Point') { map.getTargetElement().style.cursor = 'crosshair'; return; }
   const onPin = panos.hover(e.pixel);
   map.getTargetElement().style.cursor = onPin || markupAt(e.pixel) ? 'pointer' : '';
 });
@@ -892,6 +922,7 @@ async function loadSavedMarkups() {
 }
 
 $('clear').onclick = async () => {
+  clearPoint();
   lastVolumeRing = null; lastVolumeZ = null; lastVolumeFeature = null;
   if (markupMode === 'edit') {
     // Only the markups this person may change (their own; all of them for signed-in staff).

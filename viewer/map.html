@@ -48,6 +48,7 @@
     <h2 id="measure-title">Measure</h2>
     <div class="tools">
       <button data-tool="none" class="on">Pan</button>
+      <button data-tool="Point">Point</button>
       <button data-tool="LineString">Distance</button>
       <button data-tool="Polygon">Area</button>
       <button data-tool="Volume">Volume</button>
@@ -130,9 +131,15 @@
   <div id="pano" class="pano" role="dialog" aria-modal="true" aria-labelledby="pano-title" hidden>
     <div class="pano-head">
       <div class="pano-titles"><h2 id="pano-title">Panorama</h2><span id="pano-meta"></span></div>
+      <div id="pano-nav" class="pano-nav" hidden>
+        <button id="pano-prev" aria-label="Previous" title="Previous (left arrow)">‹</button>
+        <span id="pano-pos"></span>
+        <button id="pano-next" aria-label="Next" title="Next (right arrow)">›</button>
+      </div>
       <button id="pano-close" class="pano-close" aria-label="Close" title="Close (Esc)">×</button>
     </div>
     <div id="pano-view" class="pano-view"></div>
+    <div id="pano-strip" class="pano-strip" aria-label="All of this date's" hidden></div>
   </div>
   <footer class="statusbar">
     <span id="crs-text"></span>

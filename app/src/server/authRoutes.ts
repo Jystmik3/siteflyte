@@ -1,10 +1,12 @@
 // The sign-in routes. All are POST, JSON, and only from this copy's own pages (fromOwnPage):
 //   /auth/code      { email }          asks for a code; the answer never says if the email has an account
 //   /auth/verify    { email, code }    checks a code; a right one sets the session cookie
+// Asking for a code sets a short-lived "sign-in" cookie, and the emailed code can be tried only
+// by the browser that holds it (see signin.ts for why).
 //   /auth/sign-out  { everywhere? }    ends this session, or every session of the signed-in person
 import { type EmailEnv, type Mailer, codeMail, mailerFor } from "./email";
 import { fromOwnPage, readJson } from "./http";
-import { type AppUser, sessionCookie, sessionToken } from "./session";
+import { type AppUser, readCookie, sessionCookie, sessionToken, writeCookie } from "./session";
 import {
   addressKey,
   allowCodeRequest,
@@ -12,9 +14,12 @@ import {
   coarseOrigin,
   endAllSessions,
   endSession,
+  isToken,
   issueCode,
   logEvent,
+  newToken,
   normalizeEmail,
+  sha256Hex,
   verifyCode,
 } from "./signin";
 
@@ -25,12 +30,13 @@ type After = (work: Promise<unknown>) => void;
 const BODY_LIMIT = 1024;
 const TOO_MANY_REQUESTS = "Too many code requests for now. Try again later.";
 const TOO_MANY_TRIES = "Too many tries. Wait 15 minutes, then try again.";
+const WRONG_CODE =
+  "That code didn't work. Check it, or ask for a new one. Enter it in the same browser you asked from.";
 
-function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
-  });
+function json(body: unknown, status = 200, cookies: string[] = []): Response {
+  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(JSON.stringify(body), { status, headers });
 }
 
 export async function handleAuth(
@@ -61,33 +67,56 @@ export async function handleAuth(
       await endSession(env.DB, sessionToken(request));
       if (user) await logEvent(env.DB, { kind: "sign_out", email: user.email, origin }, now);
     }
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(url, "") });
+    return json({ ok: true }, 200, [sessionCookie(url, "")]);
   }
 
   const email = normalizeEmail(input.email);
   if (!email) return json({ error: "Enter your email address." }, 400);
 
+  // The sign-in cookie names the browser that asks for a code; only it can try that code.
+  const held = readCookie(request, "signin");
+
   if (url.pathname === "/auth/code") {
-    if (!(await allowCodeRequest(env.DB, email, address, now))) return json({ error: TOO_MANY_REQUESTS }, 429);
+    const allowed = await allowCodeRequest(env.DB, email, address, now, readCookie(request, "device"));
+    if (!allowed.ok) return json({ error: TOO_MANY_REQUESTS }, 429);
+    const signin = isToken(held) ? held : newToken();
+    const by = { requester: await sha256Hex(signin), known: allowed.known };
     // Everything that depends on whether the email has an account happens after the answer
     // has gone out, so neither the answer nor how long it took gives that away.
-    after(sendCode(env, email, url.origin, origin, now, opts.mailer));
-    return json({ ok: true });
+    after(sendCode(env, email, url.origin, origin, now, by, opts.mailer));
+    return json({ ok: true }, 200, [writeCookie(url, "signin", signin)]);
   }
 
   // /auth/verify
   if (!(await allowCodeTry(env.DB, address, now))) return json({ error: TOO_MANY_TRIES }, 429);
   const code = typeof input.code === "string" ? input.code.replace(/[\s-]/g, "") : "";
-  const result = await verifyCode(env.DB, email, code, origin, now, (work) => {
-    after(work.catch(() => {}));
+  const result = await verifyCode(env.DB, email, code, origin, now, {
+    requester: isToken(held) ? await sha256Hex(held) : null,
+    device: readCookie(request, "device"),
+    later: (work) => {
+      after(work.catch(() => {}));
+    },
   });
-  if (!result) return json({ error: "That code didn't work. Check it, or ask for a new one." }, 400);
-  return json({ ok: true }, 200, { "set-cookie": sessionCookie(url, result.token) });
+  if (!result) return json({ error: WRONG_CODE }, 400);
+  // A browser that was signed in as someone else: that session ends, rather than being left
+  // alive in the database with no cookie pointing at it.
+  await endSession(env.DB, sessionToken(request));
+  const cookies = [sessionCookie(url, result.token), writeCookie(url, "signin", "")];
+  if (result.device) cookies.push(writeCookie(url, "device", result.device));
+  return json({ ok: true }, 200, cookies);
 }
 
-async function sendCode(env: Env, email: string, siteOrigin: string, origin: string, now: number, mailer?: Mailer) {
+async function sendCode(
+  env: Env,
+  email: string,
+  siteOrigin: string,
+  origin: string,
+  now: number,
+  by: { requester: string; known: boolean },
+  mailer?: Mailer,
+) {
   try {
-    const issued = await issueCode(env.DB, email, origin, now);
+    const issued = await issueCode(env.DB, email, origin, now, by);
     if (!issued) return;
     const send = mailer ?? mailerFor(env, { dev: import.meta.env.DEV === true });
     try {

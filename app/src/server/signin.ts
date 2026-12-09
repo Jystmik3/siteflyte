@@ -7,6 +7,16 @@
 //      random token in a cookie, 30 days per device.
 //   3. Every request looks its session up, and checks the account is still switched on.
 //
+// Getting in the way of someone else's sign-in (without getting in) is kept hard:
+//   - An emailed code can be tried only by the browser that asked for it (a cookie set when it
+//     asks; the code row keeps that cookie's hash). So a stranger can neither burn a person's
+//     code with wrong tries nor cancel it by asking for another.
+//   - A browser the person has signed in from before holds a "known device" cookie. It has its
+//     own allowance of code requests and its own share of the hourly emails, so a stranger who
+//     uses up the shared allowance for an address delays only browsers that are new to it.
+//   - A recovery code (from the account command) is 12 digits, not 6: long enough that it
+//     needs no try limit, so it cannot be burned either.
+//
 // What is stored: only hashes of codes and session tokens. A code is 6 digits, so its hash
 // can be reversed by trying all million; it is protected by living 10 minutes, working once,
 // and dying after 5 tries. A session token is 32 random bytes; its hash cannot be reversed.
@@ -23,8 +33,10 @@ const DAY = 24 * HOUR;
 
 /** A code works for this long. */
 export const CODE_TTL = 10 * MINUTE;
-/** A code dies after this many tries, right or wrong. */
+/** An emailed code dies after this many tries, right or wrong. */
 export const CODE_MAX_TRIES = 5;
+/** A person's known devices: the newest this many are kept. */
+export const KNOWN_DEVICES_MAX = 20;
 /** A session ends after this long without use... */
 export const SESSION_IDLE = 30 * DAY;
 /** ...and after this long whatever its use: then a fresh code is needed. */
@@ -39,7 +51,10 @@ const EVENT_KEEP = 180 * DAY;
 type Limit = { windowMs: number; max: number };
 /** Ceilings on code requests and tries. Each is counted in D1 (rate_limits). */
 export const LIMITS = {
-  /** Code requests for one email address, whoever asks. */
+  /**
+   * Code requests for one email address from browsers that are new to it, all together; and,
+   * counted apart, from each browser that has signed in as it before.
+   */
   requestsPerEmail: [
     { windowMs: 15 * MINUTE, max: 3 },
     { windowMs: DAY, max: 12 },
@@ -50,6 +65,8 @@ export const LIMITS = {
   triesPerAddress: [{ windowMs: 15 * MINUTE, max: 30 }],
   /** Emails this copy sends (codes and invites), so a flood cannot use up the allowance. */
   emails: [{ windowMs: HOUR, max: 60 }],
+  /** The same ceiling again, kept apart, for codes asked for from a known device. */
+  emailsKnown: [{ windowMs: HOUR, max: 60 }],
 } satisfies Record<string, Limit[]>;
 
 // ---------- small pieces
@@ -92,6 +109,11 @@ export function newToken(): string {
     .replace(/=+$/, "");
 }
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+/** Whether text has the shape of a token this copy makes (a cookie value worth looking up). */
+export function isToken(text: string | null | undefined): text is string {
+  return typeof text === "string" && TOKEN.test(text);
+}
 
 /** Compares two strings without stopping at the first difference. */
 function sameText(a: string, b: string): boolean {
@@ -141,7 +163,6 @@ export function coarseOrigin(headers: Headers, country: unknown): string {
  * that refuses, so a request the short window turns away does not use up the long one.
  */
 export async function withinLimit(db: D1Database, key: string, limits: Limit[], now: number): Promise<boolean> {
-  let ok = true;
   for (const { windowMs, max } of limits) {
     const start = Math.floor(now / windowMs) * windowMs;
     const row = await db
@@ -156,28 +177,52 @@ export async function withinLimit(db: D1Database, key: string, limits: Limit[], 
       .first<{ count: number }>();
     if (!row || row.count > max) return false;
   }
-  return ok;
+  return true;
 }
 
 /**
- * The limits every code request passes, counted before anything is looked up, so the answer
+ * The limits every code request passes, counted before the account is looked up, so the answer
  * is the same for an account and for an address nobody has.
+ *
+ * `device` is the request's known-device cookie, if any. When it belongs to this very email,
+ * the request is counted against that device's own allowance instead of the one all strangers
+ * share. Holding such a cookie means having signed in as that account before, so the check
+ * tells its holder nothing new; for everyone else it comes out the same whatever the email.
  */
-export async function allowCodeRequest(db: D1Database, email: string, address: string, now: number): Promise<boolean> {
+export async function allowCodeRequest(
+  db: D1Database,
+  email: string,
+  address: string,
+  now: number,
+  device: string | null = null,
+): Promise<{ ok: boolean; known: boolean }> {
   // Old counters go first: this keeps the table small however many addresses knock.
   await db.prepare(`DELETE FROM rate_limits WHERE window_start < ?`).bind(now - 2 * DAY).run();
   const byAddress = await withinLimit(db, `req-addr:${address}`, LIMITS.requestsPerAddress, now);
-  if (!byAddress) return false;
-  return withinLimit(db, `req-email:${await sha256Hex(email)}`, LIMITS.requestsPerEmail, now);
+  if (!byAddress) return { ok: false, known: false };
+  const deviceHash = isToken(device) ? await sha256Hex(device) : null;
+  const known =
+    deviceHash !== null &&
+    (await db
+      .prepare(
+        `SELECT 1 FROM known_devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND u.email = ?`,
+      )
+      .bind(deviceHash, email)
+      .first()) !== null;
+  const key = known ? `req-dev:${deviceHash}` : `req-email:${await sha256Hex(email)}`;
+  return { ok: await withinLimit(db, key, LIMITS.requestsPerEmail, now), known };
 }
 
 export function allowCodeTry(db: D1Database, address: string, now: number): Promise<boolean> {
   return withinLimit(db, `try-addr:${address}`, LIMITS.triesPerAddress, now);
 }
 
-/** Counts one outgoing email against the copy's hourly ceiling. */
-export function allowEmail(db: D1Database, now: number): Promise<boolean> {
-  return withinLimit(db, "emails", LIMITS.emails, now);
+/**
+ * Counts one outgoing email against the copy's hourly ceiling. Codes asked for from a known
+ * device are counted apart, so a flood of requests from strangers cannot use up their share.
+ */
+export function allowEmail(db: D1Database, now: number, known = false): Promise<boolean> {
+  return known ? withinLimit(db, "emails-known", LIMITS.emailsKnown, now) : withinLimit(db, "emails", LIMITS.emails, now);
 }
 
 // ---------- the sign-in log
@@ -238,40 +283,56 @@ async function signInAccount(db: D1Database, email: string, now: number): Promis
 }
 
 /**
- * A fresh code for an account that may sign in, replacing any code emailed before; null for
- * everyone else (unknown, switched off, invite run out) and when the hourly email ceiling is hit.
- * The caller emails the code. It is never logged or stored in plain form.
+ * A fresh code for an account that may sign in; null for everyone else (unknown, switched off,
+ * invite run out) and when the hourly email ceiling is hit. The caller emails the code. It is
+ * never logged or stored in plain form.
+ *
+ * `by.requester` is the hash of the asking browser's sign-in cookie: only that browser can try
+ * the code, and the new code replaces only the one that browser asked for before. Codes other
+ * browsers asked for are left alone.
  */
 export async function issueCode(
   db: D1Database,
   email: string,
   origin: string,
   now: number,
+  by: { requester: string; known?: boolean },
 ): Promise<{ code: string } | null> {
+  if (!by.requester) return null;
   const user = await signInAccount(db, email, now);
   if (!user) return null;
-  if (!(await allowEmail(db, now))) {
+  if (!(await allowEmail(db, now, by.known === true))) {
     await logEvent(db, { kind: "email_limit", email, origin }, now);
     return null;
   }
   const id = crypto.randomUUID();
   const code = newCode();
   await db.batch([
-    // The code emailed before stops working; so does every code that has run out.
-    db.prepare(`DELETE FROM sign_in_codes WHERE (email = ? AND source = 'email') OR expires_at <= ?`).bind(email, now),
+    // The code this browser was emailed before stops working; so does every code that has run out.
+    db
+      .prepare(`DELETE FROM sign_in_codes WHERE (email = ? AND source = 'email' AND requester = ?) OR expires_at <= ?`)
+      .bind(email, by.requester, now),
     db
       .prepare(
-        `INSERT INTO sign_in_codes (id, email, code_hash, source, created_at, expires_at) VALUES (?, ?, ?, 'email', ?, ?)`,
+        `INSERT INTO sign_in_codes (id, email, code_hash, source, created_at, expires_at, requester)
+         VALUES (?, ?, ?, 'email', ?, ?, ?)`,
       )
-      .bind(id, email, await codeHash(id, email, code), now, now + CODE_TTL),
+      .bind(id, email, await codeHash(id, email, code), now, now + CODE_TTL, by.requester),
   ]);
   await logEvent(db, { kind: "code_requested", email, origin }, now);
   return { code };
 }
 
+/** The two shapes a code can have: 6 digits (emailed) or 12 (a recovery code). */
+const EMAILED_CODE = /^\d{6}$/;
+const RECOVERY_CODE = /^\d{12}$/;
+
 /**
  * Checks a code. On success: marks it used, activates an invited account, and starts a session
  * (the returned token goes in the cookie). Null for anything else, with no hint as to why.
+ *
+ * Six digits are tried only against the emailed code that this browser asked for
+ * (`by.requester`, the hash of its sign-in cookie); twelve only against a recovery code.
  */
 export async function verifyCode(
   db: D1Database,
@@ -279,29 +340,53 @@ export async function verifyCode(
   code: string,
   origin: string,
   now: number,
-  /** Runs the "failed code" log entry; the route defers it until after the answer has gone out. */
-  later: (work: Promise<void>) => unknown = (work) => work,
-): Promise<{ token: string; user: AppUser } | null> {
-  if (!/^\d{6}$/.test(code)) return null;
-  // Spend one try on every live code for this email, before looking at any of them. The count
-  // and its ceiling are one statement, so parallel guesses cannot share a try.
-  const live = await db
-    .prepare(
-      `UPDATE sign_in_codes SET attempts = attempts + 1
-       WHERE email = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
-       RETURNING id, code_hash, source`,
-    )
-    .bind(email, now, CODE_MAX_TRIES)
-    .all<{ id: string; code_hash: string; source: "email" | "recovery" }>();
-  let match: { id: string; source: "email" | "recovery" } | null = null;
-  for (const row of live.results) {
+  by: {
+    requester: string | null;
+    /** The request's known-device cookie, if any. */
+    device?: string | null;
+    /** Runs the "failed code" log entry; the route defers it until after the answer has gone out. */
+    later?: (work: Promise<void>) => unknown;
+  },
+): Promise<{ token: string; user: AppUser; device: string | null } | null> {
+  const later = by.later ?? ((work: Promise<void>) => work);
+  type Live = { id: string; code_hash: string; source: "email" | "recovery" };
+  let live: Live[];
+  if (EMAILED_CODE.test(code)) {
+    if (!by.requester) return null;
+    // Spend one try on this browser's live code, before looking at it. The count and its
+    // ceiling are one statement, so parallel guesses cannot share a try.
+    const rows = await db
+      .prepare(
+        `UPDATE sign_in_codes SET attempts = attempts + 1
+         WHERE email = ? AND source = 'email' AND requester = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
+         RETURNING id, code_hash, source`,
+      )
+      .bind(email, by.requester, now, CODE_MAX_TRIES)
+      .all<Live>();
+    live = rows.results;
+  } else if (RECOVERY_CODE.test(code)) {
+    // No try limit: a million million values in 10 minutes, behind the per-address limit on
+    // tries, cannot be guessed, and a code with no limit cannot be burned by someone else.
+    const rows = await db
+      .prepare(
+        `UPDATE sign_in_codes SET attempts = attempts + 1
+         WHERE email = ? AND source = 'recovery' AND used_at IS NULL AND expires_at > ?
+         RETURNING id, code_hash, source`,
+      )
+      .bind(email, now)
+      .all<Live>();
+    live = rows.results;
+  } else return null;
+
+  let match: Live | null = null;
+  for (const row of live) {
     // No early exit: every live code is compared.
     if (sameText(row.code_hash, await codeHash(row.id, email, code))) match = row;
   }
   if (!match) {
     // Only a try against a real, live code is logged, and the answer does not wait for it:
     // otherwise the extra write would show that a code exists for this address.
-    if (live.results.length > 0) await later(logEvent(db, { kind: "code_failed", email, origin }, now));
+    if (live.length > 0) await later(logEvent(db, { kind: "code_failed", email, origin }, now));
     return null;
   }
   // Used once: of two requests with the same right code, only the first gets a row back.
@@ -317,7 +402,7 @@ export async function verifyCode(
   const token = newToken();
   const source = match.source === "recovery" ? "recovery" : "code";
   await db.batch([
-    db.prepare(`DELETE FROM sign_in_codes WHERE email = ? AND (source = 'email' OR id = ?)`).bind(email, match.id),
+    db.prepare(`DELETE FROM sign_in_codes WHERE id = ?`).bind(match.id),
     db.prepare(`DELETE FROM sessions WHERE expires_at <= ?`).bind(now),
     db.prepare(`DELETE FROM auth_events WHERE at < ?`).bind(now - EVENT_KEEP),
     db
@@ -330,9 +415,39 @@ export async function verifyCode(
       )
       .bind(crypto.randomUUID(), user.id, await sha256Hex(token), source, now, now, now + SESSION_IDLE),
   ]);
+  // A recovery sign-in (support access, or the owner getting back in from a borrowed
+  // computer) does not make the browser a known device.
+  const device = source === "code" ? await rememberDevice(db, user.id, by.device ?? null, now) : null;
   if (user.state === "invited") await logEvent(db, { kind: "invite_accepted", email, origin }, now);
   await logEvent(db, { kind: source === "recovery" ? "recovery_sign_in" : "sign_in", email, origin }, now);
-  return { token, user: { id: user.id, email: user.email, role: user.role } };
+  return { token, user: { id: user.id, email: user.email, role: user.role }, device };
+}
+
+/**
+ * Marks this browser as one the person has signed in from. Returns a new known-device token
+ * for its cookie, or null when the cookie it already holds is this person's and stays as it is.
+ */
+async function rememberDevice(db: D1Database, userId: string, held: string | null, now: number): Promise<string | null> {
+  if (isToken(held)) {
+    const kept = await db
+      .prepare(`UPDATE known_devices SET last_used_at = ? WHERE token_hash = ? AND user_id = ? RETURNING token_hash`)
+      .bind(now, await sha256Hex(held), userId)
+      .first();
+    if (kept) return null;
+  }
+  const device = newToken();
+  await db.batch([
+    db
+      .prepare(`INSERT INTO known_devices (token_hash, user_id, created_at, last_used_at) VALUES (?, ?, ?, ?)`)
+      .bind(await sha256Hex(device), userId, now, now),
+    db
+      .prepare(
+        `DELETE FROM known_devices WHERE user_id = ?1 AND token_hash NOT IN
+           (SELECT token_hash FROM known_devices WHERE user_id = ?1 ORDER BY last_used_at DESC, rowid DESC LIMIT ?2)`,
+      )
+      .bind(userId, KNOWN_DEVICES_MAX),
+  ]);
+  return device;
 }
 
 // ---------- sessions
@@ -342,7 +457,7 @@ export async function verifyCode(
  * not have run out, and the account must still be active and switched on.
  */
 export async function sessionUser(db: D1Database, token: string | null, now: number): Promise<AppUser | null> {
-  if (!token || !TOKEN.test(token)) return null;
+  if (!isToken(token)) return null;
   const row = await db
     .prepare(
       `SELECT s.id AS session_id, s.created_at, s.last_used_at, u.id, u.email, u.role
@@ -365,14 +480,18 @@ export async function sessionUser(db: D1Database, token: string | null, now: num
 
 /** Ends the session of this token (this device). */
 export async function endSession(db: D1Database, token: string | null): Promise<void> {
-  if (!token || !TOKEN.test(token)) return;
+  if (!isToken(token)) return;
   await db.prepare(`DELETE FROM sessions WHERE token_hash = ?`).bind(await sha256Hex(token)).run();
 }
 
-/** Ends every session of a person, on every device, and any code waiting for them. */
+/**
+ * Ends every session of a person, on every device, and any code waiting for them. Their known
+ * devices are forgotten too: a lost or stolen computer goes back to being a stranger.
+ */
 export async function endAllSessions(db: D1Database, user: { id: string; email: string }): Promise<void> {
   await db.batch([
     db.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(user.id),
     db.prepare(`DELETE FROM sign_in_codes WHERE email = ?`).bind(user.email),
+    db.prepare(`DELETE FROM known_devices WHERE user_id = ?`).bind(user.id),
   ]);
 }

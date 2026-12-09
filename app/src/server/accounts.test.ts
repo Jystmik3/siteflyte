@@ -10,8 +10,8 @@ let db: D1Database;
 let owner: AppUser;
 
 async function signIn(email: string, now = T0) {
-  const issued = await issueCode(db, email, "", now);
-  return (await verifyCode(db, email, issued!.code, "", now))!;
+  const issued = await issueCode(db, email, "", now, { requester: "b1" });
+  return (await verifyCode(db, email, issued!.code, "", now, { requester: "b1" }))!;
 }
 
 beforeEach(async () => {
@@ -45,9 +45,9 @@ describe("inviting", () => {
     const account = await invite(db, owner, staffInput, "", T0);
     const later = T0 + INVITE_TTL + 1;
     expect((await listAccounts(db, later)).find((a) => a.id === account.id)?.status).toBe("expired");
-    expect(await issueCode(db, staffInput.email, "", later)).toBeNull();
+    expect(await issueCode(db, staffInput.email, "", later, { requester: "b1" })).toBeNull();
     await renewInvite(db, owner, account.id, "", later);
-    expect(await issueCode(db, staffInput.email, "", later)).not.toBeNull();
+    expect(await issueCode(db, staffInput.email, "", later, { requester: "b1" })).not.toBeNull();
   });
 
   it("cannot be renewed once used", async () => {
@@ -63,10 +63,10 @@ describe("changing accounts", () => {
     const { token } = await signIn(staffInput.email);
     await setEnabled(db, owner, account.id, false, "", T0 + 1);
     expect(await sessionUser(db, token, T0 + 2)).toBeNull();
-    expect(await issueCode(db, staffInput.email, "", T0 + 2)).toBeNull();
+    expect(await issueCode(db, staffInput.email, "", T0 + 2, { requester: "b1" })).toBeNull();
     await setEnabled(db, owner, account.id, true, "", T0 + 3);
     expect(await sessionUser(db, token, T0 + 4)).toBeNull(); // the old session stays gone
-    expect(await issueCode(db, staffInput.email, "", T0 + 4)).not.toBeNull();
+    expect(await issueCode(db, staffInput.email, "", T0 + 4, { requester: "b1" })).not.toBeNull();
   });
 
   it("removing ends the sessions and the account", async () => {
@@ -74,7 +74,7 @@ describe("changing accounts", () => {
     const { token } = await signIn(staffInput.email);
     await remove(db, owner, account.id, "", T0 + 1);
     expect(await sessionUser(db, token, T0 + 2)).toBeNull();
-    expect(await issueCode(db, staffInput.email, "", T0 + 2)).toBeNull();
+    expect(await issueCode(db, staffInput.email, "", T0 + 2, { requester: "b1" })).toBeNull();
     expect((await listAccounts(db, T0)).map((a) => a.email)).toEqual([owner.email]);
   });
 
@@ -85,7 +85,7 @@ describe("changing accounts", () => {
     await signOutEverywhere(db, owner, account.id, "", T0 + 2);
     expect(await sessionUser(db, a.token, T0 + 3)).toBeNull();
     expect(await sessionUser(db, b.token, T0 + 3)).toBeNull();
-    expect(await issueCode(db, staffInput.email, "", T0 + 3)).not.toBeNull();
+    expect(await issueCode(db, staffInput.email, "", T0 + 3, { requester: "b1" })).not.toBeNull();
   });
 
   it("a level change applies on the person's next request", async () => {

@@ -296,8 +296,25 @@ export const signInCodes = sqliteTable(
     expiresAt: integer("expires_at").notNull(),
     attempts: integer("attempts").notNull().default(0),
     usedAt: integer("used_at"),
+    // For an emailed code: a hash of the sign-in cookie of the browser that asked for it.
+    // Only that browser can try the code. Empty for a recovery code.
+    requester: text("requester").notNull().default(""),
   },
   (t) => [index("sign_in_codes_email").on(t.email)],
+);
+
+// Browsers a person has signed in from before. Each holds a long-lived cookie; only its hash
+// is stored. A known browser has its own allowance of code requests, so a stranger who uses
+// up the shared allowance for an email address cannot keep its owner out.
+export const knownDevices = sqliteTable(
+  "known_devices",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+    lastUsedAt: integer("last_used_at").notNull(),
+  },
+  (t) => [index("known_devices_user_id").on(t.userId)],
 );
 
 // The sign-in log the owner reads. `origin` is coarse on purpose: a country code and a
@@ -317,8 +334,14 @@ export const authEvents = sqliteTable(
 );
 
 // Counters that limit code requests and tries: one row per key and time window.
-export const rateLimits = sqliteTable("rate_limits", {
-  key: text("key").primaryKey(),
-  windowStart: integer("window_start").notNull(),
-  count: integer("count").notNull(),
-});
+export const rateLimits = sqliteTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    windowStart: integer("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  // Old counters are cleared by window_start on every code request: without this index that
+  // would read the whole table each time.
+  (t) => [index("rate_limits_window_start").on(t.windowStart)],
+);

@@ -128,16 +128,16 @@ function SignIn() {
               <VStack gap={4}>
                 <Text color="secondary">
                   {sent
-                    ? `If ${email} has an account here, a code is on its way. It works for 10 minutes. Check your spam folder if it doesn't arrive.`
-                    : `Enter the code for ${email}.`}
+                    ? `If ${email} has an account here, a code is on its way. It works for 10 minutes, in this browser only. Check your spam folder if it doesn't arrive.`
+                    : `Enter the code for ${email}: the 6-digit code you asked for in this browser, or the 12-digit one-time code from whoever runs this copy.`}
                 </Text>
                 <TextInput
-                  label="6-digit code"
+                  label="Code"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   value={code}
                   isRequired
-                  onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, sent ? 6 : 12))}
                 />
                 <HStack gap={2} wrap="wrap">
                   <Button
@@ -145,7 +145,7 @@ function SignIn() {
                     variant="primary"
                     label="Sign in"
                     isLoading={busy}
-                    isDisabled={code.length !== 6}
+                    isDisabled={code.length !== 6 && code.length !== 12}
                   />
                   <Button
                     label="Use a different email"

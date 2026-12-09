@@ -12,6 +12,8 @@ let db: D1Database;
 let sent: Mail[];
 let pending: Promise<unknown>[];
 let failMail = false;
+/** The browser's sign-in and known-device cookies (see `call`). */
+let jar: Map<string, string>;
 
 const mailer = async (mail: Mail) => {
   sent.push(mail);
@@ -24,6 +26,7 @@ beforeEach(async () => {
   sent = [];
   pending = [];
   failMail = false;
+  jar = new Map();
   await db
     .prepare(`INSERT INTO users (id, email, role, state, enabled, created_by, created_at) VALUES ('o1', ?, 'owner', 'active', 1, 't', ?)`)
     .bind(OWNER, T0)
@@ -39,6 +42,8 @@ async function call(path: string, c: Call = {}) {
     "cf-connecting-ip": "203.0.113.7",
     ...c.headers,
   };
+  // One browser by default: the cookies an answer sets are sent with the next request.
+  if (headers.cookie === undefined && jar.size) headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
   for (const [k, v] of Object.entries(headers)) if (v === "") delete headers[k];
   const method = c.method ?? "POST";
   const request = new Request(SITE + path, {
@@ -52,10 +57,18 @@ async function call(path: string, c: Call = {}) {
     now: c.now ?? T0,
   }))!;
   await Promise.all(pending);
+  for (const cookie of response.headers.getSetCookie()) {
+    const [pair] = cookie.split(";");
+    const [name, value] = [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)];
+    // The session cookie is left out of the jar: tests pass it by hand to say who is asking.
+    if (name.endsWith("sf_session")) continue;
+    if (value) jar.set(name, value);
+    else jar.delete(name);
+  }
   return response;
 }
 const codeIn = (mail: Mail) => mail.text.match(/^\d{6}$/m)![0];
-const cookieOf = (r: Response) => (r.headers.get("set-cookie") ?? "").split(";")[0];
+const cookieOf = (r: Response) => (r.headers.getSetCookie()[0] ?? "").split(";")[0];
 const count = async (table: string) => (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
 
 async function signIn(email = OWNER, ip = "203.0.113.7") {
@@ -139,7 +152,7 @@ describe("entering a code", () => {
     await call("/auth/code", { body: { email: OWNER } });
     const r = await call("/auth/verify", { body: { email: OWNER, code: codeIn(sent[0]) } });
     expect(r.status).toBe(200);
-    expect(r.headers.get("set-cookie")).toMatch(/^__Host-sf_session=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=\d+$/);
+    expect(r.headers.getSetCookie()[0]).toMatch(/^__Host-sf_session=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=\d+$/);
     expect(r.headers.get("cache-control")).toBe("no-store");
     expect(await whoIs(cookieOf(r))).toEqual({ id: "o1", email: OWNER, role: "owner" });
   });
@@ -231,7 +244,7 @@ describe("signing out", () => {
     const a = await signIn();
     const b = await signIn(OWNER, "203.0.113.8");
     const r = await call("/auth/sign-out", { headers: { cookie: a } });
-    expect(r.headers.get("set-cookie")).toMatch(/^__Host-sf_session=; .*Max-Age=0$/);
+    expect(r.headers.getSetCookie()[0]).toMatch(/^__Host-sf_session=; .*Max-Age=0$/);
     expect(await whoIs(a)).toBeNull();
     expect(await whoIs(b)).not.toBeNull();
   });

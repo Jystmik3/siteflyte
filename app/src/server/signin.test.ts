@@ -7,19 +7,19 @@ import {
   SESSION_IDLE,
   SESSION_MAX,
   addressKey,
-  allowCodeRequest,
+  allowCodeRequest as allowCodeRequestFor,
   allowCodeTry,
   coarseOrigin,
   codeHash,
   endAllSessions,
   endSession,
-  issueCode,
+  issueCode as issueCodeFor,
   newCode,
   newToken,
   normalizeEmail,
   sessionUser,
   sha256Hex,
-  verifyCode,
+  verifyCode as verifyCodeFor,
 } from "./signin";
 import { testDb } from "./testDb";
 
@@ -32,6 +32,15 @@ let db: D1Database;
 beforeEach(() => {
   db = testDb();
 });
+
+const allowCodeRequest = async (d: D1Database, email: string, address: string, now: number) =>
+  (await allowCodeRequestFor(d, email, address, now)).ok;
+// Most tests act as one browser: R stands for the hash of its sign-in cookie.
+const R = "browser-1";
+const issueCode = (d: D1Database, email: string, origin: string, now: number, requester = R) =>
+  issueCodeFor(d, email, origin, now, { requester });
+const verifyCode = (d: D1Database, email: string, code: string, origin: string, now: number, requester: string | null = R) =>
+  verifyCodeFor(d, email, code, origin, now, { requester });
 
 async function addUser(
   email: string,
@@ -233,24 +242,24 @@ describe("recovery codes (written by the account command)", () => {
 
   it("sign in once and are marked as recovery in the log and on the session", async () => {
     await addUser(OWNER, { role: "owner" });
-    await recoveryCode(OWNER, "246810", T0);
-    expect(await verifyCode(db, OWNER, "246810", "", T0)).not.toBeNull();
-    expect(await verifyCode(db, OWNER, "246810", "", T0)).toBeNull();
+    await recoveryCode(OWNER, "246810135790", T0);
+    expect(await verifyCode(db, OWNER, "246810135790", "", T0)).not.toBeNull();
+    expect(await verifyCode(db, OWNER, "246810135790", "", T0)).toBeNull();
     expect(await kinds()).toEqual(["recovery_sign_in"]);
     expect((await db.prepare(`SELECT source FROM sessions`).first<{ source: string }>())!.source).toBe("recovery");
   });
 
   it("survive the person asking for an emailed code", async () => {
     await addUser(OWNER, { role: "owner" });
-    await recoveryCode(OWNER, "246810", T0);
+    await recoveryCode(OWNER, "246810135790", T0);
     await issueCode(db, OWNER, "", T0);
-    expect(await verifyCode(db, OWNER, "246810", "", T0)).not.toBeNull();
+    expect(await verifyCode(db, OWNER, "246810135790", "", T0)).not.toBeNull();
   });
 
   it("do nothing for a switched-off account", async () => {
     await addUser(OWNER, { enabled: 0 });
-    await recoveryCode(OWNER, "246810", T0);
-    expect(await verifyCode(db, OWNER, "246810", "", T0)).toBeNull();
+    await recoveryCode(OWNER, "246810135790", T0);
+    expect(await verifyCode(db, OWNER, "246810135790", "", T0)).toBeNull();
   });
 });
 

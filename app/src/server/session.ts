@@ -59,23 +59,38 @@ export function devUser(opts: {
   return { id: `dev:${email}`, email, role: "owner" };
 }
 
-// ---------- the session cookie
+// ---------- cookies
+//
+// Three cookies, all hidden from page scripts and kept to this copy's exact address:
+//   session  who is signed in (30 days per device)
+//   signin   set when a browser asks for a code; only that browser can try the code (15 minutes)
+//   device   set after a sign-in; marks a browser the person has used before (see signin.ts)
 
-/** The cookie lives as long as the longest session; the server decides when a session ends. */
-const COOKIE_MAX_AGE = 90 * 24 * 60 * 60;
+type CookieKind = "session" | "signin" | "device";
+const COOKIE_MAX_AGE: Record<CookieKind, number> = {
+  /** As long as the longest session; the server decides when a session ends. */
+  session: 90 * 24 * 60 * 60,
+  signin: 15 * 60,
+  /** The longest browsers keep a cookie. */
+  device: 400 * 24 * 60 * 60,
+};
 
 /**
- * The cookie's name. `__Host-` makes the browser keep it to this exact address, over HTTPS
+ * A cookie's name. `__Host-` makes the browser keep it to this exact address, over HTTPS
  * only: a sibling subdomain can neither read nor set it. Plain http exists only on a local
  * development address, where browsers refuse that prefix, so a second name is used there.
  */
-export function sessionCookieName(url: URL): string {
-  return url.protocol === "http:" && isLocalHost(url.hostname) ? "sf_session" : "__Host-sf_session";
+function cookieName(url: URL, kind: CookieKind): string {
+  return url.protocol === "http:" && isLocalHost(url.hostname) ? `sf_${kind}` : `__Host-sf_${kind}`;
 }
 
-/** The session token this request carries, or null. */
-export function sessionToken(request: Request): string | null {
-  const name = sessionCookieName(new URL(request.url));
+export function sessionCookieName(url: URL): string {
+  return cookieName(url, "session");
+}
+
+/** The value of one of this copy's cookies on a request, or null. */
+export function readCookie(request: Request, kind: CookieKind): string | null {
+  const name = cookieName(new URL(request.url), kind);
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const at = part.indexOf("=");
     if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim() || null;
@@ -83,11 +98,21 @@ export function sessionToken(request: Request): string | null {
   return null;
 }
 
+/** The Set-Cookie value that stores one of this copy's cookies; an empty value clears it. */
+export function writeCookie(url: URL, kind: CookieKind, value: string): string {
+  const name = cookieName(url, kind);
+  const secure = name.startsWith("__Host-") ? "; Secure" : "";
+  return `${name}=${value}; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=${value ? COOKIE_MAX_AGE[kind] : 0}`;
+}
+
+/** The session token this request carries, or null. */
+export function sessionToken(request: Request): string | null {
+  return readCookie(request, "session");
+}
+
 /** The Set-Cookie value that stores a session token; an empty token clears the cookie. */
 export function sessionCookie(url: URL, token: string): string {
-  const name = sessionCookieName(url);
-  const secure = name.startsWith("__Host-") ? "; Secure" : "";
-  return `${name}=${token}; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=${token ? COOKIE_MAX_AGE : 0}`;
+  return writeCookie(url, "session", token);
 }
 
 /** The signed-in user of this request, or null. */

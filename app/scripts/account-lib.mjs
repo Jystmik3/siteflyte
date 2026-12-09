@@ -14,8 +14,17 @@ export function normalizeEmail(input) {
   return email;
 }
 
+/**
+ * A recovery code: 12 digits, every value equally likely. Longer than an emailed code (6) on
+ * purpose: it has no try limit, so nobody can burn it with wrong guesses.
+ */
 export function newCode() {
-  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+  return String(randomInt(0, 1_000_000_000_000)).padStart(12, "0");
+}
+
+/** A code as shown to a person: 1234 5678 9012. The sign-in page takes it with or without spaces. */
+export function shownCode(code) {
+  return code.replace(/(\d{4})(?=\d)/g, "$1 ");
 }
 
 export function codeHash(id, email, code) {
@@ -55,11 +64,13 @@ export const sqlFor = {
            SELECT ${q(id)}, ${q(email)}, ${q(codeHash(id, email, code))}, 'recovery', ${now}, ${now + CODE_TTL}
            WHERE EXISTS (SELECT 1 FROM users WHERE email = ${q(email)} AND enabled = 1
              AND (state = 'active' OR invite_expires_at > ${now}));`,
-        event("recovery_code_issued", email, now),
+        `INSERT INTO auth_events (id, at, kind, email, actor, origin)
+           SELECT ${q(randomUUID())}, ${now}, 'recovery_code_issued', ${q(email)}, 'account command', ''
+           WHERE EXISTS (SELECT 1 FROM sign_in_codes WHERE id = ${q(id)});`,
       ].join("\n"),
       done: [
-        `One-time code for ${email}: ${code}`,
-        `It works once, for 10 minutes. On the sign-in page, enter ${email}, choose "I already have a code", and enter it.`,
+        `One-time code for ${email}: ${shownCode(code)}`,
+        `It works once, for 10 minutes. On the sign-in page, enter ${email}, choose "I already have a code", and enter all 12 digits.`,
         `(If ${email} has no switched-on account on this copy, or an invite that has run out, the code does nothing.)`,
         `This is recorded in the copy's sign-in log.`,
       ].join("\n"),
@@ -69,11 +80,16 @@ export const sqlFor = {
   /** Changes an account's email address and signs it out everywhere. */
   email(from, to, now) {
     return {
+      // Everything is keyed on the old address and runs before the change, so a mistyped old
+      // address touches nobody (it must never sign out the account that already has `to`).
       sql: [
+        `DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email = ${q(from)});`,
+        `DELETE FROM known_devices WHERE user_id IN (SELECT id FROM users WHERE email = ${q(from)});`,
+        `DELETE FROM sign_in_codes WHERE email = ${q(from)};`,
+        `INSERT INTO auth_events (id, at, kind, email, actor, origin)
+           SELECT ${q(randomUUID())}, ${now}, 'email_changed', ${q(to)}, 'account command', ''
+           WHERE EXISTS (SELECT 1 FROM users WHERE email = ${q(from)});`,
         `UPDATE users SET email = ${q(to)} WHERE email = ${q(from)};`,
-        `DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email = ${q(to)});`,
-        `DELETE FROM sign_in_codes WHERE email IN (${q(from)}, ${q(to)});`,
-        event("email_changed", to, now),
       ].join("\n"),
       done: `If ${from} had an account, it now signs in as ${to}, and was signed out everywhere. (The command fails if ${to} already has an account.)`,
     };

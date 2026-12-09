@@ -207,26 +207,35 @@ function Guide() {
             is where everything below happens; clicking the site's name opens
             its map.
           </p>
+          <p>
+            The Manage page lists the site's <UI>Dates</UI>. Each date has its
+            own page for that day's flight, photos, 360° panoramas and videos,
+            and everything uploaded there is filed under that date. To start a
+            new one, pick the day under <UI>Add a date</UI> and click{" "}
+            <UI>Open this date</UI>. Share links, plan overlays and the client
+            logo belong to the whole site and stay on the Manage page.
+          </p>
         </Section>
 
         <Section>
           <H2 n={4}>Uploading a flight</H2>
           <ol className={steps}>
             <li>
-              On the Manage page, under <UI>Flights</UI>, click{" "}
-              <UI>Pick the export folder</UI> and choose the flight's{" "}
+              Open the flight's date from the Manage page. Under{" "}
+              <UI>Flight data</UI>, click <UI>Pick the export folder</UI> and choose the flight's{" "}
               <code>exports</code> folder (or <UI>Pick files</UI> to choose
               files yourself).
             </li>
             <li>
-              Check what it found, the <UI>Flight date</UI> and the{" "}
-              <UI>Label (optional)</UI>, such as "Biweekly flight". If that date
-              already has a flight, it says so: uploading replaces that flight.
+              Check what it found and the <UI>Label (optional)</UI>, such as
+              "Biweekly flight". If the file names carry a different date than
+              the page you are on, it warns you. If the date already has a
+              flight, it says so: uploading replaces that flight.
             </li>
             <li>
               Click <UI>Upload and convert</UI>. A progress bar shows how much
               is sent. <UI>Keep the tab open while it uploads.</UI> If the
-              connection drops or you close the tab, open the Manage page again:
+              connection drops or you close the tab, open the date's page again:
               the flight shows <UI>Upload not finished</UI>. Click{" "}
               <UI>Pick the same files to continue</UI> and choose the same
               export folder: it carries on where it stopped.
@@ -247,15 +256,19 @@ function Guide() {
           </ol>
           <p>
             To remove a flight, use the trash icon next to it under{" "}
-            <UI>Flights</UI>.
+            <UI>Flight data</UI> on its date's page.
           </p>
         </Section>
 
         <Section>
           <H2 n={5}>Photos, 360° panoramas and videos</H2>
           <p>
-            Each one is pinned on the map where it was taken, on the matching
-            flight date.
+            Add these on a date's page. Each one is pinned on the map where it
+            was taken and filed under that date, whatever day the camera
+            recorded. A date can hold them before its flight is uploaded;
+            clients see the date, and what is filed under it, once it has a
+            flight. To move one to another date, use <UI>move to</UI> under its
+            name.
           </p>
           <ul className={list}>
             <li>
@@ -379,7 +392,7 @@ function Guide() {
           <H2 n={10}>When something goes wrong</H2>
           <ul className={list}>
             <li>
-              <UI>A conversion fails:</UI> the Manage page shows the reason in
+              <UI>A conversion fails:</UI> the date's page shows the reason in
               plain words and a <UI>Retry</UI> button. The files stay uploaded,
               so retrying doesn't upload them again. If the reason is a
               coordinate system or height mismatch, retrying won't help: export

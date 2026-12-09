@@ -26,11 +26,14 @@ import {
   type JobView,
   type Role,
 } from "@/client/lib/flightFiles";
+import { isoOf, longDate } from "@/client/lib/dates";
 
 /*
  * Manage page: flights. Pick a photogrammetry export folder (or its files); the browser finds the
  * orthomosaic, DSM, point cloud and mesh, uploads them in 50 MiB parts that can resume after a
  * stop, then asks the converter to build the web version (src/server/flights.ts). Admin only.
+ * With `only` (a day, "YYYYMMDD") the section is that day's alone: its flight, its uploads,
+ * and every upload is filed under it.
  */
 
 type Flight = { dir: string; date: string; label: string; layers: string[] };
@@ -121,12 +124,15 @@ const message = (e: unknown) =>
 
 export function FlightsSection({
   code,
-  flights,
+  flights: allFlights,
+  only,
 }: {
   code: string;
   flights: Flight[];
+  only?: string;
 }) {
   const router = useRouter();
+  const flights = only ? allFlights.filter((f) => f.dir === only) : allFlights;
   const base = `/data/${code.toLowerCase()}/flights`;
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,7 +164,8 @@ export function FlightsSection({
 
   const load = useCallback(async () => {
     try {
-      const { jobs: list } = await api<{ jobs: JobView[] }>(`${base}/jobs`);
+      const all = (await api<{ jobs: JobView[] }>(`${base}/jobs`)).jobs;
+      const list = only ? all.filter((j) => j.dir === only) : all;
       setJobs(list);
       // A conversion that just finished: the flight list on this page has changed.
       const now = new Set(
@@ -172,7 +179,7 @@ export function FlightsSection({
     } catch (e) {
       setError(message(e));
     }
-  }, [base, router]);
+  }, [base, router, only]);
 
   useEffect(() => {
     void load();
@@ -322,7 +329,7 @@ export function FlightsSection({
     if (target === null) {
       setError(null);
       setPicked(p);
-      setDate(p.found.date ?? "");
+      setDate(only ? isoOf(only) : (p.found.date ?? ""));
       setLabel("");
       return;
     }
@@ -411,19 +418,23 @@ export function FlightsSection({
 
   return (
     <section className="space-y-3">
-      <Heading level={2}>Flights</Heading>
+      <Heading level={2}>{only ? "Flight data" : "Flights"}</Heading>
       <Text type="supporting" color="secondary">
         Upload the export folder from your photogrammetry software. The
         orthomosaic, elevation model (DSM), point cloud and 3D mesh are found by
         their names and converted
-        for the web; clients see the flight when it is done. Uploading a date
-        that already has a flight replaces it.
+        for the web; clients see the flight when it is done.{" "}
+        {only
+          ? `Everything uploaded here is filed under ${longDate(only)}. Uploading again replaces this date's flight.`
+          : "Uploading a date that already has a flight replaces it."}
       </Text>
       {error && <p className="text-destructive">{error}</p>}
 
       <ul className="divide-y divide-border rounded-lg border border-border">
         {flights.length === 0 && (
-          <li className="px-3 py-2 text-muted-foreground">None yet</li>
+          <li className="px-3 py-2 text-muted-foreground">
+            {only ? "No flight for this date yet" : "None yet"}
+          </li>
         )}
         {flights.map((f) => (
           <li key={f.dir} className="flex items-center gap-3 px-3 py-2">
@@ -644,16 +655,28 @@ export function FlightsSection({
           {picked.found.error && (
             <p className="text-destructive">{picked.found.error}</p>
           )}
+          {only &&
+            !picked.found.error &&
+            picked.found.date &&
+            picked.found.date !== isoOf(only) && (
+              <p className="text-xs text-destructive">
+                These files look like they are from {picked.found.date}. They
+                will be filed under {longDate(only)}. If that is wrong, cancel
+                and open that date&apos;s page.
+              </p>
+            )}
           {!picked.found.error && (
             <div className="grid gap-2 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-medium">Flight date</span>
-                <Input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </label>
+              {!only && (
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Flight date</span>
+                  <Input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                  />
+                </label>
+              )}
               <label className="space-y-1">
                 <span className="text-xs font-medium">Label (optional)</span>
                 <Input

@@ -11,12 +11,15 @@ import {
   readPanoramaInfo,
 } from "@/client/lib/panorama";
 import { readDroneTrack, readPlayable, videoCodecOf } from "@/client/lib/video";
+import { isDay, isoOf, longDate } from "@/client/lib/dates";
 
 /*
  * Manage page: drone photos, 360° panoramas and videos. Pick JPGs straight from the drone;
  * the browser reads each one's GPS, height, heading and time, tells a stitched 360°
  * sphere from a regular photo, makes the copies and uploads them (src/server/panoramas.ts). Each is filed under the flight
- * taken the same day (or the nearest one), which can be changed here.
+ * taken the same day (or the nearest one), which can be changed here. With `only` (a day,
+ * "YYYYMMDD") the section is that day's alone: it lists that day's items and files every
+ * upload under it, whether or not the day has a flight yet.
  *
  * A video takes two files: the camera original, read here for its flight path and never
  * uploaded, and the version people watch (an H.264 MP4, e.g. a graded 1080p export of the
@@ -45,7 +48,7 @@ const FT_PER_M = 3.28084;
 const PART = 50 * 1024 * 1024;
 const minutes = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
-export function PanoramasSection({ code, flights }: { code: string; flights: Flight[] }) {
+export function PanoramasSection({ code, flights, only }: { code: string; flights: Flight[]; only?: string }) {
   const base = `/data/${code.toLowerCase()}/panoramas`;
   const [panos, setPanos] = useState<Panorama[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -67,6 +70,7 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
 
   // Same day as a flight, else the nearest flight date.
   function flightFor(takenAt: string | null): string | null {
+    if (only) return only;
     if (flights.length === 0) return null;
     const day = flightDirOf(takenAt);
     if (day && flights.some((f) => f.dir === day)) return day;
@@ -252,6 +256,14 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
     await load();
   }
 
+  const list = only ? (panos?.filter((p) => p.flightDir === only) ?? null) : panos;
+  // Every day an item can be moved to: the site's flights, days that already hold media, this day.
+  const days = [
+    ...new Set([...flights.map((f) => f.dir), ...(panos ?? []).map((p) => p.flightDir), ...(only ? [only] : [])]),
+  ]
+    .filter(isDay)
+    .sort();
+
   return (
     <section className="space-y-2">
       <Heading level={2}>Photos, 360° panoramas and videos</Heading>
@@ -259,13 +271,14 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
         Drone photos and stitched 360° panoramas (JPG, straight from the drone), and drone videos.
         Each one is pinned on the map where it was taken; photos show which way the camera faced,
         and a video shows its flight path. Everyone who can open the site sees them.
+        {only && ` Everything added here is filed under ${longDate(only)}, whatever day the camera recorded.`}
       </Text>
       {error && <p className="text-destructive">{error}</p>}
       <ul className="divide-y divide-border rounded-lg border border-border">
-        {panos !== null && panos.length === 0 && (
-          <li className="px-3 py-2 text-muted-foreground">None yet</li>
+        {list !== null && list.length === 0 && (
+          <li className="px-3 py-2 text-muted-foreground">{only ? "None for this date yet" : "None yet"}</li>
         )}
-        {panos?.map((p) => (
+        {list?.map((p) => (
           <li key={p.id} className="flex items-center gap-3 px-3 py-2">
             {p.ready ? (
               <img
@@ -292,16 +305,16 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
                 {p.ready ? "" : "Upload didn't finish · "}
                 {p.takenAt ? p.takenAt.replace("T", " ").slice(0, 16) : "No time"}
                 {p.heightM !== null ? ` · ${Math.round(p.heightM * FT_PER_M)} ft above takeoff` : ""}
-                {" · flight "}
+                {only ? " · move to " : " · flight "}
                 <select
                   value={p.flightDir}
-                  aria-label="Flight date"
+                  aria-label={only ? "Move to another date" : "Flight date"}
                   className="rounded border border-border bg-card"
                   onChange={(e) => void patch(p.id, { flightDir: e.target.value })}
                 >
-                  {flights.map((f) => (
-                    <option key={f.dir} value={f.dir}>
-                      {f.date}
+                  {days.map((d) => (
+                    <option key={d} value={d}>
+                      {isoOf(d)}
                     </option>
                   ))}
                 </select>
@@ -332,13 +345,13 @@ export function PanoramasSection({ code, flights }: { code: string; flights: Fli
         onChange={(e) => e.target.files?.length && void upload(e.target.files)}
       />
       <div className="flex items-center gap-3">
-        <Button size="sm" disabled={!!busy || flights.length === 0} onClick={() => input.current?.click()}>
+        <Button size="sm" disabled={!!busy || (!only && flights.length === 0)} onClick={() => input.current?.click()}>
           <Upload /> Add photos
         </Button>
         <Button
           size="sm"
           variant="outline"
-          disabled={!!busy || flights.length === 0}
+          disabled={!!busy || (!only && flights.length === 0)}
           onClick={() => {
             setVideoForm((v) => !v);
             setVideoError(null);

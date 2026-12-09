@@ -25,10 +25,9 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppShell } from "@/client/components/AppShell";
 import { ClientLogoSection } from "@/client/components/ClientLogoSection";
 import { CopyButton } from "@/client/components/CopyButton";
-import { FlightsSection } from "@/client/components/FlightsSection";
+import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
 import { PageHeader } from "@/client/components/PageHeader";
-import { PanoramasSection } from "@/client/components/PanoramasSection";
 import {
   createShare,
   deleteShare,
@@ -94,7 +93,7 @@ function SitePage() {
     >
       <PageHeader
         title={`Manage ${site.name}`}
-        description="Upload flights, plans and photos, and decide who can see this site."
+        description="Open a date to upload its flight, photos and videos. Share links, plans and the logo are for the whole site."
         actions={
           <>
             <Button
@@ -164,6 +163,8 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   return (
     <VStack gap={8}>
       {error && <Banner status="error" title={error} />}
+
+      <DatesSection code={code} flights={data.flights} />
 
       <Block
         title="Share links"
@@ -290,10 +291,6 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
           </form>
         </Card>
       </Block>
-
-      <FlightsSection code={code} flights={data.flights} />
-
-      <PanoramasSection code={code} flights={data.flights} />
 
       <OverlaysSection code={code} />
 

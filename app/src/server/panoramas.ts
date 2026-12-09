@@ -17,7 +17,7 @@ import { fromOwnPage, readJson } from "./http";
  *   PUT    /data/<code>/panoramas/<id>/<file>       admins: thumb.jpg, phone.jpg, original.jpg, and
  *                                                   tiles.bin (panorama) or full.jpg (photo)
  *   POST   /data/<code>/panoramas/<id>/video.mp4?uploads                 admins: start a video upload → { uploadId }
- *   PUT    /data/<code>/panoramas/<id>/video.mp4?uploadId=…&part=n       admins: one piece (≤ 95 MB) → { partNumber, etag }
+ *   PUT    /data/<code>/panoramas/<id>/video.mp4?uploadId=…&part=n       admins: one piece (≤ 50 MB) → { partNumber, etag }
  *   POST   /data/<code>/panoramas/<id>/video.mp4?uploadId=…              admins: { parts } finishes it
  *          (Cloudflare refuses requests over 100 MB, so videos go up to R2 in pieces.)
  *   POST   /data/<code>/panoramas/<id>/ready        admins: shows it, once every file is there
@@ -40,7 +40,19 @@ const FILES = {
   "original.jpg": 120,
   "video.mp4": 2048,
 } as const;
-const PART_MB = 95;
+// A video goes up in pieces of at most PART_MB (the Manage page sends 50 MB pieces). The number
+// of pieces is capped so that one upload can never store more than the video limit plus one
+// piece's rounding, whatever the browser claims (audit D-07).
+export const PART_MB = 50;
+export const MAX_PARTS = Math.ceil(FILES["video.mp4"] / PART_MB);
+
+/** Why piece `n` of `size` bytes can't be stored, or null when it can. */
+export function partProblem(n: number, size: number): { message: string; status: number } | null {
+  if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) return { message: "Bad part number", status: 400 };
+  if (!Number.isFinite(size) || size <= 0) return { message: "Length required", status: 411 };
+  if (size > PART_MB * 1024 * 1024) return { message: "Part too large", status: 413 };
+  return null;
+}
 type FileName = keyof typeof FILES;
 type Kind = "pano" | "photo" | "video";
 // The files each kind is made of; `ready` needs all of them.
@@ -284,10 +296,10 @@ async function uploadVideo(request: Request, env: Env, k: string) {
   const upload = env.files.resumeMultipartUpload(k, uploadId);
   if (request.method === "PUT") {
     const n = Number(url.searchParams.get("part"));
-    if (!Number.isInteger(n) || n < 1 || n > 100) return text("Bad part number", 400);
     const size = Number(request.headers.get("content-length"));
-    if (!size || !request.body) return text("Length required", 411);
-    if (size > PART_MB * 1024 * 1024) return text("Part too large", 413);
+    const problem = partProblem(n, size);
+    if (problem) return text(problem.message, problem.status);
+    if (!request.body) return text("Length required", 411);
     const part = await upload.uploadPart(n, request.body);
     return json({ partNumber: part.partNumber, etag: part.etag });
   }
@@ -298,8 +310,10 @@ async function uploadVideo(request: Request, env: Env, k: string) {
     const ok =
       Array.isArray(parts) &&
       parts.length > 0 &&
-      parts.length <= 100 &&
-      parts.every((p) => p && Number.isInteger(p.partNumber) && typeof p.etag === "string");
+      parts.length <= MAX_PARTS &&
+      parts.every(
+        (p) => p && Number.isInteger(p.partNumber) && p.partNumber >= 1 && p.partNumber <= MAX_PARTS && typeof p.etag === "string",
+      );
     if (!ok) return text("Bad parts", 400);
     const obj = await upload.complete(parts as R2UploadedPart[]);
     if (obj.size > FILES["video.mp4"] * 1024 * 1024) {

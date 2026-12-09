@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseNew, parseTileIndex, parseTrack } from "./panoramas";
+import { MAX_PARTS, PART_MB, parseNew, parseTileIndex, parseTrack, partProblem } from "./panoramas";
 
 describe("parseTileIndex", () => {
   const grid = (cols: number, sizes: number[]) => {
@@ -72,5 +72,29 @@ describe("videos", () => {
     expect(parseTrack({ points: [track.points[0], [1, 95, -100.03, 26, 0, -18]] })).toBeNull();
     expect(parseTrack({ points: [track.points[0]] })).toBeNull();
     expect(parseTrack({ points: [[0, 40.0, -100.0, null, 0, null], [1, 40.0, -100.0, null, 0, null]] })).not.toBeNull();
+  });
+});
+
+describe("video pieces (audit D-07)", () => {
+  const MB = 1024 * 1024;
+
+  it("takes the pieces the Manage page sends", () => {
+    expect(partProblem(1, 50 * MB)).toBeNull();
+    expect(partProblem(MAX_PARTS, 1)).toBeNull();
+  });
+
+  it("refuses a piece that is too big, empty or has no length", () => {
+    expect(partProblem(1, PART_MB * MB + 1)?.status).toBe(413);
+    expect(partProblem(1, 0)?.status).toBe(411);
+    expect(partProblem(1, NaN)?.status).toBe(411);
+  });
+
+  it("refuses piece numbers outside the allowed range", () => {
+    for (const n of [0, -1, 1.5, NaN, MAX_PARTS + 1, 10000]) expect(partProblem(n, MB)?.status).toBe(400);
+  });
+
+  it("can never store much more than the 2 GB video limit", () => {
+    expect(MAX_PARTS * PART_MB).toBeGreaterThanOrEqual(2048);
+    expect(MAX_PARTS * PART_MB).toBeLessThan(2048 + PART_MB);
   });
 });

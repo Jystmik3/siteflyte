@@ -273,28 +273,58 @@ function findRow(db: ReturnType<typeof drizzle<typeof schema>>, site: string, id
   });
 }
 
+/**
+ * A Range header as R2 takes it (audit D-13: parsed here, never handed to R2 as raw headers).
+ * One range only: "bytes=a-b", "bytes=a-" or "bytes=-n". Anything else is null, and the whole
+ * file is sent, which a client that asked for something unusual must accept.
+ */
+export function videoRange(header: string | null): { offset: number; length?: number } | { suffix: number } | null {
+  const m = /^bytes=(\d{0,15})-(\d{0,15})$/.exec((header ?? "").trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  if (m[1] === "") return Number(m[2]) > 0 ? { suffix: Number(m[2]) } : null;
+  const offset = Number(m[1]);
+  if (m[2] === "") return { offset };
+  const end = Number(m[2]);
+  return end >= offset ? { offset, length: end - offset + 1 } : null;
+}
+
 /** Plays and seeks: answers Range requests with 206 and the bytes asked for. */
 async function serveVideo(request: Request, env: Env, k: string) {
-  const ranged = request.headers.has("range");
-  const obj = await env.files.get(k, { onlyIf: request.headers, ...(ranged ? { range: request.headers } : {}) });
-  if (!obj) return text("Not found", 404);
+  const range = videoRange(request.headers.get("range"));
+  const head = await env.files.head(k);
+  if (!head) return text("Not found", 404);
+  const size = head.size;
   const headers = new Headers({
     "content-type": "video/mp4",
     "accept-ranges": "bytes",
-    etag: obj.httpEtag,
+    etag: head.httpEtag,
     "cache-control": "private, max-age=31536000, immutable",
   });
+  // The part of the file to send, worked out against its real size.
+  let offset = 0;
+  let length = size;
+  if (range) {
+    if ("suffix" in range) {
+      length = Math.min(range.suffix, size);
+      offset = size - length;
+    } else {
+      if (range.offset >= size) {
+        headers.set("content-range", `bytes */${size}`);
+        return new Response(null, { status: 416, headers });
+      }
+      offset = range.offset;
+      length = Math.min(range.length ?? size - offset, size - offset);
+    }
+  }
+  const obj = await env.files.get(k, { onlyIf: request.headers, ...(range ? { range: { offset, length } } : {}) });
+  if (!obj) return text("Not found", 404);
   if (!("body" in obj)) return new Response(null, { status: 304, headers });
   const body = request.method === "HEAD" ? null : obj.body;
-  const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
-  if (ranged && r) {
-    const offset = r.suffix !== undefined ? obj.size - r.suffix : (r.offset ?? 0);
-    const length = r.suffix !== undefined ? r.suffix : (r.length ?? obj.size - offset);
-    headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
-    headers.set("content-length", String(length));
+  headers.set("content-length", String(length));
+  if (range) {
+    headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${size}`);
     return new Response(body, { status: 206, headers });
   }
-  headers.set("content-length", String(obj.size));
   return new Response(body, { headers });
 }
 

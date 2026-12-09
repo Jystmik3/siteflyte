@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFlightDir, MAX_PARTS, PART_MB, parseNew, parseTileIndex, parseTrack, partProblem } from "./panoramas";
+import { isFlightDir, MAX_PARTS, PART_MB, parseNew, parseTileIndex, parseTrack, partProblem, videoRange } from "./panoramas";
 
 describe("parseTileIndex", () => {
   const grid = (cols: number, sizes: number[]) => {
@@ -106,5 +106,18 @@ describe("flight folder names (audit D-15)", () => {
   it("refuses dates that don't exist and anything else", () => {
     for (const d of ["20269999", "20260230", "20250229", "20261301", "20260000", "19991231", "2026111", 20261117, null])
       expect(isFlightDir(d)).toBe(false);
+  });
+});
+
+describe("video Range headers (audit D-13)", () => {
+  it("reads the three single-range forms", () => {
+    expect(videoRange("bytes=0-499")).toEqual({ offset: 0, length: 500 });
+    expect(videoRange("bytes=1000-")).toEqual({ offset: 1000 });
+    expect(videoRange("bytes=-500")).toEqual({ suffix: 500 });
+    expect(videoRange(" bytes=5-5 ")).toEqual({ offset: 5, length: 1 });
+  });
+  it("ignores anything else, so the whole file is sent", () => {
+    for (const bad of [null, "", "bytes=", "bytes=-", "bytes=-0", "bytes=9-3", "bytes=0-1,5-9", "items=0-5", "bytes=a-b", "bytes=1e3-", `bytes=${"9".repeat(16)}-`])
+      expect(videoRange(bad)).toBeNull();
   });
 });

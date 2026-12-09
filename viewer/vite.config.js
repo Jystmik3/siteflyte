@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, createWriteStream, openSync, readSync, closeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { DECODER_FILES } from './decoders.js';
 
 // Dev only: a stand-in for the portal's panorama service (src/server/panoramas.ts), kept on disk
 // in ../data/demo/panoramas (git-ignored). Images are then served by Vite from the data folder.
@@ -214,12 +215,33 @@ const psvThreeEsbuild = {
   setup(b) { b.onResolve({ filter: /^three$/ }, (a) => (PSV.test(a.importer) ? { path: PSV_THREE } : undefined)); },
 };
 
+// The 3D view's decoders, copied out of node_modules so the viewer serves them itself (decoders.js).
+// Build: written beside the pages under their fixed names. Dev: served from node_modules.
+function shipDecoders() {
+  const file = (f) => fileURLToPath(new URL(`./node_modules/${f.from}`, import.meta.url));
+  const types = { wasm: 'application/wasm', js: 'text/javascript' };
+  return {
+    name: 'ship-decoders',
+    generateBundle() {
+      for (const f of DECODER_FILES) this.emitFile({ type: 'asset', fileName: f.to, source: readFileSync(file(f)) });
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const f = DECODER_FILES.find((d) => `/${d.to}` === new URL(req.url, 'http://x').pathname);
+        if (!f) return next();
+        res.setHeader('content-type', types[f.to.split('.').pop()]);
+        res.end(readFileSync(file(f)));
+      });
+    },
+  };
+}
+
 // Dev: serves ../data at the site root, so /demo/20261117/ortho.cog.tif works (Vite answers Range requests).
 // Build: the viewer only (no data), for the portal app: `npm run build:portal` writes it to the portal's public/viewer.
 export default defineConfig(({ command }) => ({
   publicDir: command === 'build' ? false : '../data',
   server: { fs: { strict: false } },
-  plugins: command === 'build' ? [psvThree()] : [psvThree(), devMarkups(), devPanoramas(), devOverlays()],
+  plugins: command === 'build' ? [psvThree(), shipDecoders()] : [psvThree(), shipDecoders(), devMarkups(), devPanoramas(), devOverlays()],
   optimizeDeps: { esbuildOptions: { plugins: [psvThreeEsbuild] } },
   build: { rollupOptions: { input: { main: 'map.html', three: '3d.html', handover: 'handover.html' } } },
 }));

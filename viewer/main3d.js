@@ -5,6 +5,8 @@ import CoordinateSystem from '@giro3d/giro3d/core/geographic/CoordinateSystem.js
 import PointCloud from '@giro3d/giro3d/entities/PointCloud.js';
 import COPCSource from '@giro3d/giro3d/sources/COPCSource.js';
 import Tiles3D from '@giro3d/giro3d/entities/Tiles3D.js';
+import { setLazPerfPath } from '@giro3d/giro3d/sources/las/config.js';
+import { decoderPaths } from './decoders.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { siteCrs, footerText } from './crs.js';
@@ -76,6 +78,9 @@ instance.addEventListener('before-render', () => {
 });
 
 // --- Per flight: point cloud and textured mesh.
+// The decoders are served by this copy (decoders.js), not fetched from a public CDN.
+const DECODERS = decoderPaths(location.href);
+setLazPerfPath(DECODERS.lazPerf);
 const t0 = performance.now();
 const sets = flights.map((f, i) => {
   const set = { f, cloud: null, mesh: null, box: null };
@@ -95,7 +100,7 @@ const sets = flights.map((f, i) => {
     // Obj2Tiles --local output: vertices are local to PIX4D's offset (ftUS), glTF Y-up.
     // The root URL stays plain (child tiles resolve against it); the plugin versions every
     // URL the tileset loads, root included, so a replaced flight isn't read from the cache.
-    set.mesh = new Tiles3D({ url: `${location.origin}${DATA_BASE}/${f.dir}/mesh/tileset.json` });
+    set.mesh = new Tiles3D({ url: `${location.origin}${DATA_BASE}/${f.dir}/mesh/tileset.json`, dracoDecoderPath: DECODERS.draco, ktx2DecoderPath: DECODERS.ktx2 });
     set.mesh.tiles.registerPlugin({ name: 'SITEFLYTE_FLIGHT_VERSION', preprocessURL: (url) => withFlightVersion(String(url), f) });
     set.mesh.visible = false;
     set.mesh.clippingPlanes = clipFor(i);

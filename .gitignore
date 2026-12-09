@@ -14,3 +14,6 @@ app/public/viewer/
 
 __pycache__/
 *.pyc
+
+# written by converter/worker/scripts/deploy-config.mjs
+converter/worker/wrangler.deploy.jsonc

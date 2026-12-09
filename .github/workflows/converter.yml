@@ -1,6 +1,8 @@
 # The cloud flight converter (converter/): tests the Worker and the container on every push
 # and pull request that touches it. Deploys the Worker siteflyte-converter (and builds and pushes its
 # container image) only when run by hand from the Actions tab (workflow_dispatch).
+# A deploy needs two repository secrets, CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and the
+# app's address. Name and bucket are only needed for a second copy (a staging one, say).
 name: converter
 on:
   push:
@@ -8,6 +10,19 @@ on:
   pull_request:
     paths: ["converter/**", ".github/workflows/converter.yml"]
   workflow_dispatch:
+    inputs:
+      portal_url:
+        description: "The app's address this converter reports to, for example https://portal.example.com"
+        required: true
+        type: string
+      name:
+        description: "Worker name (leave empty for siteflyte-converter)"
+        required: false
+        type: string
+      bucket:
+        description: "R2 bucket the app uses (leave empty for siteflyte-files)"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -57,4 +72,10 @@ jobs:
           cache-dependency-path: converter/worker/package-lock.json
       - run: npm ci
       - run: npx wrangler --version
-      - run: npx wrangler deploy
+      - name: Fill in this copy's names
+        env:
+          PORTAL_URL: ${{ inputs.portal_url }}
+          CONVERTER_NAME: ${{ inputs.name }}
+          CONVERTER_BUCKET: ${{ inputs.bucket }}
+        run: node scripts/deploy-config.mjs
+      - run: npx wrangler deploy -c wrangler.deploy.jsonc

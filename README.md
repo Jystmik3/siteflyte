@@ -73,6 +73,26 @@ cd app
 pnpm deploy:copy wrangler.<name>.jsonc   # applies migrations, builds, deploys
 ```
 
+### The converter
+
+Flights are converted in a container on Cloudflare, never on your own computer. The
+container is built and deployed by the `converter` workflow on GitHub, so you do not need
+Docker installed. Once per repository:
+
+1. In Cloudflare, create an API token from the "Edit Cloudflare Workers" template and add
+   the account permission "Containers: Edit". Limit it to your one account.
+2. In the GitHub repository, under Settings, Secrets and variables, Actions, add two
+   repository secrets: `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID`.
+
+Then, for each copy:
+
+1. On GitHub, open Actions, `converter`, "Run workflow". Enter the app's address. For a
+   second copy (a staging one, say) also enter its own Worker name and its R2 bucket.
+2. Give the converter and the app the same long random key:
+   `wrangler secret put CONVERTER_KEY --name <converter name>` and, in `app/`,
+   `wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`.
+3. Put the converter's address in the copy's `CONVERTER_URL` and deploy the app again.
+
 ## Accounts and sign-in
 
 Accounts are for the owner and their staff. Clients never get one: they use share links.

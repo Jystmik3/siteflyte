@@ -5,9 +5,7 @@ measurements and volumes, date compare, panoramas, video and plan overlays, by f
 Clients open a site with a share link; they never need an account.
 
 **Status: private work in progress.** This repository is being prepared for an open-source
-release. It is not ready to install yet: the install script is still to come, and the sign-in
-code has not had its independent security review. The name "SiteFlyte" and its logo are not covered by the
-code license.
+release. The name "SiteFlyte" and its logo are not covered by the code license.
 
 ## What is here
 
@@ -63,35 +61,95 @@ cd converter/container/tests && python -m unittest test_packs test_publish test_
 
 `test_crsinfo.py` needs GDAL and runs inside the converter's Docker image.
 
-## Deploying a copy
+## Installing a copy
 
-Each copy has its own config file, `app/wrangler.<name>.jsonc` (not committed: it holds that
-copy's database id and domain). Start from `app/wrangler.jsonc`, then:
+A copy is four things in your Cloudflare account, all made by one command: the app (a
+Worker at your own address), a D1 database, an R2 bucket, and a flight converter (a second
+Worker that runs a container).
+
+### Before you start
+
+On your computer: Node 22 or newer, pnpm, git, and this repository cloned from **your own
+GitHub copy of it** (a fork, or a repository you pushed it to). **You do not need Docker:**
+the converter's container is built on GitHub, by the `converter` workflow in your repository.
+
+In Cloudflare:
+
+- The Workers Paid plan, and R2 switched on (dashboard, R2).
+- A domain in the account. The copy lives at an address on it, for example
+  `sites.example.com`; the DNS record and certificate are made for you.
+- Sign Wrangler in once: `cd app && pnpm install && pnpm exec wrangler login`.
+
+On GitHub, once per repository, so the workflow can deploy the converter:
+
+1. In Cloudflare, My Profile, API Tokens, create a token from the **"Edit Cloudflare
+   Workers"** template. Add the account permission **"Containers: Edit"**. Under Zone
+   Resources choose **all zones in your account**, and limit the token to that one account.
+2. In your GitHub repository, Settings, Secrets and variables, Actions, add two repository
+   secrets: `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (the account id
+   shown on the Cloudflare dashboard's Workers page).
+
+The install command starts that workflow for you. It signs in to GitHub with the GitHub
+CLI if you have it (`gh auth login`), else with the sign-in git already uses for
+github.com, else with a token in `GITHUB_TOKEN`.
+
+### Install
 
 ```sh
 cd app
-pnpm deploy:copy wrangler.<name>.jsonc   # applies migrations, builds, deploys
+pnpm install
+pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --org "Example Drones"
 ```
 
-### The converter
+`acme` is a short name of your choosing; everything is named after it (`siteflyte-acme`,
+`siteflyte-acme-files`, `siteflyte-converter-acme`). The command:
 
-Flights are converted in a container on Cloudflare, never on your own computer. The
-container is built and deployed by the `converter` workflow on GitHub, so you do not need
-Docker installed. Once per repository:
+1. checks that Wrangler and GitHub are signed in and the two secrets are there;
+2. creates the database and the bucket;
+3. writes the copy's config file, `app/wrangler.acme.jsonc` (git-ignored: it holds the
+   database id and your address; keep it, updates need it);
+4. has GitHub build and deploy the converter (5 to 15 minutes), and builds the viewer;
+5. applies the database migrations and deploys the app at your address;
+6. gives the app and the converter the same new random key (`CONVERTER_KEY`). The key is
+   never shown and never written to disk;
+7. creates the first owner if you added `--owner you@example.com`. Otherwise it prints
+   the command to run: `pnpm account owner you@example.com --config wrangler.acme.jsonc`.
 
-1. In Cloudflare, create an API token from the "Edit Cloudflare Workers" template and add
-   the account permission "Containers: Edit". Limit it to your one account.
-2. In the GitHub repository, under Settings, Secrets and variables, Actions, add two
-   repository secrets: `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID`.
+If it stops partway, fix what it names and run the same command again: it carries on from
+the config file. It refuses to build on a database or bucket that already exists unless
+you add `--reuse`. Other options are listed at the top of `app/scripts/copy-new.mjs`.
 
-Then, for each copy:
+### After the install
 
-1. On GitHub, open Actions, `converter`, "Run workflow". Enter the app's address. For a
-   second copy (a staging one, say) also enter its own Worker name and its R2 bucket.
-2. Give the converter and the app the same long random key:
-   `wrangler secret put CONVERTER_KEY --name <converter name>` and, in `app/`,
-   `wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`.
-3. Put the converter's address in the copy's `CONVERTER_URL` and deploy the app again.
+- **Turn off Real user monitoring for the domain.** Cloudflare switches it on for every
+  new domain and then adds its own script to your pages, viewer and share links included.
+  In the Cloudflare dashboard open the domain, then Speed, Real user monitoring, and choose
+  "Disable completely" at the bottom.
+- **Email.** Sign-in codes need a sending domain: see "Email" below. Until that works, an
+  owner can still get in with `pnpm account code`.
+- **Settings.** Your contact line for the handover sheet and an Esri basemap key go in the
+  copy's config file: see "Settings" below, then run `pnpm copy:update acme --no-pull`.
+
+### Updating
+
+```sh
+cd app
+pnpm copy:update acme        # git pull, build, migrate, redeploy
+pnpm copy:update --all       # every copy that has a config file here
+```
+
+Migrations only ever add to the database. The converter is rebuilt by itself when the
+update brought changes to `converter/` (or add `--converter`); it keeps its key.
+
+### By hand
+
+`pnpm deploy:copy wrangler.<name>.jsonc` applies migrations, builds and deploys one copy
+from its config file (start one from `app/wrangler.jsonc`). The converter can be deployed
+from GitHub's Actions tab: `converter`, "Run workflow", with the app's address, the Worker
+name and the bucket. Then give both sides the same key
+(`wrangler secret put CONVERTER_KEY --name <converter name>` and, in `app/`,
+`wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`), put the converter's address
+in the copy's `CONVERTER_URL`, and deploy the app again.
 
 ## Accounts and sign-in
 

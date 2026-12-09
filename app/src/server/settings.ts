@@ -26,7 +26,8 @@ type Env = {
 };
 
 const MAX = 200;
-const text = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, MAX) : "");
+const text = (v: unknown): string =>
+  typeof v === "string" ? v.trim().slice(0, MAX) : "";
 // What an Esri key may hold: it goes into tile addresses.
 const KEY = /^[A-Za-z0-9_\-.]{10,600}$/;
 

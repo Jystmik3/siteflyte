@@ -8,7 +8,9 @@ describe("viewerSettings", () => {
       contact: { name: "", phone: "", email: "" },
       esriKey: null,
     });
-    expect(viewerSettings({ ORG_NAME: "  ", ESRI_KEY: "" }).org).toBe("SiteFlyte");
+    expect(viewerSettings({ ORG_NAME: "  ", ESRI_KEY: "" }).org).toBe(
+      "SiteFlyte",
+    );
   });
 
   it("passes the copy's own values through, trimmed", () => {
@@ -22,18 +24,28 @@ describe("viewerSettings", () => {
       }),
     ).toEqual({
       org: "Example Drones",
-      contact: { name: "Pat Example", phone: "555-0100", email: "pat@example.com" },
+      contact: {
+        name: "Pat Example",
+        phone: "555-0100",
+        email: "pat@example.com",
+      },
       esriKey: "AAPKabcdef0123456789_-.",
     });
   });
 
   it("drops an Esri key that could not go into a tile address", () => {
     expect(viewerSettings({ ESRI_KEY: "short" }).esriKey).toBeNull();
-    expect(viewerSettings({ ESRI_KEY: "abcdefghij&token=other" }).esriKey).toBeNull();
-    expect(viewerSettings({ ESRI_KEY: 'abcdefghij"><script>' }).esriKey).toBeNull();
+    expect(
+      viewerSettings({ ESRI_KEY: "abcdefghij&token=other" }).esriKey,
+    ).toBeNull();
+    expect(
+      viewerSettings({ ESRI_KEY: 'abcdefghij"><script>' }).esriKey,
+    ).toBeNull();
   });
 
   it("caps long text", () => {
-    expect(viewerSettings({ CONTACT_NAME: "x".repeat(500) }).contact.name).toHaveLength(200);
+    expect(
+      viewerSettings({ CONTACT_NAME: "x".repeat(500) }).contact.name,
+    ).toHaveLength(200);
   });
 });

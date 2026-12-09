@@ -10,6 +10,8 @@
     "build": "wrangler types --strict-vars false && vite build && tsc --noEmit",
     "deploy": "pnpm run build && wrangler deploy",
     "deploy:copy": "node scripts/deploy-copy.mjs",
+    "copy:new": "node scripts/copy-new.mjs",
+    "copy:update": "node scripts/copy-update.mjs",
     "account": "node scripts/account.mjs",
     "test": "vitest run",
     "types": "wrangler types --strict-vars false",

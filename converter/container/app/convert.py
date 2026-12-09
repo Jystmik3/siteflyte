@@ -534,6 +534,27 @@ def dsm(path, out, reply, found, st):
     return {"dsmRangeFt": [round(lo * to_ft, 2), round(hi * to_ft, 2)], "dsmDisplayFt": factor}
 
 
+# --local: the tileset keeps the mesh's own coordinates (identity matrix). Without it
+# Obj2Tiles places the mesh on the globe at its built-in default spot, and the viewer, which
+# positions the mesh itself from offset.xyz, never has it in view.
+MESH_ARGS = ["--lods", "2", "--divisions", "3", "--unlit", "--local"]
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
+def mesh_is_local(tileset):
+    """True when a tileset's root has no placement of its own (none, or the identity matrix)."""
+    root = tileset.get("root") if isinstance(tileset, dict) else None
+    if not isinstance(root, dict):
+        return False
+    transform = root.get("transform")
+    if transform is None:
+        return True
+    try:
+        return len(transform) == 16 and all(abs(float(a) - b) < 1e-9 for a, b in zip(transform, IDENTITY))
+    except (TypeError, ValueError):
+        return False
+
+
 def mesh(mesh_dir, out, work):
     """Obj2Tiles into out/mesh; returns ([(path in pack, local path)], meshOffset) or ([], None)."""
     objs = sorted(n for n in os.listdir(mesh_dir) if n.lower().endswith(".obj")) if os.path.isdir(mesh_dir) else []
@@ -547,10 +568,12 @@ def mesh(mesh_dir, out, work):
             offset = [float(v) for v in f.read(256).split()[:3]]
         if len(offset) != 3:
             raise RuntimeError("mesh: offset.xyz isn't three numbers")
-        sh([OBJ2TILES, "--lods", "2", "--divisions", "3", "--unlit", os.path.join(mesh_dir, objs[0]), target],
-           log=log, timeout=MESH_TIMEOUT)
+        sh([OBJ2TILES, *MESH_ARGS, os.path.join(mesh_dir, objs[0]), target], log=log, timeout=MESH_TIMEOUT)
         if not os.path.exists(os.path.join(target, "tileset.json")):
             raise RuntimeError("mesh: Obj2Tiles wrote no tileset.json")
+        with open(os.path.join(target, "tileset.json"), encoding="utf-8-sig") as f:
+            if not mesh_is_local(json.load(f)):
+                raise RuntimeError("mesh: the tileset is placed on the globe, not in the mesh's own coordinates")
         shutil.copyfile(offset_file, os.path.join(target, "offset.xyz"))
     except Exception:
         traceback.print_exc()

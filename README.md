@@ -78,8 +78,14 @@ pnpm deploy:copy wrangler.<name>.jsonc   # applies migrations, builds, deploys
 Accounts are for the owner and their staff. Clients never get one: they use share links.
 
 - **Signing in:** enter your email address, get a 6-digit code by email, enter it. No
-  passwords. A code works once, for 10 minutes, and stops after 5 tries. A sign-in lasts
-  30 days per device (90 days at most before a new code is needed).
+  passwords. A code works once, for 10 minutes, and stops after 5 tries. Enter it in the
+  browser you asked from: it does not work anywhere else. (Reading the email on your phone
+  and typing the code on your computer is fine.) A sign-in lasts 30 days per device (90 days
+  at most before a new code is needed).
+- **If someone else keeps asking for codes for your address,** they cannot get in, and they
+  cannot stop you on a browser you have signed in from before. On a browser that is new to
+  you, you may be told "too many code requests" for a while; wait 15 minutes, use a browser
+  you have used before, or ask whoever runs the copy for a one-time code.
 - **Two levels:** an owner does everything, including the Accounts page. Staff do all site
   work but cannot change accounts.
 - **The Accounts page** (owner): add a person, set their level, switch them off (which signs
@@ -98,6 +104,9 @@ pnpm account owner you@example.com --config wrangler.<name>.jsonc    # create th
 pnpm account code you@example.com --config wrangler.<name>.jsonc     # a one-time code, if email is down or for support
 pnpm account email old@example.com new@example.com --config wrangler.<name>.jsonc
 ```
+
+The one-time code is 12 digits and works once, for 10 minutes. On the sign-in page, enter the
+email address, choose "I already have a code", and type it in.
 
 Add `--local` to work on the local development database instead. Every use is written to
 the copy's sign-in log. A copy with no owner refuses every sign-in.

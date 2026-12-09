@@ -1,4 +1,4 @@
-import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Scripts, useRouter } from "@tanstack/react-router";
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Toaster } from "sonner";
 import { Theme } from "@astryxdesign/core/theme";
@@ -92,11 +92,15 @@ function KeepPageTheme({ mode }: { mode: "light" | "dark" }) {
 }
 
 function RootDocument({ children }: { children: ReactNode }) {
+  // This page's nonce (src/server/csp.ts): without it the browser refuses the inline script.
+  const nonce = useRouter().options.ssr?.nonce;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
         {/* Sets the theme before the first paint: dark never flashes light. */}
         <script
+          nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: themePreferenceInitScript }}
         />
         <HeadContent />

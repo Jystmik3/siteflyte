@@ -6,3 +6,10 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000
   Permissions-Policy: camera=(), microphone=(), geolocation=(self)
+
+# The viewer's pages. This policy is "report only" for now: the browser lists in its console
+# anything the policy would have refused, and refuses nothing. It becomes a real
+# Content-Security-Policy once a site with a 3D flight has been opened under it with a clean
+# console (the 3D view fetches two decoders from cdn.jsdelivr.net and unpkg.com at run time).
+/viewer/*
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://basemap.nationalmap.gov https://tile.openstreetmap.org https://*.arcgis.com; connect-src 'self' data: blob: https://basemap.nationalmap.gov https://tile.openstreetmap.org https://*.arcgis.com https://cdn.jsdelivr.net https://unpkg.com; worker-src 'self' blob:; media-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

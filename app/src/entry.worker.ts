@@ -1,6 +1,7 @@
 import tanstackEntry from "@tanstack/react-start/server-entry";
 import { handleAuth } from "./server/authRoutes";
 import { CLAIM_PATH, handleConverterClaim } from "./server/converter";
+import { newNonce, withAppCsp, withNonce } from "./server/csp";
 import { handleData } from "./server/data";
 import { gate } from "./server/gate";
 import { withSecurityHeaders } from "./server/headers";
@@ -46,7 +47,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (auth) return auth;
   const data = await handleData(request, env, user);
   if (data) return data;
-  return gate(request, user) ?? noStore(await tanstackEntry.fetch(request));
+  const refused = gate(request, user);
+  if (refused) return refused;
+  // A page: rendered with a fresh nonce, which its Content-Security-Policy then names
+  // (src/server/csp.ts).
+  const nonce = newNonce();
+  const page = await withNonce(nonce, () => tanstackEntry.fetch(request));
+  return withAppCsp(noStore(page), nonce, { dev: import.meta.env.DEV === true });
 }
 
 /** Signed-in pages and their data are never kept by a shared cache or the back button. */

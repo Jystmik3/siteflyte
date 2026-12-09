@@ -244,14 +244,19 @@ async function main() {
     step("Giving the app and the converter the same new key");
     const converter = readCopyConfig(config).converter ?? names.converter;
     const key = newKey();
-    wrangler(
-      `secret put CONVERTER_KEY -c ../converter/worker/wrangler.jsonc --name ${converter}`,
-      { input: key, must: "The key was not set on the converter." },
-    );
-    wrangler(`secret put CONVERTER_KEY -c ${names.config}`, {
-      input: key,
-      must: "The key was not set on the app. Run this command again: both sides must hold the same key.",
-    });
+    // Cloudflare can refuse a secret for a few seconds after a deploy; try a few times.
+    const put = async (args, failed) => {
+      for (let tries = 1; ; tries++) {
+        const r = wrangler(`secret put CONVERTER_KEY ${args}`, { input: key });
+        if (r.ok) return;
+        if (tries === 4) stop(`${failed}
+${r.out.trim()}`);
+        note("Cloudflare did not take the key yet; trying again in 15 seconds.");
+        await new Promise((done) => setTimeout(done, 15_000));
+      }
+    };
+    await put(`-c ../converter/worker/wrangler.jsonc --name ${converter}`, "The key was not set on the converter.");
+    await put(`-c ${names.config}`, "The key was not set on the app. Run this command again: both sides must hold the same key.");
     note("Set on both. It was not shown and is not saved anywhere else.");
   }
 

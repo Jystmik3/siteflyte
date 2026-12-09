@@ -62,3 +62,9 @@ test('computeProfile reports feet on a metre site', async () => {
   const p = await computeProfile([{ dsm: fake() }], [[0.5, 10], [10.5, 10]], { hToFt: 1 / 0.3048 });
   near(p.d.at(-1), 10 / 0.3048, 1e-9);
 });
+
+test('CSV header text with commas or quotes stays in its own column (audit F-03)', () => {
+  const csv = profileCsv({ d: [0], x: [1], y: [2], z: [[3]] }, ['a,"b"'], { label: '=1+1' });
+  const head = csv.split('\n')[0];
+  assert.equal(head, 'distance_ft,easting_=1+1,northing_=1+1,"elevation_ft_a,""b"""');
+});

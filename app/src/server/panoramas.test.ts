@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PARTS, PART_MB, parseNew, parseTileIndex, parseTrack, partProblem } from "./panoramas";
+import { isFlightDir, MAX_PARTS, PART_MB, parseNew, parseTileIndex, parseTrack, partProblem } from "./panoramas";
 
 describe("parseTileIndex", () => {
   const grid = (cols: number, sizes: number[]) => {
@@ -96,5 +96,15 @@ describe("video pieces (audit D-07)", () => {
   it("can never store much more than the 2 GB video limit", () => {
     expect(MAX_PARTS * PART_MB).toBeGreaterThanOrEqual(2048);
     expect(MAX_PARTS * PART_MB).toBeLessThan(2048 + PART_MB);
+  });
+});
+
+describe("flight folder names (audit D-15)", () => {
+  it("accepts real dates", () => {
+    for (const d of ["20261117", "20240229", "20001231"]) expect(isFlightDir(d)).toBe(true);
+  });
+  it("refuses dates that don't exist and anything else", () => {
+    for (const d of ["20269999", "20260230", "20250229", "20261301", "20260000", "19991231", "2026111", 20261117, null])
+      expect(isFlightDir(d)).toBe(false);
   });
 });

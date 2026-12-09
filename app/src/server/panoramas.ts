@@ -68,6 +68,13 @@ const MAX_PER_SITE = 1000;
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
 const ID = /^[0-9a-f-]{36}$/;
 const DIR = /^\d{8}$/;
+/** A flight folder name is a real calendar date, YYYYMMDD (audit D-15). */
+export function isFlightDir(s: unknown): s is string {
+  if (typeof s !== "string" || !DIR.test(s)) return false;
+  const [y, m, d] = [+s.slice(0, 4), +s.slice(4, 6), +s.slice(6, 8)];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return y >= 2000 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
 const TILE = /^(\d{1,2})_(\d{1,2})\.jpg$/;
 
 type TileIndex = { cols: number; rows: number; tiles: [number, number][] };
@@ -211,9 +218,14 @@ export async function handlePanoramas(
     if (!size || !request.body) return text("Length required", 411);
     if (size > FILES[part] * 1024 * 1024) return text("File too large", 413);
     if (part === "tiles.bin" && size !== packSize(row.tiles)) return text("The tiles don't match their index", 400);
-    await env.files.put(key(site, id, part), request.body, {
+    const stored = await env.files.put(key(site, id, part), request.body, {
       httpMetadata: { contentType: want },
     });
+    // What was stored must be what was announced (audit D-14, D-18).
+    if (stored.size !== size) {
+      await env.files.delete(key(site, id, part));
+      return text("The file doesn't match its stated size", 400);
+    }
     return json({ ok: true });
   }
 
@@ -387,7 +399,7 @@ export function parseNew(body: unknown) {
   const lon = num(b.lon, -180, 180);
   const width = num(b.width, 100, 100_000);
   const height = num(b.height, 50, 50_000);
-  const flightDir = typeof b.flightDir === "string" && DIR.test(b.flightDir) ? b.flightDir : null;
+  const flightDir = isFlightDir(b.flightDir) ? b.flightDir : null;
   const kind: Kind | null =
     b.kind === undefined || b.kind === "pano" ? "pano" : b.kind === "photo" || b.kind === "video" ? b.kind : null;
   // A panorama brings its tile index, a video its flight path; a photo neither.
@@ -439,7 +451,7 @@ function parseEdit(body: unknown) {
     out.description = v;
   }
   if (b.flightDir !== undefined) {
-    if (typeof b.flightDir !== "string" || !DIR.test(b.flightDir)) return null;
+    if (!isFlightDir(b.flightDir)) return null;
     out.flightDir = b.flightDir;
   }
   return out;

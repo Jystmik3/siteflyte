@@ -68,10 +68,17 @@ export function profileStats(d, z, step = 1) {
 
 /** CSV text: distance, easting, northing and one elevation column per DSM. Missing heights are blank. */
 export function profileCsv(prof, labels, crs) {
+  // Header text comes from flight labels: keep a spreadsheet from reading it as a formula,
+  // and quote anything that would break the columns (audit F-03).
+  const cell = (v) => {
+    let t = String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
   const head = ['distance_ft', `easting_${crs.label}`, `northing_${crs.label}`, ...labels.map((l) => `elevation_ft_${l}`)];
   const rows = prof.d.map((dd, i) => [dd.toFixed(3), prof.x[i].toFixed(3), prof.y[i].toFixed(3),
     ...prof.z.map((zs) => (Number.isFinite(zs[i]) ? zs[i].toFixed(3) : ''))].join(','));
-  return [head.join(','), ...rows].join('\n') + '\n';
+  return [head.map(cell).join(','), ...rows].join('\n') + '\n';
 }
 
 const COLORS = ['#ffcc00', '#4fd1ff'];

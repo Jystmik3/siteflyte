@@ -176,9 +176,14 @@ export async function handleOverlays(
     if (size > LIMITS[part] * 1024 * 1024) return text("File too large", 413);
     if (part === "tiles.bin" && size !== packSize(JSON.parse(row.tiles) as Pyramid))
       return text("The tiles don't match their index", 400);
-    await env.files.put(key(site, id, part), request.body, {
+    const stored = await env.files.put(key(site, id, part), request.body, {
       httpMetadata: { contentType: part === "tiles.bin" ? "application/octet-stream" : type.split(";")[0] },
     });
+    // What was stored must be what was announced (audit D-14, D-18).
+    if (stored.size !== size) {
+      await env.files.delete(key(site, id, part));
+      return text("The file doesn't match its stated size", 400);
+    }
     return json({ ok: true });
   }
 

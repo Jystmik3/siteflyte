@@ -41,6 +41,9 @@ const view = parseView(site);
 // One flight, or two in compare (flight 1 left/top, flight 2 right/bottom of the divider).
 const flights = view.compare ? [view.a, view.b] : [view.flight];
 const has = (f, layer) => (f.layers ?? []).includes(layer);
+// Compare shows point clouds only. One textured mesh can take 1.5 GB or more of the browser's
+// memory (meshcache.js); two at once would stall on their coarsest tiles or close the tab.
+const showsMesh = (f) => has(f, 'mesh') && !view.compare;
 
 $('flight').textContent = view.compare ? `${view.a.date}  ⇄  ${view.b.date}` : view.flight.date;
 $('site-name').textContent = site.name ?? site.site;
@@ -53,6 +56,12 @@ window.addEventListener('hashchange', () => location.reload()); // back/forward,
 $('timeline').hidden = view.compare;
 if (!view.compare) renderTimeline($('timeline'), site, view.flight, (f) => go({ compare: false, flight: f }));
 setupComparePanel($('compare'), site, view, go);
+if (!$('compare').hidden && site.flights.some((f) => has(f, 'mesh'))) {
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = 'Compare uses the point cloud only. The textured mesh is turned off while two dates are open.';
+  $('compare').append(note);
+}
 renderHandoverPanel($('handover'), site, view.flight, view.compare);
 
 // Scene CRS = the site CRS, so X/Y/Z are in the site's own units, like the point cloud.
@@ -105,7 +114,7 @@ const sets = flights.map((f, i) => {
       return set;
     });
   } else set.ready = Promise.resolve(set);
-  if (has(f, 'mesh')) {
+  if (showsMesh(f)) {
     // Obj2Tiles --local output: vertices are local to PIX4D's offset (ftUS), glTF Y-up.
     // The root URL stays plain (child tiles resolve against it); the plugin versions every
     // URL the tileset loads, root included, so a replaced flight isn't read from the cache.
@@ -133,7 +142,8 @@ const markLayer = (id, layer) => {
   else if (none.length) $(id).parentElement.append(` (not on ${none.join(', ')})`);
 };
 markLayer('lyr-pc', 'pointcloud');
-markLayer('lyr-mesh', 'mesh');
+if (view.compare) { $('lyr-mesh').disabled = true; $('lyr-mesh').parentElement.append(' (off while comparing)'); }
+else markLayer('lyr-mesh', 'mesh');
 
 // Camera: frame the first point cloud that loads.
 let framed = false;

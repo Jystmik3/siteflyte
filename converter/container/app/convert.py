@@ -537,7 +537,10 @@ def dsm(path, out, reply, found, st):
 # --local: the tileset keeps the mesh's own coordinates (identity matrix). Without it
 # Obj2Tiles places the mesh on the globe at its built-in default spot, and the viewer, which
 # positions the mesh itself from offset.xyz, never has it in view.
-MESH_ARGS = ["--lods", "2", "--divisions", "3", "--unlit", "--local"]
+# --max-texture-size 0: Obj2Tiles otherwise shrinks every source texture to 4096 px a side
+# before it cuts the tiles. A PIX4D mesh has several textures of 13,000 to 15,000 px, so the
+# default threw away about nine tenths of the picture and the mesh looked soft.
+MESH_ARGS = ["--lods", "2", "--divisions", "3", "--unlit", "--local", "--max-texture-size", "0"]
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 

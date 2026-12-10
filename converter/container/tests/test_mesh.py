@@ -27,6 +27,9 @@ def tileset(transform):
 class MeshPlacementTest(unittest.TestCase):
     def test_the_converter_asks_for_a_local_tileset(self):
         self.assertIn("--local", MESH_ARGS)
+        # The tool's 4096 px default shrinks PIX4D's 13,000+ px textures: the cap is off.
+        i = MESH_ARGS.index("--max-texture-size")
+        self.assertEqual(MESH_ARGS[i + 1], "0")
 
     def test_identity_or_no_matrix_is_local(self):
         self.assertTrue(mesh_is_local(tileset(None)))

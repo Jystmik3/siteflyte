@@ -9,9 +9,10 @@ import {
 } from "@/client/lib/theme";
 // app.css loads the theme's stylesheet itself, after the layer order; the built
 // theme object is imported directly so no second copy of its CSS loads first.
-import { wddTheme } from "@/themes/wdd/wdd.js";
+import { siteflyteTheme } from "@/themes/siteflyte/siteflyte.js";
 import appCss from "@/client/styles/app.css?url";
 import { getMe } from "@/serverFunctions/accounts";
+import { DEFAULT_SOURCE_URL } from "@/server/settings";
 
 export const Route = createRootRoute({
   // Who is signed in, for the bar on every page. Signed out (the sign-in page): nobody.
@@ -22,7 +23,7 @@ export const Route = createRootRoute({
     try {
       return await getMe();
     } catch {
-      return { me: null };
+      return { me: null, sourceUrl: DEFAULT_SOURCE_URL };
     }
   },
   head: () => ({
@@ -74,7 +75,7 @@ function AstryxTheme({ children }: { children: ReactNode }) {
     themePreference === "system" ? (osDark ? "dark" : "light") : themePreference;
   return (
     <>
-      <Theme theme={wddTheme} mode={mode}>
+      <Theme theme={siteflyteTheme} mode={mode}>
         {children}
       </Theme>
       <KeepPageTheme mode={mode} />

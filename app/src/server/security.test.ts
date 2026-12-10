@@ -113,6 +113,6 @@ describe("publicBy (C-01)", () => {
     expect(publicBy("someone@example.com")).toBe("Client");
     expect(publicBy("Sky Co")).toBe("Sky Co");
     expect(publicBy("a")).toBe("a");
-    expect(publicBy("Skool group")).toBe("Skool group");
+    expect(publicBy("Client group")).toBe("Client group");
   });
 });

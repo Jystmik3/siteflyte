@@ -6,6 +6,7 @@
 // show; only the viewer's own dev server falls back to /demo (Vite serves ../data there).
 import { hasHandover, handoverPanelHtml } from './handover.js';
 import { flightFileUrl, pickFlight } from './flightfiles.js';
+import { sourceUrl } from './settings.js';
 
 const want = new URLSearchParams(location.search).get('data');
 const named = want && /^\/[A-Za-z0-9_\-/]+$/.test(want) && !want.includes('//') ? want.replace(/\/$/, '') : null;
@@ -91,10 +92,27 @@ function timelineRail(flights, current, onPick) {
   return rail;
 }
 
+// The "Source code" link at the right end of the status bar, for everyone, share links included:
+// the license (AGPL-3.0) asks that whoever uses a copy can get the code it runs.
+function sourceLink(site) {
+  const bar = document.querySelector('footer.statusbar');
+  const href = sourceUrl(site);
+  if (!bar || !href || bar.querySelector('.source-link')) return;
+  const a = document.createElement('a');
+  a.className = 'source-link';
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = 'Source code';
+  a.title = 'SiteFlyte is open-source software (AGPL-3.0)';
+  bar.append(a);
+}
+
 // Portal header: the site's client logo (if it has one) ahead of everything, for everyone, share
 // links included. "SiteFlyte" goes home for signed-in users (not on share links), and the site's
 // managers get a Manage link (site.json says `manage: true` only for them).
 export function decorateHeader(site) {
+  sourceLink(site);
   const brand = document.querySelector('header strong');
   if (!brand) return;
   if (typeof site.logo === 'string' && /^\d+$/.test(site.logo)) {

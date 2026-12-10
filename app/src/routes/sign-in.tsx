@@ -6,6 +6,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { SourceNote } from "@/client/components/AppShell";
 
 // The only page a signed-out visitor can open. It talks to /auth/code and /auth/verify
 // (src/server/authRoutes.ts) and loads no data of its own.
@@ -164,6 +165,7 @@ function SignIn() {
           Accounts are for the owner and staff of this copy. If someone sent you a link to a site,
           open that link instead: it needs no sign-in.
         </Text>
+        <SourceNote />
       </VStack>
     </main>
   );

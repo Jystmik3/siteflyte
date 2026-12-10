@@ -8,7 +8,7 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 @import "@astryxdesign/theme-neutral/fonts.css";
-@import "../../themes/wdd/wdd.css";
+@import "../../themes/siteflyte/siteflyte.css";
 
 /* The base look: shadcn components on
    Base UI (src/client/components/ui), colored by the variables below. Change

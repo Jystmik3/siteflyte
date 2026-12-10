@@ -102,7 +102,7 @@ describe("classifyExports", () => {
       MESH.map(([name, size]) => ({
         name,
         size,
-        path: `20261201ES50-obj_mesh/${name}`,
+        path: `20261201DEMO-obj_mesh/${name}`,
       })),
     );
     expect(r.error).toBeNull();

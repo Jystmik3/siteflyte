@@ -176,7 +176,7 @@ export function classifyExports(files: PickedFile[]): Classified {
     (r) => !has(r),
   );
   const totalBytes = inputs.reduce((s, i) => s + i.size, 0);
-  // The mesh folder picked by itself ("20261201ES50-obj_mesh"), with nothing else of a flight.
+  // The mesh folder picked by itself ("20261201DEMO-obj_mesh"), with nothing else of a flight.
   const meshOnly = has("mesh") && inputs.every((i) => i.role === "mesh");
   const meshFolder = meshOnly
     ? (dirOf(files[inputs[0].source]).split("/").pop() ?? "")

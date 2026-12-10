@@ -46,7 +46,11 @@
     // so use a basemap-only key limited to this copy's address. Empty: no Esri basemaps.
     "ESRI_KEY": "",
     // The flight converter's address (converter/worker). Empty: uploads say it isn't set up.
-    "CONVERTER_URL": ""
+    "CONVERTER_URL": "",
+    // Where this copy's source code can be had: the "Source code" link at the foot of every
+    // page. Empty: the SiteFlyte repository. If you change the code, the license (AGPL-3.0)
+    // asks you to offer your version to everyone who uses your copy: put its address here.
+    "SOURCE_URL": ""
   }
   // A custom domain is added per copy, for example:
   // "routes": [{ "pattern": "yourname.siteflyte.app", "custom_domain": true }]

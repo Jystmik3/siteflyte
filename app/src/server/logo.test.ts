@@ -3,7 +3,7 @@ import { handleLogo, logoKey, logoType, matchesType, svgProblem } from "./logo";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
-// The shape of the Fransen Pittman logo (fp_logo.svg): an XML prolog, xmlns:xlink, plain shapes.
+// The shape of a real client logo as exported from a drawing program: an XML prolog, xmlns:xlink, plain shapes.
 const FP = `<?xml version="1.0" encoding="UTF-8"?> <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="206px" height="61px" viewBox="0 0 206 61"><title>FP</title><g fill="none"><polygon fill="#009DA9" points="0 0 1 1"></polygon><path d="M1 1" fill="#FFFFFE"></path></g></svg>`;
 
 describe("logo checks", () => {

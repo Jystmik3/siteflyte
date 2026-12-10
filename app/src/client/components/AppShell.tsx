@@ -52,11 +52,29 @@ export function AppShell({
           <LayoutContent role="main" padding={6}>
             <VStack gap={wide ? 4 : 8} paddingBlockEnd={wide ? 6 : 10}>
               {children}
+              <SourceNote />
             </VStack>
           </LayoutContent>
         }
       />
     </div>
+  );
+}
+
+/**
+ * The foot of every page: what this is and where its source code can be had. The license
+ * (AGPL-3.0) asks that everyone who uses a copy can get the code it runs; the address comes
+ * from the copy's SOURCE_URL setting (src/server/settings.ts).
+ */
+export function SourceNote() {
+  const { sourceUrl } = useLoaderData({ from: "__root__" });
+  return (
+    <Text type="supporting" color="secondary">
+      SiteFlyte is open-source software (AGPL-3.0).{" "}
+      <a href={sourceUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>
+        Source code
+      </a>
+    </Text>
   );
 }
 

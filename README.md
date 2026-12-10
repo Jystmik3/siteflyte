@@ -1,11 +1,36 @@
 # SiteFlyte
 
-A site-data portal for drone pilots: orthomosaics, elevation, 3D point clouds and meshes,
-measurements and volumes, date compare, panoramas, video and plan overlays, by flight date.
-Clients open a site with a share link; they never need an account.
+A site-data portal for drone pilots. You upload each flight's orthomosaic, elevation model,
+point cloud and textured mesh; SiteFlyte turns them into web formats and shows them by
+flight date: a 2D map and a 3D view with measurements and volumes, date compare, photos,
+360 panoramas, video and plan overlays. Your clients open a site with a share link; they
+never need an account.
 
-**Status: private work in progress.** This repository is being prepared for an open-source
-release. The name "SiteFlyte" and its logo are not covered by the code license.
+SiteFlyte is open source under the AGPL-3.0 (see "License and trademarks"). Each pilot or
+company runs their own copy, with their own data, in a Cloudflare account.
+
+## Three ways to get it
+
+| Route | What you get | Price |
+|---|---|---|
+| **Run it yourself** | Follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
+| **We set it up for you** | We install a copy in your Cloudflare account and hand it over. After that you run the update command yourself | $250, one time |
+| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | $25 per active site per month |
+
+The hosted route is **invite-only**. Ask through the request form at
+[siteflyte.com](https://siteflyte.com). Everyone else is welcome to the free route.
+
+## What it costs to run yourself
+
+SiteFlyte runs on Cloudflare and nowhere else. A copy needs:
+
+- The **Workers Paid plan**, $5 a month. The flight converter runs in a container, which
+  the free plan does not offer.
+- **Storage and conversion**, billed by Cloudflare for what you use: R2 for the files, a
+  small D1 database, and container time while a flight converts. A flight is typically a
+  few GB. Check Cloudflare's current prices for R2 and Containers.
+- **A domain** in the same Cloudflare account, about $10 a year. The copy lives at an
+  address on it and sign-in emails are sent from it.
 
 ## What is here
 
@@ -15,52 +40,6 @@ release. The name "SiteFlyte" and its logo are not covered by the code license.
 | `viewer/` | The map and 3D viewer, built with Vite into `app/public/viewer` |
 | `converter/` | The flight converter: a Worker (`worker/`) that runs a container (`container/`) |
 
-SiteFlyte runs on Cloudflare. A copy needs a Cloudflare account on the Workers Paid plan
-plus storage.
-
-## Working on it locally
-
-Needs Node 22 or newer and pnpm.
-
-```sh
-# 1. Build the viewer into the app
-cd viewer
-npm ci
-npm run build:portal
-
-# 2. Run the app
-cd ../app
-pnpm install
-cp .dev.vars.example .dev.vars
-pnpm db:migrate:local
-pnpm account owner you@example.com --local   # your local owner account
-pnpm dev                            # http://127.0.0.1:3001
-```
-
-Local development uses local stand-ins for the database and file storage; it never touches
-a real copy.
-
-### Signing in locally
-
-Sign-in works locally as it does on a real copy, except that no email is sent: the message
-with the 6-digit code is printed in the `pnpm dev` terminal. A built or deployed copy never
-prints codes.
-
-To skip sign-in while working, set `DEV_SIGN_IN_EMAIL` in `app/.dev.vars`: every local
-request is then signed in as that made-up owner. It works only on the Vite dev server on
-localhost; a built or deployed copy ignores it (`app/src/server/session.ts`, with tests).
-
-### Checks
-
-```sh
-cd app && pnpm test && pnpm build
-cd viewer && npm test
-cd converter/worker && npm test && npx tsc --noEmit
-cd converter/container/tests && python -m unittest test_packs test_publish test_units test_status_check
-```
-
-`test_crsinfo.py` needs GDAL and runs inside the converter's Docker image.
-
 ## Installing a copy
 
 A copy is four things in your Cloudflare account, all made by one command: the app (a
@@ -69,9 +48,12 @@ Worker that runs a container).
 
 ### Before you start
 
-On your computer: Node 22 or newer, pnpm, git, and this repository cloned from **your own
-GitHub copy of it** (a fork, or a repository you pushed it to). **You do not need Docker:**
-the converter's container is built on GitHub, by the `converter` workflow in your repository.
+On your computer: Node 22 or newer, pnpm, and git. **You do not need Docker:** the
+converter's container is built on GitHub, by the `converter` workflow in your repository.
+
+On GitHub: **your own copy of this repository** (fork it, or push it to a repository of
+yours), cloned to your computer. On a fork, open the repository's Actions tab once and
+choose to enable workflows; GitHub leaves them off on a new fork.
 
 In Cloudflare:
 
@@ -91,14 +73,18 @@ On GitHub, once per repository, so the workflow can deploy the converter:
 
 The install command starts that workflow for you. It signs in to GitHub with the GitHub
 CLI if you have it (`gh auth login`), else with the sign-in git already uses for
-github.com, else with a token in `GITHUB_TOKEN`.
+github.com, else with a token in `GITHUB_TOKEN`. Whichever it is must be allowed to list
+the repository's Actions secrets and run its workflows (the repository's owner can).
+
+Note that the workflow's log names the copy it deploys (its address, Worker and bucket).
+If your repository is public, so is that log.
 
 ### Install
 
 ```sh
 cd app
 pnpm install
-pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --org "Example Drones"
+pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --org "Example Drones" --owner you@example.com
 ```
 
 `acme` is a short name of your choosing; everything is named after it (`siteflyte-acme`,
@@ -112,12 +98,18 @@ pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --
 5. applies the database migrations and deploys the app at your address;
 6. gives the app and the converter the same new random key (`CONVERTER_KEY`). The key is
    never shown and never written to disk;
-7. creates the first owner if you added `--owner you@example.com`. Otherwise it prints
+7. creates the first owner account for the `--owner` address. Without `--owner` it prints
    the command to run: `pnpm account owner you@example.com --config wrangler.acme.jsonc`.
 
 If it stops partway, fix what it names and run the same command again: it carries on from
 the config file. It refuses to build on a database or bucket that already exists unless
-you add `--reuse`. Other options are listed at the top of `app/scripts/copy-new.mjs`.
+you add `--reuse`.
+
+Other options: `--skip-converter` (no converter yet), `--converter-url <address>` (use one
+already deployed), `--ref <branch>` (the GitHub branch the converter is built from),
+`--location <hint>` (where the database lives), `--email-provider resend`. GitHub builds
+the converter from what is pushed to your repository, so push your changes first. All
+options are described at the top of `app/scripts/copy-new.mjs`.
 
 ### After the install
 
@@ -126,9 +118,18 @@ you add `--reuse`. Other options are listed at the top of `app/scripts/copy-new.
   In the Cloudflare dashboard open the domain, then Speed, Real user monitoring, and choose
   "Disable completely" at the bottom.
 - **Email.** Sign-in codes need a sending domain: see "Email" below. Until that works, an
-  owner can still get in with `pnpm account code`.
+  owner can still get in with a one-time code:
+  `pnpm account code you@example.com --config wrangler.acme.jsonc`.
 - **Settings.** Your contact line for the handover sheet and an Esri basemap key go in the
   copy's config file: see "Settings" below, then run `pnpm copy:update acme --no-pull`.
+
+### First use
+
+Open your copy's address and sign in with the owner's email address. Add a site, then open
+its Manage page to upload a flight. The **Guide** page inside the app says what to export
+from your photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy, OpenDroneMap and
+others), which coordinate system and height datum a site needs, and how share links work.
+A flight whose heights are on the wrong datum is refused with a message that says why.
 
 ### Updating
 
@@ -138,18 +139,38 @@ pnpm copy:update acme        # git pull, build, migrate, redeploy
 pnpm copy:update --all       # every copy that has a config file here
 ```
 
-Migrations only ever add to the database. The converter is rebuilt by itself when the
-update brought changes to `converter/` (or add `--converter`); it keeps its key.
+The update pulls from your own repository, so bring the newest SiteFlyte code into it
+first (on a fork: "Sync fork" on GitHub). Migrations only ever add to the database. The
+converter is rebuilt by itself when the update brought changes to `converter/` (or add
+`--converter`); it keeps its key.
 
 ### By hand
 
 `pnpm deploy:copy wrangler.<name>.jsonc` applies migrations, builds and deploys one copy
-from its config file (start one from `app/wrangler.jsonc`). The converter can be deployed
+from its config file. To write that file yourself, copy `app/wrangler.jsonc`, create the
+database and bucket (`wrangler d1 create`, `wrangler r2 bucket create`), put their names
+and the database id in it, add your address as a `routes` entry with
+`"custom_domain": true`, and leave `workers_dev` and `preview_urls` false (the command
+refuses a config that would also answer on a workers.dev address). The converter can be deployed
 from GitHub's Actions tab: `converter`, "Run workflow", with the app's address, the Worker
 name and the bucket. Then give both sides the same key
 (`wrangler secret put CONVERTER_KEY --name <converter name>` and, in `app/`,
 `wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`), put the converter's address
 in the copy's `CONVERTER_URL`, and deploy the app again.
+
+### Removing a copy
+
+There is no remove command. In the Cloudflare dashboard, delete the two Workers
+(`siteflyte-<name>` and `siteflyte-converter-<name>`), the converter's container
+application, the D1 database `siteflyte-<name>`, and the R2 bucket `siteflyte-<name>-files`
+(a bucket must be emptied before it can be deleted). Then delete
+`app/wrangler.<name>.jsonc`. This deletes every site and file in the copy for good.
+
+### Backups
+
+SiteFlyte does not back up your data yet. A flight or site you delete is gone. Keep the
+files you uploaded from, and see Cloudflare's own tools for the database (D1 Time Travel
+and `wrangler d1 export`).
 
 ## Accounts and sign-in
 
@@ -201,35 +222,108 @@ in, chosen with `EMAIL_PROVIDER`:
 
 **You need a domain you control.** Both services only send from a domain whose DNS you can
 edit; neither can send sign-in codes to other people from a shared address. Without a
-domain, the only way in is the one-time code from `pnpm account code`. A domain costs about
-$10 a year.
+domain, the only way in is the one-time code from `pnpm account code`.
 
 Mail from a newly set up domain can land in spam at first. If a code doesn't arrive, check
 the spam folder; the sign-in log on the Accounts page shows whether sending failed.
-
-## License
-
-GNU Affero General Public License v3.0 only (see `LICENSE`). The name "SiteFlyte" and its
-logo are not covered by the code license.
 
 ## Settings
 
 | Where | Name | What it does |
 |---|---|---|
-| `app/wrangler.jsonc` vars | `ORG_NAME` | Your name: signs staff markups and sign-in emails, and heads the handover sheet |
-| `app/wrangler.jsonc` vars | `CONTACT_NAME`, `CONTACT_PHONE`, `CONTACT_EMAIL` | The "Questions:" line at the foot of the handover sheet; each part is optional |
-| `app/wrangler.jsonc` vars | `ESRI_KEY` | Optional Esri basemap key; without it the Esri basemaps are not offered |
-| `app/wrangler.jsonc` vars | `CONVERTER_URL` | The converter Worker's address |
+| vars | `ORG_NAME` | Your name: signs staff markups and sign-in emails, and heads the handover sheet |
+| vars | `CONTACT_NAME`, `CONTACT_PHONE`, `CONTACT_EMAIL` | The "Questions:" line at the foot of the handover sheet; each part is optional |
+| vars | `ESRI_KEY` | Optional Esri basemap key; without it the Esri basemaps are not offered |
+| vars | `CONVERTER_URL` | The converter Worker's address |
+| vars | `EMAIL_PROVIDER` | Who sends sign-in emails: `cloudflare` (default) or `resend` |
+| vars | `EMAIL_FROM` | The address sign-in emails come from |
+| vars | `SOURCE_URL` | Where the "Source code" link at the foot of every page goes. Empty: this repository. Set it if you run changed code (see "License and trademarks") |
 | secret (app and converter) | `CONVERTER_KEY` | Signs the calls between the app and the converter |
-| `app/wrangler.jsonc` vars | `EMAIL_PROVIDER` | Who sends sign-in emails: `cloudflare` (default) or `resend` |
-| `app/wrangler.jsonc` vars | `EMAIL_FROM` | The address sign-in emails come from |
 | secret (app) | `RESEND_API_KEY` | Only for `EMAIL_PROVIDER` `resend` |
 
-"vars" means the copy's own config file, `app/wrangler.<name>.jsonc`. Nothing is set when
-the viewer is built: the app sends these to the viewer when a site is opened, so changing one
-takes a deploy of the app and no rebuild.
+"vars" means the `vars` block of the copy's own config file, `app/wrangler.<name>.jsonc`.
+Nothing is set when the viewer is built: the app sends these to the viewer when a site is
+opened, so changing one takes a deploy of the app (`pnpm copy:update <name> --no-pull`) and
+no rebuild.
 
-Basemaps: the sites map uses OpenStreetMap tiles, which have a usage policy every copy
-must follow. Esri basemaps need your own key. The key reaches every browser that opens a
-site, share links included, because browsers fetch the map tiles themselves; make it a
-basemap-only key limited to your copy's address in your Esri account.
+### Basemaps
+
+- **OpenStreetMap.** The sites map on the home page uses OpenStreetMap's own tile servers,
+  which have a [usage policy](https://operations.osmfoundation.org/policies/tiles/) every
+  copy must follow. It suits a small copy; a busy one should use its own tile provider.
+- **Esri.** Esri basemaps need your own key from your own Esri account, under Esri's
+  terms. The key reaches every browser that opens a site, share links included, because
+  browsers fetch the map tiles themselves; make it a basemap-only key limited to your
+  copy's address.
+- **USGS.** The United States basemaps from The National Map need no key.
+
+## Working on it locally
+
+Needs Node 22 or newer and pnpm.
+
+```sh
+# 1. Build the viewer into the app
+cd viewer
+npm ci
+npm run build:portal
+
+# 2. Run the app
+cd ../app
+pnpm install
+cp .dev.vars.example .dev.vars      # Windows PowerShell: Copy-Item .dev.vars.example .dev.vars
+pnpm db:migrate:local
+pnpm account owner you@example.com --local   # your local owner account
+pnpm dev                            # http://127.0.0.1:3001
+```
+
+Local development uses local stand-ins for the database and file storage; it never touches
+a real copy.
+
+### Signing in locally
+
+Sign-in works locally as it does on a real copy, except that no email is sent: the message
+with the 6-digit code is printed in the `pnpm dev` terminal. A built or deployed copy never
+prints codes.
+
+To skip sign-in while working, set `DEV_SIGN_IN_EMAIL` in `app/.dev.vars`: every local
+request is then signed in as that made-up owner. It works only on the Vite dev server on
+localhost; a built or deployed copy ignores it (`app/src/server/session.ts`, with tests).
+
+### Checks
+
+```sh
+cd app && pnpm test && pnpm build
+cd viewer && npm test
+cd converter/worker && npm ci && npm test && npx tsc --noEmit
+cd converter/container/tests && python -m unittest test_packs test_publish test_units test_status_check
+```
+
+The other container tests need GDAL and PDAL and run inside the converter's Docker image;
+the `converter` workflow runs them on GitHub.
+
+## Getting help
+
+- **Something is broken:** open an issue on GitHub. Say what you did, what you expected
+  and what happened, and leave out keys, share links and client data.
+- **A security problem:** please do not open a public issue. Report it privately (see
+  `SECURITY.md`).
+- Help here is from the community, with no promised response time. One-to-one help is what
+  the setup and hosted routes pay for.
+
+## License and trademarks
+
+SiteFlyte's code is licensed under the **GNU Affero General Public License v3.0 only**
+(`LICENSE`). In short, and the license text is what counts: you may use, change and share
+it, and if you run a changed version for other people over a network, you must offer them
+your version's source code. Every page has a "Source code" link for that; point it at your
+own repository with `SOURCE_URL`.
+
+The software it builds on is listed in `THIRD-PARTY-NOTICES.md`.
+
+**The name "SiteFlyte" and the SiteFlyte logo are not covered by the code license.** You
+may say your service runs on or is based on SiteFlyte. Please do not use the name or logo
+in a way that suggests your copy or your changed version is the official one or is run by
+us.
+
+SiteFlyte comes with no warranty. Measurements and volumes are only as accurate as the
+flight data you upload.

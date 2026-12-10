@@ -16,6 +16,7 @@ import {
 import { inviteMail, mailerFor } from "@/server/email";
 import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware";
 import { currentUser } from "@/server/session";
+import { sourceUrl } from "@/server/settings";
 import { allowEmail, coarseOrigin, logEvent, normalizeEmail } from "@/server/signin";
 import { siteUsage } from "@/server/usage";
 
@@ -27,10 +28,16 @@ function requestOrigin() {
   };
 }
 
-/** Who is signed in, for the bar at the top of every page. Null when nobody is. */
+/**
+ * Who is signed in, for the bar at the top of every page (null when nobody is), and where the
+ * "Source code" link at the foot of every page goes.
+ */
 export const getMe = createServerFn().handler(async () => {
   const user = await currentUser(getRequest(), env);
-  return { me: user ? { email: user.email, owner: isOwner(user) } : null };
+  return {
+    me: user ? { email: user.email, owner: isOwner(user) } : null,
+    sourceUrl: sourceUrl(env),
+  };
 });
 
 /** Emails an invite. Returns a note for the owner if the email could not be sent. */

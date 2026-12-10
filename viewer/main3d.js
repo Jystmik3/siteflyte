@@ -5,6 +5,7 @@ import CoordinateSystem from '@giro3d/giro3d/core/geographic/CoordinateSystem.js
 import PointCloud from '@giro3d/giro3d/entities/PointCloud.js';
 import COPCSource from '@giro3d/giro3d/sources/COPCSource.js';
 import Tiles3D from '@giro3d/giro3d/entities/Tiles3D.js';
+import { sizeMeshCache } from './meshcache.js';
 import { setLazPerfPath } from '@giro3d/giro3d/sources/las/config.js';
 import { decoderPaths } from './decoders.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
@@ -113,6 +114,8 @@ const sets = flights.map((f, i) => {
     set.mesh.visible = false;
     set.mesh.clippingPlanes = clipFor(i);
     instance.add(set.mesh).then(() => {
+      // After add: Giro3D makes every mesh in the view share one cache.
+      sizeMeshCache(set.mesh.tiles.lruCache);
       set.mesh.object3d.position.set(...f.meshOffset);
       set.mesh.object3d.rotation.x = -Math.PI / 2;
       set.mesh.object3d.updateMatrixWorld(true);

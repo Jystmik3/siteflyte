@@ -224,3 +224,22 @@ export function parseArgs(argv, { values = [], flags = [] }) {
   }
   return { args, opts };
 }
+
+/**
+ * Runs `once` again when it fails in a way that may pass: up to `tries` runs in all, waiting
+ * 2 s, 4 s, 8 s... between them (`wait` does the waiting). `again(error)` says whether a
+ * failure is worth another run; the last failure is thrown.
+ */
+export async function withRetries(
+  once,
+  { tries = 5, again = () => true, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+) {
+  for (let n = 1; ; n++) {
+    try {
+      return await once();
+    } catch (e) {
+      if (n >= tries || !again(e)) throw e;
+      await wait(1000 * 2 ** n);
+    }
+  }
+}

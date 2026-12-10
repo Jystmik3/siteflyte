@@ -47,3 +47,11 @@ export function parseArgs(
   argv: string[],
   spec: { values?: string[]; flags?: string[] },
 ): { args: string[]; opts: Record<string, string | true> };
+export function withRetries<T>(
+  once: () => Promise<T>,
+  opts?: {
+    tries?: number;
+    again?: (error: unknown) => boolean;
+    wait?: (ms: number) => Promise<unknown>;
+  },
+): Promise<T>;

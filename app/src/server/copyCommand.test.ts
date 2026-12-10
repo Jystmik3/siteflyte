@@ -16,6 +16,7 @@ import {
   repoFromRemote,
   setVar,
   stripJsonc,
+  withRetries,
 } from "../../scripts/copy-lib.mjs";
 
 const template = readFileSync(
@@ -190,5 +191,42 @@ describe("reading command output", () => {
     expect(
       repoFromRemote("https://gitlab.com/example/siteflyte.git"),
     ).toBeNull();
+  });
+});
+
+describe("withRetries", () => {
+  const drop = () => {
+    throw new TypeError("fetch failed");
+  };
+
+  it("runs again after a dropped connection, waiting longer each time", async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const result = await withRetries(
+      async () => (++calls < 3 ? drop() : "ok"),
+      { wait: async (ms) => void waits.push(ms) },
+    );
+    expect(result).toBe("ok");
+    expect(calls).toBe(3);
+    expect(waits).toEqual([2000, 4000]);
+  });
+
+  it("gives up after the last try with the last failure", async () => {
+    let calls = 0;
+    await expect(
+      withRetries(async () => (calls++, drop()), { tries: 5, wait: async () => {} }),
+    ).rejects.toThrow("fetch failed");
+    expect(calls).toBe(5);
+  });
+
+  it("doesn't run again when the failure won't pass", async () => {
+    let calls = 0;
+    await expect(
+      withRetries(async () => (calls++, drop()), {
+        again: () => false,
+        wait: async () => {},
+      }),
+    ).rejects.toThrow();
+    expect(calls).toBe(1);
   });
 });

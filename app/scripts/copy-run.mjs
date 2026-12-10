@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { converterAddress, repoFromRemote } from "./copy-lib.mjs";
+import { converterAddress, repoFromRemote, withRetries } from "./copy-lib.mjs";
 
 export const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const repoDir = join(appDir, "..");
@@ -91,16 +91,36 @@ export function github() {
     );
   const base = `https://api.github.com/repos/${repo.owner}/${repo.repo}`;
   const api = async (path, init = {}) => {
-    const res = await fetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "siteflyte-install",
-        ...(init.body ? { "content-type": "application/json" } : {}),
-      },
-    });
+    const send = async () => {
+      const res = await fetch(`${base}${path}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "siteflyte-install",
+          ...(init.body ? { "content-type": "application/json" } : {}),
+        },
+      });
+      if (res.status >= 502 && res.status <= 504) {
+        await res.body?.cancel();
+        throw new Error(`GitHub answered ${res.status}`);
+      }
+      return res;
+    };
+    // A read is asked again when the connection drops or GitHub is briefly unavailable: the
+    // wait for the converter build makes one every 20 s for up to 45 minutes, and one dropped
+    // connection used to end the whole command. A request that changes something (starting
+    // the workflow) is sent once, since a repeat could start it twice.
+    const read = !init.method || init.method === "GET";
+    let res;
+    try {
+      res = await (read ? withRetries(send) : send());
+    } catch (e) {
+      stop(
+        `GitHub couldn't be reached for ${init.method ?? "GET"} ${path}${read ? " after 5 tries" : ""} (${e?.cause?.message ?? e?.message ?? e}). Check the connection, then look at the repository's Actions tab before running this again.`,
+      );
+    }
     if (!res.ok) {
       const body = (await res.text()).slice(0, 300);
       stop(

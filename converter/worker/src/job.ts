@@ -10,7 +10,8 @@ export type JobRequest = {
   site: string;
   dir: string;
   label: string;
-  inputs: { ortho: string; dsm?: string; pointcloud?: string; mesh?: string[] };
+  /** No ortho: a job with only a mesh, which adds the mesh to a flight that is already live. */
+  inputs: { ortho?: string; dsm?: string; pointcloud?: string; mesh?: string[] };
   previousPacks: string[];
 };
 
@@ -48,15 +49,21 @@ export function parseJob(v: unknown): JobRequest | null {
   if (!isStr(o.dir) || !/^\d{8}$/.test(o.dir)) return null;
   if (!isStr(o.label)) return null;
   const inputs = o.inputs as Record<string, unknown> | null;
-  if (!inputs || typeof inputs !== "object" || !isStr(inputs.ortho) || !inputs.ortho)
-    return null;
-  for (const role of ["dsm", "pointcloud"])
+  if (!inputs || typeof inputs !== "object") return null;
+  for (const role of ["ortho", "dsm", "pointcloud"])
     if (inputs[role] !== undefined && !isStr(inputs[role])) return null;
   if (
     inputs.mesh !== undefined &&
     !(Array.isArray(inputs.mesh) && inputs.mesh.every(isStr))
   )
     return null;
+  // Without an orthomosaic, only a mesh by itself is a job.
+  const meshOnly =
+    Array.isArray(inputs.mesh) &&
+    inputs.mesh.length > 0 &&
+    !inputs.dsm &&
+    !inputs.pointcloud;
+  if (!inputs.ortho && !meshOnly) return null;
   if (!Array.isArray(o.previousPacks) || !o.previousPacks.every(isStr))
     return null;
   return v as JobRequest;

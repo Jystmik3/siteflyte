@@ -24,6 +24,18 @@ describe("parseJob", () => {
     expect(parseJob(job)).toEqual(job);
   });
 
+  it("accepts a mesh by itself, and nothing else without an orthomosaic", () => {
+    const mesh = [`${base}mesh/a.obj`, `${base}mesh/offset.xyz`];
+    const only = { ...job, inputs: { mesh } };
+    expect(parseJob(only)).toEqual(only);
+    expect(parseJob({ ...job, inputs: { mesh: [] } })).toBeNull();
+    expect(parseJob({ ...job, inputs: { mesh, dsm: `${base}dsm/dsm.tif` } })).toBeNull();
+    expect(
+      parseJob({ ...job, inputs: { mesh, pointcloud: `${base}pointcloud/c.laz` } }),
+    ).toBeNull();
+    expect(parseJob({ ...job, inputs: { dsm: `${base}dsm/dsm.tif` } })).toBeNull();
+  });
+
   it("refuses what the container would refuse at the door", () => {
     expect(parseJob(null)).toBeNull();
     expect(parseJob({ ...job, jobId: "ABC" })).toBeNull();
@@ -34,6 +46,7 @@ describe("parseJob", () => {
     expect(parseJob({ ...job, dir: "2026-11-17" })).toBeNull();
     expect(parseJob({ ...job, label: 3 })).toBeNull();
     expect(parseJob({ ...job, inputs: {} })).toBeNull();
+    expect(parseJob({ ...job, inputs: { ortho: 3, mesh: [`${base}mesh/a.obj`] } })).toBeNull();
     expect(parseJob({ ...job, previousPacks: "x" })).toBeNull();
   });
 });

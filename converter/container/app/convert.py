@@ -8,6 +8,9 @@
   publish 3D  pack 3d<tag> and flight.json with every layer
   done        raw inputs deleted
 
+A job with only a mesh folder (no orthomosaic) adds or replaces the 3D mesh of a flight that
+is already live: the mesh step, then pack ms<tag> listed first in the flight's flight.json.
+
 Progress goes to sites/<code>/jobs/<jobId>/status.json at every change (JobStatus), and at
 least every HEARTBEAT_S while the job runs: the portal fails a job whose status is 15 min old.
 """
@@ -54,6 +57,8 @@ JSON = "application/json"
 
 STEPS = ("check", "ortho", "dsm", "pointcloud", "mesh", "publish")
 PACK_NAME = re.compile(r"^[a-z0-9]{1,8}$")
+# A pack that holds only a mesh added after the flight went live ("ms" + the pack tag).
+MESH_PACK = re.compile(r"^ms[a-z0-9]{1,6}$")
 FILE_NAME = re.compile(r"^[A-Za-z0-9 _.+()-]{1,200}$")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 LAYER_ORDER = ("ortho", "dsm", "pointcloud", "mesh")
@@ -65,6 +70,9 @@ TOO_MANY_RETRIES = "This upload has been retried too many times. Cancel it and u
 DISPLAY_CHECK = "The elevation colors for this flight may be off: its heights didn't convert as expected."
 OUTSIDE_GRID = "Part of this flight's elevation is outside the site's elevation grid and won't show in color."
 MESH_FAILED = "The 3D mesh couldn't be built; the flight is live without it."
+NO_FLIGHT_FOR_MESH = "There's no flight on this date to add the 3D mesh to. Upload the flight first."
+MESH_ONLY_FAILED = ("The 3D mesh couldn't be built. Check that the folder holds the .obj file, its textures "
+                    "and offset.xyz, then retry.")
 NO_CLOUD_SYSTEM = "The point cloud had no coordinate system, so it was given the site's."
 ROLE_NAMES = {"ortho": "orthomosaic", "dsm": "elevation model (DSM)", "pointcloud": "point cloud"}
 
@@ -123,6 +131,28 @@ def flight_vertical(found):
         raise JobFailed(f"The elevation model and the point cloud have different height systems "
                         f"({names[0]} and {names[1]}). Export them again in one system.")
     return verticals[0]
+
+
+def mesh_only_entry(current, offset, name):
+    """flight.json for a live flight that gets a new mesh pack. The new pack goes first: the
+    portal serves a file from the first pack that has it, and the flight's 3D pack may still
+    hold an older mesh. Mesh packs from earlier mesh-only uploads are dropped from the list."""
+    entry = dict(current)
+    layers = set(current.get("layers") or []) | {"mesh"}
+    entry["layers"] = [l for l in LAYER_ORDER if l in layers]
+    entry["meshOffset"] = offset
+    entry["packs"] = [name] + [p for p in current.get("packs") or [] if not MESH_PACK.match(p)]
+    entry["publishedAt"] = now_iso()
+    return entry
+
+
+def live_flight(gw, prefix):
+    """The flight's flight.json when it is live (it names at least one pack); JobFailed if not."""
+    entry = gw.get_json(f"{prefix}/flight.json")
+    packs = entry.get("packs") if isinstance(entry, dict) else None
+    if not isinstance(packs, list) or not packs or not all(isinstance(p, str) and PACK_NAME.match(p) for p in packs):
+        raise JobFailed(NO_FLIGHT_FOR_MESH)
+    return entry
 
 
 def delete_pack(gw, prefix, name, chunks=None):
@@ -243,7 +273,10 @@ def validate(job):
     if not isinstance(job.get("label", ""), str):
         raise ValueError("bad label")
     inputs = job.get("inputs")
-    if not isinstance(inputs, dict) or not inputs.get("ortho"):
+    if not isinstance(inputs, dict):
+        raise ValueError("no inputs")
+    # No orthomosaic: only a job that brings a mesh and nothing else (it adds the mesh to a live flight).
+    if not inputs.get("ortho") and (not inputs.get("mesh") or inputs.get("dsm") or inputs.get("pointcloud")):
         raise ValueError("no orthomosaic")
     base = f"sites/{job['site']}/jobs/{job['jobId']}/in/"
     for role in ("ortho", "dsm", "pointcloud"):
@@ -276,6 +309,8 @@ def sh(args, log=None, timeout=STEP_TIMEOUT):
 
 def run(job, gw=default_gateway, sleep=time.sleep):
     validate(job)
+    if not job["inputs"].get("ortho"):
+        return run_mesh_only(job, gw, sleep)
     site, dir_, job_id, attempt = job["site"], job["dir"], job["jobId"], job["attempt"]
     prefix = f"sites/{site}/{dir_}"
     tag = pack_tag(job_id, attempt)
@@ -403,6 +438,72 @@ def run(job, gw=default_gateway, sleep=time.sleep):
             message = f"The conversion failed at the {st.current} step. Retry it."
         st.finish("failed", message)
         _clean_up(gw, prefix, state, previous, sleep)
+    finally:
+        st.stop_heartbeat()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
+    """Adds or replaces the 3D mesh of a live flight; its 2D and 3D packs stay as they are."""
+    site, dir_, job_id, attempt = job["site"], job["dir"], job["jobId"], job["attempt"]
+    prefix = f"sites/{site}/{dir_}"
+    name = f"ms{pack_tag(job_id, attempt)}"
+    inputs = job["inputs"]
+    work = os.path.join(WORK, f"{job_id}-{attempt}")
+    src, out, packs_dir = (os.path.join(work, d) for d in ("in", "out", "packs"))
+    st = Status(gw, job)
+    st.start_heartbeat()
+    state = {"uploaded": {}, "flight_2d_at": None}
+
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+        for d in (src, out, packs_dir):
+            os.makedirs(d)
+        for role in ("ortho", "dsm", "pointcloud"):
+            st.data["steps"][role] = "skipped"
+
+        # 1. check: the flight is live, the mesh files arrive
+        st.step("check", "running")
+        if name in live_flight(gw, prefix)["packs"]:
+            raise JobFailed(TOO_MANY_RETRIES)
+        mesh_dir = os.path.join(src, "mesh")
+        for key in inputs["mesh"]:
+            gw.get(key, os.path.join(mesh_dir, key.rsplit("/", 1)[1]))
+        st.step("check", "done")
+
+        # 2. mesh
+        st.step("mesh", "running")
+        mesh_files, offset = mesh(mesh_dir, out, work)
+        shutil.rmtree(mesh_dir, ignore_errors=True)
+        if not mesh_files:
+            raise JobFailed(MESH_ONLY_FAILED)
+        st.step("mesh", "done")
+
+        # 3. publish: the flight as it is now, with the new mesh pack first
+        st.step("publish", "running")
+        index = build_pack(name, mesh_files, packs_dir, site=site, dir=dir_)
+        for _, path in mesh_files:
+            os.remove(path)
+        state["uploaded"][name] = index["chunks"]
+        current = live_flight(gw, prefix)
+        publish(gw, site, dir_, mesh_only_entry(current, offset, name), [(index, packs_dir)], [])
+        del state["uploaded"][name]  # live
+        st.step("publish", "done")
+        st.live(["2d", "3d"])
+        # Mesh packs of earlier mesh-only uploads: named nowhere now.
+        _quietly(retire, gw, prefix, [p for p in current["packs"] if MESH_PACK.match(p)], sleep)
+
+        for key in inputs["mesh"]:
+            _quietly(gw.delete, key)
+        st.finish("done")
+    except Exception as e:
+        if isinstance(e, JobFailed):
+            message = str(e)
+        else:
+            traceback.print_exc()
+            message = f"The conversion failed at the {st.current} step. Retry it."
+        st.finish("failed", message)
+        _clean_up(gw, prefix, state, [], sleep)
     finally:
         st.stop_heartbeat()
         shutil.rmtree(work, ignore_errors=True)

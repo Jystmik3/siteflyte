@@ -23,8 +23,10 @@ export type Classified = {
   ignored: string[];
   missing: Missing[];
   totalBytes: number;
-  /** yyyy-mm-dd from a yyyymmdd file name prefix. */
+  /** yyyy-mm-dd from a yyyymmdd file name prefix (for a mesh alone, its folder's name). */
   date: string | null;
+  /** Only a 3D mesh was picked: it is added to the date's flight, whose other layers stay. */
+  meshOnly: boolean;
   error: string | null;
 };
 
@@ -174,12 +176,18 @@ export function classifyExports(files: PickedFile[]): Classified {
     (r) => !has(r),
   );
   const totalBytes = inputs.reduce((s, i) => s + i.size, 0);
+  // The mesh folder picked by itself ("20261201ES50-obj_mesh"), with nothing else of a flight.
+  const meshOnly = has("mesh") && inputs.every((i) => i.role === "mesh");
+  const meshFolder = meshOnly
+    ? (dirOf(files[inputs[0].source]).split("/").pop() ?? "")
+    : "";
   const date =
     dateOf(inputs.find((i) => i.role === "ortho")?.name ?? "") ??
-    dateOf(inputs[0]?.name ?? "");
+    dateOf(inputs[0]?.name ?? "") ??
+    dateOf(meshFolder);
 
   let error: string | null = null;
-  if (!has("ortho"))
+  if (!has("ortho") && !meshOnly)
     error = "No orthomosaic found (a GeoTIFF with \"ortho\" in its name, such as site-orthomosaic.tif).";
   if (!error)
     for (const r of ["ortho", "dsm", "pointcloud"] as const)
@@ -208,7 +216,7 @@ export function classifyExports(files: PickedFile[]): Classified {
         : formatGB(totalBytes);
     error = `These files add up to ${size}; the limit is 7 GB.`;
   }
-  return { inputs, ignored, missing, totalBytes, date, error };
+  return { inputs, ignored, missing, totalBytes, date, meshOnly, error };
 }
 
 export type ResumePlan =

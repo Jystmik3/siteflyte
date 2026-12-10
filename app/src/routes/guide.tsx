@@ -233,6 +233,12 @@ function Guide() {
               flight, it says so: uploading replaces that flight.
             </li>
             <li>
+              To add or replace only the 3D mesh of a flight that is already
+              there, pick the mesh folder by itself (the folder with the{" "}
+              <code>.obj</code> file and <code>offset.xyz</code>). The
+              orthomosaic, elevation model and point cloud stay as they are.
+            </li>
+            <li>
               Click <UI>Upload and convert</UI>. A progress bar shows how much
               is sent. <UI>Keep the tab open while it uploads.</UI> If the
               connection drops or you close the tab, open the date's page again:

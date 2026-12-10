@@ -97,6 +97,30 @@ describe("classifyExports", () => {
     );
   });
 
+  it("takes the mesh folder by itself, dated by the folder's name", () => {
+    const r = classifyExports(
+      MESH.map(([name, size]) => ({
+        name,
+        size,
+        path: `20261201ES50-obj_mesh/${name}`,
+      })),
+    );
+    expect(r.error).toBeNull();
+    expect(r.meshOnly).toBe(true);
+    expect(r.date).toBe("2026-12-01");
+    expect(r.inputs.every((i) => i.role === "mesh")).toBe(true);
+    expect(r.inputs).toHaveLength(MESH.length);
+    expect(classifyExports(demo).meshOnly).toBe(false);
+  });
+
+  it("a mesh with a DSM but no orthomosaic is not a mesh alone", () => {
+    const r = classifyExports(
+      demo.filter((f) => !f.name.includes("orthomosaic")),
+    );
+    expect(r.meshOnly).toBe(false);
+    expect(r.error).not.toBeNull();
+  });
+
   it("stops at 7 GB", () => {
     // Grow the mesh until the inputs total 7.4 GB.
     const others = classifyExports(demo).totalBytes - 809494574;

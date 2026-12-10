@@ -58,6 +58,35 @@ describe("parseNewJob", () => {
     ).toBe("A flight needs an orthomosaic.");
   });
 
+  it("takes a 3D mesh by itself, to add to a live flight", () => {
+    const job = parseNewJob({ ...DEMO, files: MESH });
+    expect(typeof job).toBe("object");
+    if (typeof job === "string") return;
+    expect(job.meshOnly).toBe(true);
+    expect(job.files).toHaveLength(MESH.length);
+    const whole = parseNewJob(DEMO);
+    expect(typeof whole === "object" && whole.meshOnly).toBe(false);
+  });
+
+  it("a mesh by itself needs its .obj and offset.xyz", () => {
+    expect(
+      parseNewJob({
+        ...DEMO,
+        files: MESH.filter((f) => f.name !== "offset.xyz"),
+      }),
+    ).toBe("The 3D mesh needs its offset.xyz file.");
+    expect(
+      parseNewJob({
+        ...DEMO,
+        files: MESH.filter((f) => f.name !== "mesh.obj"),
+      }),
+    ).toBe("The 3D mesh needs its .obj file.");
+    // A mesh and a DSM without the orthomosaic is still not a flight.
+    expect(
+      parseNewJob({ ...DEMO, files: [DEMO.files[1], ...MESH] }),
+    ).toBe("A flight needs an orthomosaic.");
+  });
+
   it("refuses more than 7 GB", () => {
     const files = [
       { role: "ortho", name: "a-orthomosaic.tiff", size: Math.round(7.4 * GB) },

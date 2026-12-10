@@ -112,12 +112,14 @@ export async function startConversion(
       dir: row.dir,
       label: row.label,
       inputs: {
-        ortho: first("ortho") ?? "",
+        // No orthomosaic: a mesh-only job (flights.ts parseNewJob).
+        ...(first("ortho") ? { ortho: first("ortho") } : {}),
         ...(first("dsm") ? { dsm: first("dsm") } : {}),
         ...(first("pointcloud") ? { pointcloud: first("pointcloud") } : {}),
         ...(mesh.length ? { mesh } : {}),
       },
       // The flight being replaced, or this job's own 2D from an attempt that failed later.
+      // (A mesh-only job reads the flight's packs itself and keeps them.)
       previousPacks: await currentPacks(
         env,
         `sites/${site}/${row.dir}/flight.json`,

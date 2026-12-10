@@ -88,6 +88,13 @@ const MONTHS = [
   "Nov",
   "Dec",
 ];
+/** A job whose files are only a 3D mesh: it adds the mesh to the date's flight. */
+const isMeshOnly = (job: Pick<JobView, "files">) =>
+  job.files.length > 0 && job.files.every((f) => f.role === "mesh");
+/** "flight", or "3D mesh" for a mesh-only job. */
+const jobNoun = (job: Pick<JobView, "files"> | undefined) =>
+  job && isMeshOnly(job) ? "3D mesh" : "flight";
+
 /** "Nov 17" from a yyyymmdd folder name. */
 const shortDate = (dir: string) =>
   `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}`;
@@ -353,6 +360,9 @@ export function FlightsSection({
   const dir = date.replace(/-/g, "");
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(date);
   const existing = dateOk ? flights.find((f) => f.dir === dir) : undefined;
+  const meshOnly = !!picked?.found.meshOnly;
+  // A mesh alone has to land on a flight that is already there.
+  const noFlightForMesh = meshOnly && dateOk && !existing;
 
   async function startNew() {
     if (!picked || picked.found.error || !dateOk) return;
@@ -362,7 +372,7 @@ export function FlightsSection({
       const job = await api<JobView>(`${base}/jobs`, "POST", {
         dir,
         label: label.trim(),
-        replace: !!existing,
+        replace: !!existing && !meshOnly,
         files: picked.found.inputs.map(({ role, name, size }) => ({
           role,
           name,
@@ -426,7 +436,9 @@ export function FlightsSection({
         for the web; clients see the flight when it is done.{" "}
         {only
           ? `Everything uploaded here is filed under ${longDate(only)}. Uploading again replaces this date's flight.`
-          : "Uploading a date that already has a flight replaces it."}
+          : "Uploading a date that already has a flight replaces it."}{" "}
+        To add or replace only the 3D mesh of a flight, pick the mesh folder by
+        itself.
       </Text>
       {error && <p className="text-destructive">{error}</p>}
 
@@ -462,7 +474,7 @@ export function FlightsSection({
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="font-medium">
             {active || activeJob
-              ? `${shortDate((active?.dir ?? activeJob?.dir)!)} flight`
+              ? `${shortDate((active?.dir ?? activeJob?.dir)!)} ${jobNoun(activeJob)}`
               : "Upload"}
             {failed ? " · Stopped" : " · Uploading"}
           </p>
@@ -515,7 +527,7 @@ export function FlightsSection({
           className="space-y-2 rounded-lg border border-border p-3"
         >
           <p className="font-medium">
-            {shortDate(j.dir)} flight · Upload not finished
+            {shortDate(j.dir)} {jobNoun(j)} · Upload not finished
           </p>
           <p className="text-xs text-muted-foreground">
             {j.files.filter((f) => f.done).length} of {j.files.length} files
@@ -608,15 +620,16 @@ export function FlightsSection({
               : "Nothing to upload in that pick"}
           </p>
           <ul className="space-y-0.5 text-xs">
-            {(["ortho", "dsm", "pointcloud"] as const).map((r) => {
-              const f = picked.found.inputs.find((i) => i.role === r);
-              return (
-                <li key={r} className={f ? "" : "text-muted-foreground"}>
-                  {ROLE_NAME[r]}:{" "}
-                  {f ? `${f.name} (${formatSize(f.size)})` : "not found"}
-                </li>
-              );
-            })}
+            {!meshOnly &&
+              (["ortho", "dsm", "pointcloud"] as const).map((r) => {
+                const f = picked.found.inputs.find((i) => i.role === r);
+                return (
+                  <li key={r} className={f ? "" : "text-muted-foreground"}>
+                    {ROLE_NAME[r]}:{" "}
+                    {f ? `${f.name} (${formatSize(f.size)})` : "not found"}
+                  </li>
+                );
+              })}
             <li
               className={
                 picked.found.missing.includes("mesh")
@@ -630,7 +643,13 @@ export function FlightsSection({
                 : `${picked.found.inputs.filter((i) => i.role === "mesh").length} files`}
             </li>
           </ul>
-          {picked.found.missing.length > 0 && !picked.found.error && (
+          {meshOnly && !picked.found.error && (
+            <p className="text-xs text-muted-foreground">
+              Only a 3D mesh was picked. It is added to the flight on its date;
+              the orthomosaic, elevation model and point cloud stay as they are.
+            </p>
+          )}
+          {!meshOnly && picked.found.missing.length > 0 && !picked.found.error && (
             <p className="text-xs text-muted-foreground">
               Without the{" "}
               {picked.found.missing
@@ -677,28 +696,44 @@ export function FlightsSection({
                   />
                 </label>
               )}
-              <label className="space-y-1">
-                <span className="text-xs font-medium">Label (optional)</span>
-                <Input
-                  value={label}
-                  maxLength={80}
-                  placeholder="e.g. After grading"
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </label>
+              {!meshOnly && (
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Label (optional)</span>
+                  <Input
+                    value={label}
+                    maxLength={80}
+                    placeholder="e.g. After grading"
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </label>
+              )}
             </div>
           )}
-          {existing && (
+          {existing && !meshOnly && (
             <p className="text-xs text-muted-foreground">
               {existing.date} already has a flight. Uploading replaces it.
+            </p>
+          )}
+          {existing && meshOnly && !picked.found.error && (
+            <p className="text-xs text-muted-foreground">
+              {existing.layers.includes("mesh")
+                ? `The ${existing.date} flight already has a 3D mesh. This upload replaces it.`
+                : `The 3D mesh is added to the ${existing.date} flight.`}
+            </p>
+          )}
+          {noFlightForMesh && !picked.found.error && (
+            <p className="text-destructive">
+              There&apos;s no flight on that date to add the 3D mesh to. Upload
+              the whole export folder first, or pick the date of the flight
+              this mesh belongs to.
             </p>
           )}
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={!!picked.found.error || !dateOk}
+              disabled={!!picked.found.error || !dateOk || noFlightForMesh}
               onClick={() =>
-                existing ? setConfirmReplace(true) : void startNew()
+                existing && !meshOnly ? setConfirmReplace(true) : void startNew()
               }
             >
               <Upload /> Upload and convert
@@ -781,7 +816,8 @@ function JobCard({
       <p className="flex items-center gap-2 font-medium">
         {job.state === "converting" && <Spinner />}
         <span>
-          {shortDate(job.dir)} flight{job.label ? ` · ${job.label}` : ""} ·{" "}
+          {shortDate(job.dir)} {jobNoun(job)}
+          {job.label ? ` · ${job.label}` : ""} ·{" "}
           <span className={job.state === "failed" ? "text-destructive" : ""}>
             {state}
           </span>

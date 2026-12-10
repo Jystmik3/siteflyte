@@ -11,6 +11,8 @@ import { fromOwnPage, readJson } from "./http";
  *   GET    /data/<code>/flights/jobs                          → { jobs: JobView[] } (unfinished, failed,
  *                                                               and those finished in the last 7 days)
  *   POST   /data/<code>/flights/jobs                          { dir, label, replace, files } → JobView
+ *                                                               (files that are only a 3D mesh: added to
+ *                                                               the date's live flight, see parseNewJob)
  *   GET    /data/<code>/flights/jobs/<id>                     → JobView (reads the converter's status.json)
  *   PUT    /data/<code>/flights/jobs/<id>/files/<i>/parts/<n> one 50 MiB part (the last one the rest)
  *   POST   /data/<code>/flights/jobs/<id>/files/<i>/complete  finishes that file's upload → JobView
@@ -84,7 +86,8 @@ export type JobRequest = {
   site: string;
   dir: string;
   label: string;
-  inputs: { ortho: string; dsm?: string; pointcloud?: string; mesh?: string[] };
+  /** No ortho: a job with only a mesh, which adds the mesh to a flight that is already live. */
+  inputs: { ortho?: string; dsm?: string; pointcloud?: string; mesh?: string[] };
   previousPacks: string[];
 };
 
@@ -92,6 +95,8 @@ export type NewJob = {
   dir: string;
   label: string;
   replace: boolean;
+  /** Only a 3D mesh: it is added to the date's live flight, whose other layers stay. */
+  meshOnly: boolean;
   files: { role: Role; name: string; size: number }[];
 };
 // One entry of flight_jobs.files.
@@ -224,15 +229,22 @@ export function parseNewJob(body: unknown): NewJob | string {
   }
 
   const of = (r: Role) => files.filter((f) => f.role === r);
-  if (of("ortho").length === 0) return "A flight needs an orthomosaic.";
+  const mesh = of("mesh");
+  // A mesh by itself is added to the flight that is already on the date (createJob checks
+  // there is one). Anything else without an orthomosaic isn't a flight.
+  const meshOnly = mesh.length === files.length;
+  if (of("ortho").length === 0 && !meshOnly)
+    return "A flight needs an orthomosaic.";
   for (const r of ["ortho", "dsm", "pointcloud"] as const)
     if (of(r).length > 1) return `A flight has one ${ROLE_NAME[r]}.`;
-  const mesh = of("mesh");
   if (mesh.length > 0) {
     const objs = mesh.filter((f) => /\.obj$/i.test(f.name)).length;
     if (objs === 0) return "The 3D mesh needs its .obj file.";
     if (objs > 1) return "The 3D mesh has more than one .obj file.";
   }
+  // The converter can't place a mesh without it; in a whole flight that only costs the mesh layer.
+  if (meshOnly && !mesh.some((f) => f.name.toLowerCase() === "offset.xyz"))
+    return "The 3D mesh needs its offset.xyz file.";
   const total = files.reduce((s, f) => s + f.size, 0);
   if (total > MAX_FLIGHT_BYTES)
     return `This flight is ${formatGB(total)} GB; the limit is 7 GB.`;
@@ -240,6 +252,7 @@ export function parseNewJob(body: unknown): NewJob | string {
     dir: b.dir,
     label: label.trim(),
     replace: b.replace === true,
+    meshOnly,
     files,
   };
 }
@@ -731,10 +744,16 @@ async function createJob(
   const input = parseNewJob(body);
   if (typeof input === "string") return text(input, 400);
   const code = site.toLowerCase();
-  if (
-    !input.replace &&
-    (await env.files.head(`sites/${code}/${input.dir}/flight.json`))
-  )
+  const live =
+    input.replace && !input.meshOnly
+      ? null
+      : await env.files.head(`sites/${code}/${input.dir}/flight.json`);
+  if (input.meshOnly && !live)
+    return text(
+      `There's no flight on ${formatDir(input.dir)} to add the 3D mesh to. Upload the whole flight first.`,
+      409,
+    );
+  if (!input.meshOnly && !input.replace && live)
     return text(
       `There's already a flight on ${formatDir(input.dir)}. Confirm to replace it.`,
       409,
@@ -764,7 +783,7 @@ async function createJob(
         siteCode: site,
         dir: input.dir,
         label: input.label,
-        replace: input.replace,
+        replace: input.replace && !input.meshOnly,
         files: JSON.stringify(files),
         createdBy: by,
       })

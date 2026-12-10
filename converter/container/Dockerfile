@@ -5,11 +5,14 @@ FROM condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92
 
 # Its own environment: installing into base also upgrades conda itself and broke an earlier build.
 # The same GDAL and PDAL as QGIS 3.44.9 ships, so local and cloud conversions match.
-RUN mamba create -y -n geo -c conda-forge gdal=3.12.3 pdal=2.10.0 python=3.12 && mamba clean -afy
+# untwine builds the web point cloud (COPC) on disk; PDAL's own COPC writer needs every point in
+# memory at once, which a large flight does not fit in.
+RUN mamba create -y -n geo -c conda-forge gdal=3.12.3 pdal=2.10.0 untwine=1.5.1 python=3.12 && mamba clean -afy
 ENV PATH=/opt/conda/envs/geo/bin:$PATH \
     GDAL_DATA=/opt/conda/envs/geo/share/gdal \
     PROJ_DATA=/opt/conda/envs/geo/share/proj \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    SITEFLYTE_IMAGE=1
 
 # Obj2Tiles (a .NET build: needs ICU), the same version as the local conversion tools use.
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip libicu-dev \

@@ -307,6 +307,28 @@ def sh(args, log=None, timeout=STEP_TIMEOUT):
         subprocess.run(args, check=True, timeout=timeout)
 
 
+def copc_command(source, target, temp, a_srs=None):
+    """The untwine call that turns a LAS/LAZ file into one COPC file."""
+    cmd = ["untwine", "-i", source, "-o", target, "--temp_dir", temp]
+    if a_srs:
+        cmd += ["--a_srs", a_srs]
+    return cmd
+
+
+def cloud_to_copc(source, target, temp, a_srs=None):
+    """Builds the web point cloud on disk. PDAL's writers.copc keeps every point in memory: a
+    1.8 GB LAZ file needed more than the container's 12 GB and was killed. untwine sorts the
+    points through temporary files instead, so memory no longer grows with the cloud."""
+    shutil.rmtree(temp, ignore_errors=True)
+    os.makedirs(temp)
+    try:
+        sh(copc_command(source, target, temp, a_srs))
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    if not os.path.exists(target) or os.path.getsize(target) == 0:
+        raise RuntimeError("untwine wrote no point cloud")
+
+
 def run(job, gw=default_gateway, sleep=time.sleep):
     validate(job)
     if not job["inputs"].get("ortho"):
@@ -383,12 +405,11 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         if "pointcloud" in local:
             st.step("pointcloud", "running")
             target = os.path.join(out, "pointcloud.copc.laz")
-            cmd = ["pdal", "translate", local["pointcloud"], target, "--writer", "writers.copc",
-                   "--writers.copc.threads=4"]
+            assign = None
             if not found["pointcloud"].horizontal:
-                cmd.append(f"--writers.copc.a_srs={reply['horizontal']['wkt']}")
+                assign = reply["horizontal"]["wkt"]
                 st.warn(NO_CLOUD_SYSTEM)
-            sh(cmd)
+            cloud_to_copc(local["pointcloud"], target, os.path.join(work, "copc-tmp"), assign)
             os.remove(local["pointcloud"])
             files3d.append(("pointcloud.copc.laz", target))
             layers.append("pointcloud")

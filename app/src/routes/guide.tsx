@@ -183,6 +183,18 @@ function Guide() {
               a bigger set before uploading anything. Leave out the mesh, or
               lower the point cloud density, to fit.
             </li>
+            <li>
+              <UI>Large sites.</UI> What counts is the size of the files, not
+              the acres. A site of 100 acres or more, exported at full
+              resolution, can go past 7 GB. To fit: export the orthomosaic and
+              DSM at a coarser resolution (about 1 in per pixel is plenty for
+              most site work), lower the point cloud density, and upload the
+              mesh by itself afterward (pick the mesh folder alone on the
+              date's page; it has its own 7 GB). If it still does not fit,
+              split the site into areas and add each area as its own site.
+              Flights near the limit have not been tried much: test one before
+              you promise it to a client.
+            </li>
           </ul>
         </Section>
 

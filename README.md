@@ -131,6 +131,25 @@ from your photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy, OpenDrone
 others), which coordinate system and height datum a site needs, and how share links work.
 A flight whose heights are on the wrong datum is refused with a message that says why.
 
+### How big a site can be
+
+What limits a flight is the size of its files, not the acres on the ground:
+
+- **One flight can be up to 7 GB in total** (orthomosaic, elevation model, point cloud and
+  mesh together). A bigger set is refused before anything uploads. A mesh can be uploaded
+  by itself afterward, with its own 7 GB.
+- **A conversion has 60 minutes** and runs in a container with 12 GB of memory and 20 GB
+  of disk. A flight that needs more fails at the step that ran out.
+- The largest flight converted so far was 5.4 GB (a 2.6 GB orthomosaic, a 1.1 GB elevation
+  model and a 1.8 GB `.laz` point cloud); it took about 10 minutes. Nothing near 7 GB has
+  been tried.
+
+A large site (100 acres and up) exported at full resolution can go past 7 GB. To fit one:
+export the orthomosaic and elevation model at a coarser resolution (about 1 in per pixel
+is plenty for most site work), lower the point cloud density, upload the mesh separately,
+or split the site into areas and make each area its own site. Test a large flight before
+you promise it to a client.
+
 ### Updating
 
 ```sh

@@ -30,6 +30,7 @@ import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
 import { PageHeader } from "@/client/components/PageHeader";
 import {
+  closeSite,
   createShare,
   deleteShare,
   getSite,
@@ -171,6 +172,13 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   return (
     <VStack gap={8}>
       {error && <Banner status="error" title={error} />}
+      {data.site.closedAt && (
+        <Banner
+          status="warning"
+          title={`This site was closed on ${localDate(data.site.closedAt)}.`}
+          description="It stays online for your team and for share links, and it is read-only: no flight, photo, video, plan or logo can be added, changed or deleted until an owner reopens it."
+        />
+      )}
 
       <DatesSection code={code} flights={data.flights} />
 
@@ -315,6 +323,34 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
       <OverlaysSection code={code} />
 
       <ClientLogoSection code={code} />
+
+      {data.owner && (
+        <Block
+          title={data.site.closedAt ? "Reopen this site" : "Close this site"}
+          description={
+            data.site.closedAt
+              ? "Reopening lets you add flights, photos, videos and plans again. The site counts as an active site again."
+              : "For a site whose work is finished. It stays online, and every share link keeps working, but nothing can be added or changed. You can reopen it at any time."
+          }
+        >
+          <HStack>
+            <Button
+              label={data.site.closedAt ? "Reopen site" : "Close site"}
+              clickAction={() => {
+                const closed = !data.site.closedAt;
+                if (
+                  closed &&
+                  !window.confirm(
+                    `Close ${data.site.name}? It stays online and read-only until you reopen it.`,
+                  )
+                )
+                  return;
+                void run(() => closeSite({ data: { code, closed } }));
+              }}
+            />
+          </HStack>
+        </Block>
+      )}
     </VStack>
   );
 }

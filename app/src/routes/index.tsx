@@ -115,6 +115,7 @@ function Sites() {
                       </HStack>
                     }
                     description={
+                      (s.closedAt ? "Closed · " : "") +
                       (s.client ? `${s.client} · ` : "") +
                       (s.flights === 0
                         ? "No flights published yet"

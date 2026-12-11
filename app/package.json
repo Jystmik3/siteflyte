@@ -12,6 +12,7 @@
     "deploy:copy": "node scripts/deploy-copy.mjs",
     "copy:new": "node scripts/copy-new.mjs",
     "copy:update": "node scripts/copy-update.mjs",
+    "copy:sites": "node scripts/copy-sites.mjs",
     "account": "node scripts/account.mjs",
     "test": "vitest run",
     "types": "wrangler types --strict-vars false",

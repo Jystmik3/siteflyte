@@ -9,6 +9,7 @@ import { handleMarkups } from "./markups";
 import { handleOverlays } from "./overlays";
 import { handlePanoramas } from "./panoramas";
 import { viewerSettings } from "./settings";
+import { CLOSED_MESSAGE, changesSiteData, closedAtOf } from "./siteClosed";
 import { siteCrsJson } from "./siteCrs";
 
 /*
@@ -83,6 +84,9 @@ export async function handleData(
     if (!access.open) return notFound();
     const manage = access.manage;
     const by = user.email.toLowerCase();
+    // A closed site is read-only: nothing is uploaded, changed or deleted until it is reopened.
+    if (changesSiteData(request.method, parts[2]) && (await closedAtOf(env.DB, code)))
+      return new Response(CLOSED_MESSAGE, { status: 409, headers: { "content-type": "text/plain; charset=utf-8" } });
     // Everyone who can open the site may mark it up.
     if (parts[2] === "markups")
       return handleMarkups(

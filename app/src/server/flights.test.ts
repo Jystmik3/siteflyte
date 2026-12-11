@@ -363,6 +363,7 @@ describe("claimSiteCrs", () => {
     name: "Test",
     client: null,
     ownerPilotId: null,
+    closedAt: null,
     crsCode: null,
     crsName: null,
     crsWkt: null,

@@ -163,6 +163,28 @@ first (on a fork: "Sync fork" on GitHub). Migrations only ever add to the databa
 converter is rebuilt by itself when the update brought changes to `converter/` (or add
 `--converter`); it keeps its key.
 
+### Closing a site, and counting sites
+
+When a site's work is finished, an owner can close it: the site's Manage page, "Close this
+site". A closed site stays online and every share link keeps working, but it is read-only:
+no flight, photo, video, plan or logo can be added, changed or deleted. Markups still work.
+An owner can reopen it at any time.
+
+If you host copies for other people and bill by the site, this counts them:
+
+```sh
+cd app
+pnpm copy:sites acme                   # this month
+pnpm copy:sites --all --month 2026-12  # every copy, one month
+```
+
+A site is active in a month if it existed and was open at any moment of that month, so a
+site closed during the month still counts for it and stops counting the month after.
+`--tz` sets the time zone the months begin and end in (default `America/Denver`), and
+`--price` the dollars per site (default 25). The command only reads the databases.
+Reopening a site forgets that it was closed: it then counts for every month since it was
+added, so run the count for a month before you reopen anything that was closed in it.
+
 ### By hand
 
 `pnpm deploy:copy wrangler.<name>.jsonc` applies migrations, builds and deploys one copy

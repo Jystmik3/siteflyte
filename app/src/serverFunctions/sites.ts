@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { ensureUserMiddleware } from "@/server/middleware";
+import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware";
 import { env } from "cloudflare:workers";
 import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { shareLinks, sites } from "@/db/schema";
 import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights } from "@/server/data";
 import type { AppUser } from "@/server/session";
+import { setSiteClosed } from "@/server/siteClosed";
 import { siteLocation } from "@/server/siteLocation";
 
 const codeInput = z.object({
@@ -43,6 +44,8 @@ export const getSites = createServerFn()
           code: s.code,
           name: s.name,
           client: s.client,
+          // When the owner closed the site; null while it is open.
+          closedAt: s.closedAt,
           flights: flights.length,
           latest: last ? String(last.date) : null,
           latestDir: last ? String(last.dir) : null,
@@ -99,7 +102,9 @@ export const getSite = createServerFn()
     return {
       found: true as const,
       manage,
-      site: { code: site.code, name: site.name, client: site.client },
+      // Only an owner may close or reopen a site.
+      owner: isOwner(user),
+      site: { code: site.code, name: site.name, client: site.client, closedAt: site.closedAt },
       flights: flights.map((f) => ({
         dir: String(f.dir),
         date: String(f.date),
@@ -122,6 +127,17 @@ export const getSite = createServerFn()
             .orderBy(desc(shareLinks.createdAt))
         : [],
     };
+  });
+
+/**
+ * Closes a site (it stays online, read-only) or reopens it. Owners only: whoever runs the copy
+ * for someone else counts open sites.
+ */
+export const closeSite = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(codeInput.extend({ closed: z.boolean() }))
+  .handler(async ({ data }) => {
+    return { closedAt: await setSiteClosed(env.DB, data.code, data.closed) };
   });
 
 /**

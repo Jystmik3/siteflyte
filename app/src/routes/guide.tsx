@@ -195,6 +195,12 @@ function Guide() {
               Flights near the limit have not been tried much: test one before
               you promise it to a client.
             </li>
+            <li>
+              <UI>Finished sites.</UI> When a site&apos;s work is done, an owner
+              can close it at the bottom of its Manage page. A closed site
+              stays online and its share links keep working, but nothing can be
+              added or changed until an owner reopens it. Markups still work.
+            </li>
           </ul>
         </Section>
 

@@ -50,6 +50,9 @@ export const sites = sqliteTable("sites", {
   createdAt: text("created_at")
     .notNull()
     .default(sql`(current_timestamp)`),
+  // When the owner closed the site (UTC, "2026-12-10 23:05:00"); null while it is open.
+  // A closed site stays online and read-only (src/server/siteClosed.ts).
+  closedAt: text("closed_at"),
 });
 
 // No longer read (kept so no data is lost): named client access. Clients use share links.

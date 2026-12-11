@@ -101,6 +101,10 @@ pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --
 7. creates the first owner account for the `--owner` address. Without `--owner` it prints
    the command to run: `pnpm account owner you@example.com --config wrangler.acme.jsonc`.
 
+The converter answers on a public `workers.dev` address on purpose: the app reaches it
+there. It refuses every call that is not signed with `CONVERTER_KEY`. The app itself
+answers only at your own address.
+
 If it stops partway, fix what it names and run the same command again: it carries on from
 the config file. It refuses to build on a database or bucket that already exists unless
 you add `--reuse`.
@@ -295,7 +299,9 @@ no rebuild.
 - **Esri.** Esri basemaps need your own key from your own Esri account, under Esri's
   terms. The key reaches every browser that opens a site, share links included, because
   browsers fetch the map tiles themselves; make it a basemap-only key limited to your
-  copy's address.
+  copy's address (a referrer restriction, set where you create the key), so a copied key
+  cannot spend your Esri credits on anything else. Esri keys last one year at most:
+  make a new one before it runs out, put it in the config file and update the copy.
 - **USGS.** The United States basemaps from The National Map need no key.
 
 ## Working on it locally

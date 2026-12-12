@@ -13,6 +13,8 @@
     "copy:new": "node scripts/copy-new.mjs",
     "copy:update": "node scripts/copy-update.mjs",
     "copy:sites": "node scripts/copy-sites.mjs",
+    "copy:backup": "node scripts/copy-backup.mjs",
+    "copy:restore": "node scripts/copy-restore.mjs",
     "account": "node scripts/account.mjs",
     "test": "vitest run",
     "types": "wrangler types --strict-vars false",

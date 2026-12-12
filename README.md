@@ -234,11 +234,146 @@ issued before this policy was in place.
 
 ### Backups
 
-SiteFlyte does not back up your data yet: there is no copy outside your own Cloudflare
-account. A flight you delete can be restored for 30 days (an owner does it under "Recently
-deleted" on the site's Manage page); after that it is gone, and so is a site you remove.
-Keep the files you uploaded from, and see Cloudflare's own tools for the database (D1 Time Travel
-and `wrangler d1 export`).
+There are two layers. Only the second one protects you if the Cloudflare account, the
+database or the bucket is lost.
+
+1. **The app's own trash.** A flight you delete can be brought back for 30 days (an owner
+   does it under "Recently deleted" on the site's Manage page). After that the daily
+   clean-up removes it for good. Nothing else has a trash: a deleted photo, panorama, plan
+   or markup is gone at once, and so is a removed site. The trash lives in the same
+   Cloudflare account as the copy.
+2. **Off-site backups** with `pnpm copy:backup`, to a folder you choose outside Cloudflare,
+   and `pnpm copy:restore` to bring one back. Nothing backs up by itself: you set up the
+   schedule below, and you run the restore drill once before you rely on it.
+
+#### What a backup holds
+
+```
+<folder>/<name>/d1/<stamp>.sql          the whole database (sites, accounts, share links,
+                                        markups, jobs, the flight trash...), one per run
+<folder>/<name>/r2/current/             a mirror of the copy's file bucket: flight packs,
+                                        photos, panoramas, videos, plans, logos, uploads
+<folder>/<name>/r2/changed/<stamp>/     files that were deleted or replaced in the bucket
+                                        since the run before, moved here instead of lost
+<folder>/<name>/manifest-<stamp>.json   what the run did: counts, sizes, errors, versions
+```
+
+A stamp is the run's start time in UTC, such as `20261212T093000Z`. After each run that
+worked, exports and `changed` folders older than `--keep-days` (default 90) are removed,
+but the 3 newest exports are always kept. So you can go back up to 90 days for the
+database, and for 90 days you can get back any file that was deleted or replaced.
+
+**Not in the backup:** the copy's config file `app/wrangler.<name>.jsonc` (keep a copy of
+it somewhere safe, apart from the backups; it names the database and bucket and holds your
+settings), the secrets set in Cloudflare (`CONVERTER_KEY`, `RESEND_API_KEY`: make new ones
+on a restore), the converter, DNS and the domain, and Cloudflare account settings. With
+`--skip-uploads` the raw flight uploads (`sites/*/jobs/`) are left out too: they are large,
+and the pilot still has the files.
+
+#### Setting it up
+
+1. Install rclone: `winget install Rclone.Rclone` on Windows (or `scoop install rclone`,
+   `choco install rclone`), `brew install rclone` on a Mac, `sudo apt install rclone` on
+   Linux. Check with `rclone version`.
+2. Make an R2 API token for backups. In the Cloudflare dashboard: R2 Object Storage,
+   "Manage API tokens", "Create API token". Permission **Object Read only**, applied to
+   the copy's bucket (`siteflyte-<name>-files`) only, or to every copy's bucket if you
+   back up with `--all`. Note the Access Key ID and Secret Access Key (the secret is shown
+   once) and your account id (on the R2 overview page).
+3. Give them to the command as environment variables, for the user account that runs the
+   backup: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `CLOUDFLARE_ACCOUNT_ID`. On
+   Windows: Settings, System, About, "Advanced system settings", "Environment Variables",
+   under "User variables". The command hands them to rclone through rclone's environment
+   only: they are never on a command line, in a log or in the backup folder.
+4. Wrangler must be signed in for that user too (`pnpm exec wrangler login` in `app/`), or
+   set `CLOUDFLARE_API_TOKEN` to a token with D1 Edit permission.
+5. Pick the folder. It must be somewhere a problem with Cloudflare cannot reach: a second
+   disk, a NAS, or a drive you take off site. Not the same disk as the only copy of
+   anything else, and not another bucket in the same Cloudflare account. A backup holds
+   everything your clients can see, so keep the folder private.
+
+Then try it:
+
+```sh
+cd app
+pnpm copy:backup acme --to D:\SiteFlyte-backups --dry-run    # shows what would run
+pnpm copy:backup acme --to D:\SiteFlyte-backups
+pnpm copy:backup --all --to \\nas\backups\siteflyte          # every copy with a config here
+```
+
+Options: `--keep-days 30` (how long exports and changed files are kept), `--skip-uploads`.
+The first run copies the whole bucket; later runs copy only what changed. The command
+ends with an error code if any step failed (with `--all` it backs up the other copies
+first), and the manifest says which step. While D1 makes the export the database does
+not answer, for a few seconds on a small copy, so pick a quiet hour.
+
+#### Running it every day
+
+Windows (Task Scheduler, every day at 2:30 AM, as the signed-in user):
+
+```
+schtasks /Create /TN "SiteFlyte backup" /SC DAILY /ST 02:30 /TR "cmd /c cd /d C:\path\to\siteflyte\app && pnpm copy:backup --all --to \\nas\backups\siteflyte >> \\nas\backups\siteflyte\backup.log 2>&1"
+```
+
+Linux or Mac (cron; keep the three variables in a file only you can read, `chmod 600`):
+
+```
+30 2 * * * cd /path/to/siteflyte/app && . ~/.siteflyte-backup.env && pnpm copy:backup --all --to /mnt/nas/siteflyte >> /mnt/nas/siteflyte/backup.log 2>&1
+```
+
+Look at the log or the newest `manifest-*.json` now and then: a backup that has quietly
+failed for a month protects nothing.
+
+#### Restoring
+
+`pnpm copy:restore` puts a backup into **another** copy that holds nothing yet. It never
+restores a copy into itself, and it refuses a target whose database has any site or
+whose bucket has any file, so it cannot overwrite live data. To bring back one lost
+flight or file, restore into a spare copy and move what you need by hand; to replace a
+lost copy, restore into a new one and point your address at it.
+
+1. Make the target copy if you do not have one: `pnpm copy:new restore1 --domain
+   restore1.example.com --skip-converter`. It must be on the same code as the backup or
+   newer (`pnpm copy:update restore1`); the restore checks this.
+2. Make a second R2 token with **Object Read & Write**, applied to the target's bucket
+   only, and set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to it in the terminal you
+   restore from (the backup token cannot write).
+3. Run:
+
+```sh
+cd app
+pnpm copy:restore acme --from D:\SiteFlyte-backups --into restore1
+pnpm copy:restore acme --from D:\SiteFlyte-backups --into restore1 --at 20261201T023000Z
+```
+
+It shows the plan (tables and row counts, files and size) and asks you to type the target's
+name (`--yes` skips that). Then it loads the database export, copies `r2/current` into the
+target's bucket, and checks that each table's row count and the bucket's file count and
+size match the backup. `--at` picks an older database export; the files are always the
+newest mirror, and older versions of changed files are in `r2/changed/<stamp>/`.
+
+How the database is loaded: the export holds the source's schema and its rows. The target
+already has the schema from its own migrations, so the restore leaves out the schema and
+the source's migration record, empties every table first (this removes the target's own
+first owner: afterwards you sign in with an account from the backup), and then inserts the
+rows. Cloudflare runs the file as one piece: if it fails, the database is left as it was.
+
+The restored copy holds live client data and working share links. When you are done with
+it, empty it or remove it (see "Removing a copy").
+
+#### The restore drill: do this once before you rely on it
+
+1. Run a backup of a real copy and check its manifest says `"ok": true`.
+2. Make a spare copy (step 1 above), or empty one you used for this before. To empty one:
+   remove the copy and make it again, or delete its sites with
+   `pnpm exec wrangler d1 execute DB --remote -c wrangler.restore1.jsonc --command "DELETE FROM sites"`
+   and empty its bucket in the Cloudflare dashboard.
+3. Restore into it and read the end of the output: it must say "Restored." with no problems.
+4. Open its address, sign in with an account from the backup, and check by eye: a few
+   sites, their flights in the viewer, photos, panoramas, plans, markups, and a share link.
+5. Empty or remove the spare copy.
+
+Do the drill again after a big change to SiteFlyte or to where the backups go.
 
 ## Accounts and sign-in
 

@@ -134,6 +134,13 @@
       "when": 1797094582489,
       "tag": "0018_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797094919811,
+      "tag": "0019_item_trash",
+      "breakpoints": true
     }
   ]
 }

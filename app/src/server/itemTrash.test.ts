@@ -1,0 +1,258 @@
+// Deleting a photo, video, plan or markup hides it everywhere and keeps it for 30 days, so an
+// owner can restore it; after that the daily sweep removes it for good.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { listDeletedItems, purgeDeletedItems, restoreItem } from "./itemTrash";
+import { handleMarkups, type MarkupAccess } from "./markups";
+import { handleOverlays } from "./overlays";
+import { handlePanoramas } from "./panoramas";
+import { setSiteClosed } from "./siteClosed";
+import { runSweep } from "./sweep";
+import { flightsHarness } from "./testFlights";
+
+const OWN = { origin: "https://portal.test", "sec-fetch-site": "same-origin" };
+type Harness = Awaited<ReturnType<typeof flightsHarness>>;
+let h: Harness;
+
+const STAFF = { code: "demo", admin: true, by: "pilot@example.com" };
+const LINK = { code: "demo", admin: false, by: "GC superintendent" };
+const STAFF_MARKUPS: MarkupAccess = { code: "demo", canEdit: true, by: "pilot@example.com", owner: "u:1", manage: true };
+const EDIT_LINK: MarkupAccess = { code: "demo", canEdit: true, by: "GC superintendent", owner: "s:link1", manage: false };
+const VIEW_LINK: MarkupAccess = { code: "demo", canEdit: false, by: "Subs", owner: "s:link2", manage: false };
+
+function request(kind: string, method: string, path: string, body?: unknown, type = "image/jpeg") {
+  const bytes = body instanceof Uint8Array;
+  return new Request(`https://portal.test/data/demo/${kind}/${path}`, {
+    method,
+    headers: {
+      ...OWN,
+      ...(body === undefined
+        ? {}
+        : bytes
+          ? { "content-type": type, "content-length": String(body.byteLength) }
+          : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : bytes ? (body as BodyInit) : JSON.stringify(body),
+  });
+}
+const rest = (path: string) => (path ? path.split("/") : []);
+const media = (method: string, path: string, body?: unknown, access = STAFF) =>
+  handlePanoramas(request("panoramas", method, path, body), h.env, access, rest(path));
+const plans = (method: string, path: string, body?: unknown, access = STAFF, type = "application/octet-stream") =>
+  handleOverlays(request("overlays", method, path, body, type), h.env, access, rest(path));
+const markups = (method: string, path: string, body?: unknown, access = STAFF_MARKUPS) =>
+  handleMarkups(request("markups", method, path, body), h.env, access, rest(path));
+
+const bytes = (n: number) => new Uint8Array(n).fill(1);
+const sql = (q: string, ...args: (string | number | null)[]) => h.db.prepare(q).bind(...args).run();
+const ids = async (res: Response | Promise<Response>, key: string) =>
+  ((await (await res).json()) as Record<string, { id: string }[]>)[key].map((r) => r.id);
+
+async function photo(ready = true) {
+  const made = await media("POST", "", { kind: "photo", flightDir: "20261117", lat: 40, lon: -100, width: 4000, height: 3000, name: "North gate" });
+  const { id } = (await made.json()) as { id: string };
+  for (const f of ["thumb.jpg", "phone.jpg", "full.jpg", "original.jpg"]) await media("PUT", `${id}/${f}`, bytes(8));
+  if (ready) expect((await media("POST", `${id}/ready`)).status).toBe(200);
+  return id;
+}
+
+async function plan(ready = true) {
+  const pyramid = { tile: 512, format: "webp", levels: [{ w: 400, h: 300, cols: 1, rows: 1 }], tiles: [[0, 10]] };
+  const made = await plans("POST", "", { name: "Grading", width: 400, height: 300, tiles: pyramid });
+  const { id } = (await made.json()) as { id: string };
+  await plans("PUT", `${id}/tiles.bin`, bytes(10));
+  await plans("PUT", `${id}/original`, bytes(5), STAFF, "application/pdf");
+  if (ready) {
+    expect((await plans("POST", `${id}/ready`)).status).toBe(200);
+    expect((await plans("PATCH", id, { transform: { lon: -100, lat: 40, mpp: 0.1, rotation: 0 } })).status).toBe(200);
+  }
+  return id;
+}
+
+async function markup(access = STAFF_MARKUPS, name = "") {
+  const made = await markups(
+    "POST",
+    "",
+    { kind: "Distance", label: "120 ft", detail: "", name, geometry: { type: "LineString", coordinates: [[-100, 40], [-100.001, 40]] } },
+    access,
+  );
+  expect(made.status).toBe(201);
+  return (await made.json()) as { id: string; n: number };
+}
+
+beforeEach(async () => {
+  h = await flightsHarness();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+});
+
+describe("deleting a photo", () => {
+  it("hides it from staff, share links and its own files, and keeps the files", async () => {
+    const id = await photo();
+    const keep = await photo();
+    expect((await media("DELETE", id)).status).toBe(200);
+
+    expect(await ids(media("GET", ""), "panoramas")).toEqual([keep]);
+    expect(await ids(media("GET", "", undefined, LINK), "panoramas")).toEqual([keep]);
+    for (const access of [STAFF, LINK]) {
+      expect((await media("GET", `${id}/phone.jpg`, undefined, access)).status).toBe(404);
+      expect((await media("GET", `${id}/thumb.jpg`, undefined, access)).status).toBe(404);
+    }
+    expect((await media("GET", `${id}/original.jpg`)).status).toBe(404);
+    expect((await media("PATCH", id, { name: "x" })).status).toBe(404);
+    expect((await media("DELETE", id)).status).toBe(404);
+    // Nothing left the bucket.
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toHaveLength(4);
+    expect(await listDeletedItems(h.db, "demo")).toMatchObject([
+      { source: "media", id, what: "Photo", name: "North gate", deletedBy: "pilot@example.com", daysLeft: 30 },
+    ]);
+  });
+
+  it("comes back as it was when restored", async () => {
+    const id = await photo();
+    await media("DELETE", id);
+    await restoreItem(h.db, "media", "demo", id);
+    expect(await ids(media("GET", "", undefined, LINK), "panoramas")).toEqual([id]);
+    expect((await media("GET", `${id}/phone.jpg`, undefined, LINK)).status).toBe(200);
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
+    await expect(restoreItem(h.db, "media", "demo", id)).rejects.toThrow("no longer in Recently deleted");
+  });
+
+  it("removes an upload that never finished at once, as before", async () => {
+    const id = await photo(false);
+    expect((await media("DELETE", id)).status).toBe(200);
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toEqual([]);
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
+    expect((await h.db.prepare(`SELECT count(*) AS n FROM panoramas`).first<{ n: number }>())?.n).toBe(0);
+  });
+
+  it("can't be restored on a closed site, or into another site", async () => {
+    const id = await photo();
+    await media("DELETE", id);
+    await expect(restoreItem(h.db, "media", "nope", id)).rejects.toThrow("no longer in Recently deleted");
+    await setSiteClosed(h.db, "demo", true);
+    await expect(restoreItem(h.db, "media", "demo", id)).rejects.toThrow("This site is closed");
+    await setSiteClosed(h.db, "demo", false);
+    await restoreItem(h.db, "media", "demo", id);
+    expect(await ids(media("GET", ""), "panoramas")).toEqual([id]);
+  });
+
+  it("does not count toward the site's limit while deleted, and can't be restored past it", async () => {
+    const id = await photo();
+    await media("DELETE", id);
+    const filler = `INSERT INTO panoramas (id, site_code, flight_dir, lat, lon, width, height, ready, created_by)
+      SELECT 'f' || value, 'DEMO', '20261117', 1, 1, 10, 5, 1, 't' FROM json_each(?)`;
+    await sql(filler, JSON.stringify(Array.from({ length: 999 }, (_, i) => i)));
+    // 999 live: one more fits, though 1000 rows exist.
+    const extra = await photo();
+    await expect(restoreItem(h.db, "media", "demo", id)).rejects.toThrow("already holds 1000");
+    await media("DELETE", extra);
+    await restoreItem(h.db, "media", "demo", id);
+  });
+});
+
+describe("deleting a plan", () => {
+  it("hides it and its tiles from everyone until it is restored", async () => {
+    const id = await plan();
+    expect(await ids(plans("GET", "", undefined, LINK), "overlays")).toEqual([id]);
+    expect((await plans("DELETE", id)).status).toBe(200);
+    expect(await ids(plans("GET", ""), "overlays")).toEqual([]);
+    expect(await ids(plans("GET", "", undefined, LINK), "overlays")).toEqual([]);
+    expect((await plans("GET", `${id}/tiles/0_0_0`, undefined, LINK)).status).toBe(404);
+    expect((await plans("GET", `${id}/original`)).status).toBe(404);
+    expect(h.r2.keys(`sites/demo/overlays/${id}/`)).toHaveLength(2);
+    expect(await listDeletedItems(h.db, "demo")).toMatchObject([{ source: "plan", id, what: "Plan", name: "Grading" }]);
+
+    await restoreItem(h.db, "plan", "demo", id);
+    expect(await ids(plans("GET", "", undefined, LINK), "overlays")).toEqual([id]);
+    expect((await plans("GET", `${id}/tiles/0_0_0`, undefined, LINK)).status).toBe(200);
+  });
+
+  it("removes one whose upload never finished at once", async () => {
+    const id = await plan(false);
+    await plans("DELETE", id);
+    expect(h.r2.keys(`sites/demo/overlays/${id}/`)).toEqual([]);
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
+  });
+});
+
+describe("deleting a markup", () => {
+  it("hides it from everyone; an owner can restore one deleted through a share link", async () => {
+    const mine = await markup(EDIT_LINK, "Stockpile edge");
+    const other = await markup();
+    expect((await markups("DELETE", mine.id, undefined, EDIT_LINK)).status).toBe(200);
+    for (const access of [STAFF_MARKUPS, EDIT_LINK, VIEW_LINK])
+      expect(await ids(markups("GET", "", undefined, access), "markups")).toEqual([other.id]);
+    expect((await markups("PATCH", mine.id, { name: "x" })).status).toBe(404);
+    // Deleting it again is still fine (another tab), and adds nothing.
+    expect((await markups("DELETE", mine.id, undefined, EDIT_LINK)).status).toBe(200);
+    expect(await listDeletedItems(h.db, "demo")).toMatchObject([
+      { source: "markup", id: mine.id, what: "Markup 1 (Distance)", name: "Stockpile edge", deletedBy: "GC superintendent" },
+    ]);
+
+    await restoreItem(h.db, "markup", "demo", mine.id);
+    expect(await ids(markups("GET", "", undefined, VIEW_LINK), "markups")).toEqual([mine.id, other.id]);
+  });
+
+  it("still refuses a link that may not change it", async () => {
+    const staffs = await markup();
+    expect((await markups("DELETE", staffs.id, undefined, EDIT_LINK)).status).toBe(403);
+    expect((await markups("DELETE", staffs.id, undefined, VIEW_LINK)).status).toBe(403);
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
+  });
+
+  it("keeps a deleted markup's number, so a restored one never shares it", async () => {
+    const first = await markup();
+    const second = await markup();
+    await markups("DELETE", second.id);
+    const third = await markup();
+    expect([first.n, second.n, third.n]).toEqual([1, 2, 3]);
+    await restoreItem(h.db, "markup", "demo", second.id);
+    const all = (await (await markups("GET", "")).json()) as { markups: { n: number }[] };
+    expect(all.markups.map((m) => m.n)).toEqual([1, 2, 3]);
+  });
+
+  it("can be restored on a closed site, where markups still work", async () => {
+    const m = await markup();
+    await markups("DELETE", m.id);
+    await setSiteClosed(h.db, "demo", true);
+    await restoreItem(h.db, "markup", "demo", m.id);
+    expect(await ids(markups("GET", ""), "markups")).toEqual([m.id]);
+  });
+});
+
+describe("after 30 days", () => {
+  it("the sweep removes the rows and files of items deleted that long ago, and no others", async () => {
+    const oldPhoto = await photo();
+    const newPhoto = await photo();
+    const livePhoto = await photo();
+    const oldPlan = await plan();
+    const oldMarkup = await markup();
+    const newMarkup = await markup();
+    for (const id of [oldPhoto, newPhoto]) await media("DELETE", id);
+    await plans("DELETE", oldPlan);
+    for (const m of [oldMarkup, newMarkup]) await markups("DELETE", m.id);
+    const longAgo = `datetime('now', '-31 days')`;
+    await sql(`UPDATE panoramas SET deleted_at = ${longAgo} WHERE id = ?`, oldPhoto);
+    await sql(`UPDATE overlays SET deleted_at = ${longAgo} WHERE id = ?`, oldPlan);
+    await sql(`UPDATE markups SET deleted_at = ${longAgo} WHERE id = ?`, oldMarkup.id);
+    expect((await listDeletedItems(h.db, "demo")).find((i) => i.id === oldPhoto)?.daysLeft).toBe(0);
+
+    const summary = await runSweep(h.env);
+    expect(summary.items).toEqual({ panoramas: 1, overlays: 1, markups: 1, objects: 6 });
+    expect(h.r2.keys(`sites/demo/panos/${oldPhoto}/`)).toEqual([]);
+    expect(h.r2.keys(`sites/demo/overlays/${oldPlan}/`)).toEqual([]);
+    expect(h.r2.keys(`sites/demo/panos/${newPhoto}/`)).toHaveLength(4);
+    expect(h.r2.keys(`sites/demo/panos/${livePhoto}/`)).toHaveLength(4);
+    expect((await listDeletedItems(h.db, "demo")).map((i) => i.id).sort()).toEqual([newPhoto, newMarkup.id].sort());
+    await expect(restoreItem(h.db, "media", "demo", oldPhoto)).rejects.toThrow("no longer in Recently deleted");
+    // Twice is harmless.
+    expect((await runSweep(h.env)).items).toEqual({ panoramas: 0, overlays: 0, markups: 0, objects: 0 });
+  });
+
+  it("handles a capped number per run", async () => {
+    const made = [await markup(), await markup(), await markup()];
+    for (const m of made) await markups("DELETE", m.id);
+    await sql(`UPDATE markups SET deleted_at = datetime('now', '-31 days')`);
+    expect((await purgeDeletedItems(h.env, new Date(), 2)).markups).toBe(2);
+    expect((await purgeDeletedItems(h.env, new Date(), 2)).markups).toBe(1);
+  });
+});

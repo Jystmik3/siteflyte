@@ -226,8 +226,8 @@ and is kept out of search engines and caches, and that a flight file is refused 
 session. It only reads, and exits non-zero with a list of what failed. Run it on a staging
 copy after an update, before updating the copies your clients use.
 
-Once a day the app cleans up after itself (flights deleted more than 30 days ago, abandoned
-uploads, files nothing uses any more). A Cron Trigger starts that, and it is set in each
+Once a day the app cleans up after itself (flights, photos, videos, plans and markups
+deleted more than 30 days ago, abandoned uploads, files nothing uses any more). A Cron Trigger starts that, and it is set in each
 copy's own config file, which an update does not change. Add this block once to every
 `app/wrangler.<name>.jsonc` made before 12 December 2026, next to `"vars"`, then update:
 
@@ -323,11 +323,11 @@ issued before this policy was in place.
 There are two layers. Only the second one protects you if the Cloudflare account, the
 database or the bucket is lost.
 
-1. **The app's own trash.** A flight you delete can be brought back for 30 days (an owner
-   does it under "Recently deleted" on the site's Manage page). After that the daily
-   clean-up removes it for good. Nothing else has a trash: a deleted photo, panorama, plan
-   or markup is gone at once, and so is a removed site. The trash lives in the same
-   Cloudflare account as the copy.
+1. **The app's own trash.** A flight, photo, panorama, video, plan or markup you delete
+   can be brought back for 30 days (an owner does it under "Recently deleted" on the
+   site's Manage page). That includes a markup deleted by someone using a "Can mark up"
+   share link. After 30 days the daily clean-up removes it for good. A removed site has no
+   trash: it is gone at once. The trash lives in the same Cloudflare account as the copy.
 2. **Off-site backups** with `pnpm copy:backup`, to a folder you choose outside Cloudflare,
    and `pnpm copy:restore` to bring one back. Nothing backs up by itself: you set up the
    schedule below, and you run the restore drill once before you rely on it.

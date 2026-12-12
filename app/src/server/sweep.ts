@@ -2,6 +2,7 @@ import { and, asc, eq, gte, isNull, lt, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { jobPrefix, refreshView, removeJob } from "./flights";
+import { purgeDeletedItems } from "./itemTrash";
 import { abortUpload } from "./panoramas";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
@@ -21,7 +22,9 @@ import { refreshUsage } from "./usage";
  *   6 media         removes photos, panoramas, videos and plans whose upload never finished,
  *                   and aborts the video uploads they left open
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
- *   8 usage         recounts what a few sites store, oldest count first, for the owner's
+ *   8 items         removes photos, panoramas, videos, plans and markups deleted over 30 days
+ *                   ago (src/server/itemTrash.ts)
+ *   9 usage         recounts what a few sites store, oldest count first, for the owner's
  *                   Usage panel (src/server/usage.ts)
  *
  * Every job handles a capped number of rows and objects per run and carries on the next day,
@@ -49,6 +52,7 @@ export const CAPS = {
   packObjects: 2000,
   media: 25,
   systems: 20,
+  items: 25,
   usageSites: 20,
   usageObjects: 100_000,
 };
@@ -68,6 +72,7 @@ export async function runSweep(env: Env, now = new Date()): Promise<SweepSummary
     ["packs", () => removeOrphanPacks(env, now)],
     ["media", () => removeUnfinishedMedia(env, now)],
     ["systems", () => settleCrsClaims(env)],
+    ["items", () => purgeDeletedItems(env, now, CAPS.items)],
     ["usage", () => refreshUsage(env.DB, env.files, { sites: CAPS.usageSites, objects: CAPS.usageObjects }, now)],
   ];
   const summary: SweepSummary = {};

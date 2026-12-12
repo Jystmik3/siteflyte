@@ -9,6 +9,7 @@ import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights, shareExpiry } from "@/server/data";
 import type { AppUser } from "@/server/session";
 import { dbTime, setSiteClosed } from "@/server/siteClosed";
+import { listDeletedItems, restoreItem } from "@/server/itemTrash";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
 import { canResetCrs, resetSiteCrs } from "@/server/siteCrs";
 import { siteLocation } from "@/server/siteLocation";
@@ -131,6 +132,8 @@ export const getSite = createServerFn()
         : null,
       // Deleted flights that can still be restored (owners restore; staff see the list).
       trash: manage ? await listTrash(db, code) : [],
+      // Deleted photos, videos, plans and markups, restorable the same way.
+      deletedItems: manage ? await listDeletedItems(env.DB, code) : [],
       shares: manage
         ? await db
             .select({
@@ -189,6 +192,18 @@ export const purgeDeletedFlight = createServerFn({ method: "POST" })
   .validator(trashInput)
   .handler(async ({ data }) => {
     await purgeFlightNow(env, db, data.code, data.id);
+    return { ok: true };
+  });
+
+/**
+ * Puts a deleted photo, panorama, video, plan or markup back (src/server/itemTrash.ts).
+ * Owners only.
+ */
+export const restoreDeletedItem = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(trashInput.extend({ source: z.enum(["media", "plan", "markup"]) }))
+  .handler(async ({ data }) => {
+    await restoreItem(env.DB, data.source, data.code, data.id);
     return { ok: true };
   });
 

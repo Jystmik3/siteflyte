@@ -1,7 +1,8 @@
-import { and, asc, count, eq, max } from "drizzle-orm";
+import { and, asc, count, eq, isNull, max, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { fromOwnPage, readJson } from "./http";
+import { softDelete } from "./itemTrash";
 
 /*
  * A site's saved markups, shared by everyone who can open the site.
@@ -10,7 +11,9 @@ import { fromOwnPage, readJson } from "./http";
  *   POST   <base>/markups        editors only: one new markup, numbered here
  *   PATCH  <base>/markups/<id>   editors only: { name?, description?, color?, opacity? },
  *                                and/or a new shape: { geometry, label, detail } together
- *   DELETE <base>/markups/<id>   editors only
+ *   DELETE <base>/markups/<id>   editors only. The markup is hidden from everyone, and an owner
+ *                                can restore it for 30 days (src/server/itemTrash.ts), whoever
+ *                                deleted it, a share link included.
  *
  * <base> is /data/<code> (signed-in members and admins: editors) or
  * /s/<token>/data (share links: editors only when the link's mode is "edit").
@@ -77,7 +80,7 @@ export async function handleMarkups(
         createdAt: schema.markups.createdAt,
       })
       .from(schema.markups)
-      .where(eq(schema.markups.siteCode, site))
+      .where(and(eq(schema.markups.siteCode, site), isNull(schema.markups.deletedAt)))
       .orderBy(asc(schema.markups.n));
     // Someone with only a share link doesn't see signed-in people's email addresses (audit C-01).
     const viaShareLink = access.owner.startsWith("s:");
@@ -107,7 +110,7 @@ export async function handleMarkups(
     const [target] = await db
       .select({ kind: schema.markups.kind, owner: schema.markups.owner })
       .from(schema.markups)
-      .where(and(eq(schema.markups.id, id), eq(schema.markups.siteCode, site)));
+      .where(and(eq(schema.markups.id, id), eq(schema.markups.siteCode, site), isNull(schema.markups.deletedAt)));
     // Deleting one that's already gone succeeds, as before (another tab or person removed it).
     if (!target) return request.method === "DELETE" ? json({ ok: true }) : text("Not found", 404);
     if (!mayChange(access, target.owner)) return text(NOT_YOURS, 403);
@@ -129,7 +132,7 @@ export async function handleMarkups(
       const updated = await db
         .update(schema.markups)
         .set(fields)
-        .where(and(eq(schema.markups.id, id), eq(schema.markups.siteCode, site)))
+        .where(and(eq(schema.markups.id, id), eq(schema.markups.siteCode, site), isNull(schema.markups.deletedAt)))
         .returning({
           id: schema.markups.id,
           name: schema.markups.name,
@@ -144,9 +147,7 @@ export async function handleMarkups(
       const [u] = updated;
       return json({ ...u, geometry: JSON.parse(u.geometry) });
     }
-    await db
-      .delete(schema.markups)
-      .where(and(eq(schema.markups.id, id), eq(schema.markups.siteCode, site)));
+    await softDelete(env.DB, "markup", site, id, access.by);
     return json({ ok: true });
   }
 
@@ -158,7 +159,9 @@ export async function handleMarkups(
   if (!input || !extra) return text("Not a valid markup", 400);
 
   const [stats] = await db
-    .select({ count: count(), top: max(schema.markups.n) })
+    // Deleted markups don't count toward the limit, but they keep their numbers: one that is
+    // restored must not share its number with a newer one.
+    .select({ count: count(sql`CASE WHEN ${schema.markups.deletedAt} IS NULL THEN 1 END`), top: max(schema.markups.n) })
     .from(schema.markups)
     .where(eq(schema.markups.siteCode, site));
   const top = stats?.top ?? 0;

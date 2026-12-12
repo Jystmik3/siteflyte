@@ -293,6 +293,12 @@ function Guide() {
             <UI>Delete permanently</UI>; after 30 days it is removed for good.
             Until then no new flight can be uploaded for that date.
           </p>
+          <p>
+            A photo, panorama, video, plan or markup you delete works the same
+            way: it disappears for everyone at once, and for 30 days an owner
+            can <UI>Restore</UI> it under <UI>Recently deleted</UI>. That
+            includes a markup deleted by someone with a "Can mark up" link.
+          </p>
         </Section>
 
         <Section>

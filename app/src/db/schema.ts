@@ -143,6 +143,11 @@ export const markups = sqliteTable(
     createdAt: text("created_at")
       .notNull()
       .default(sql`(current_timestamp)`),
+    // Set when it is deleted: from then on it is hidden everywhere, an owner can restore it
+    // for 30 days, and after that the daily sweep removes it (src/server/itemTrash.ts).
+    // Null while it is live. `deletedAt` is UTC in the database's own form.
+    deletedAt: text("deleted_at"),
+    deletedBy: text("deleted_by"),
   },
   (t) => [index("markups_site_code").on(t.siteCode)],
 );
@@ -194,6 +199,11 @@ export const panoramas = sqliteTable(
     createdAt: text("created_at")
       .notNull()
       .default(sql`(current_timestamp)`),
+    // Set when it is deleted: from then on it is hidden everywhere, an owner can restore it
+    // for 30 days, and after that the daily sweep removes it (src/server/itemTrash.ts).
+    // Null while it is live. `deletedAt` is UTC in the database's own form.
+    deletedAt: text("deleted_at"),
+    deletedBy: text("deleted_by"),
   },
   (t) => [index("panoramas_site_code").on(t.siteCode)],
 );
@@ -221,6 +231,11 @@ export const overlays = sqliteTable(
     createdAt: text("created_at")
       .notNull()
       .default(sql`(current_timestamp)`),
+    // Set when it is deleted: from then on it is hidden everywhere, an owner can restore it
+    // for 30 days, and after that the daily sweep removes it (src/server/itemTrash.ts).
+    // Null while it is live. `deletedAt` is UTC in the database's own form.
+    deletedAt: text("deleted_at"),
+    deletedBy: text("deleted_by"),
   },
   (t) => [index("overlays_site_code").on(t.siteCode)],
 );

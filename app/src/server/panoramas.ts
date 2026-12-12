@@ -1,7 +1,8 @@
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { fromOwnPage, readJson } from "./http";
+import { softDelete } from "./itemTrash";
 
 /*
  * A site's drone photos, 360° panoramas and videos (`kind` "photo", "pano" or "video"; one
@@ -23,7 +24,9 @@ import { fromOwnPage, readJson } from "./http";
  *          (Cloudflare refuses requests over 100 MB, so videos go up to R2 in pieces.)
  *   POST   /data/<code>/panoramas/<id>/ready        admins: shows it, once every file is there
  *   PATCH  /data/<code>/panoramas/<id>              admins: { name?, description?, flightDir? }
- *   DELETE /data/<code>/panoramas/<id>              admins: the row and its files
+ *   DELETE /data/<code>/panoramas/<id>              admins: hides it everywhere; an owner can restore it for
+ *                                                   30 days (src/server/itemTrash.ts). One whose upload
+ *                                                   never finished is removed at once, row and files.
  *
  * Files are served to be kept by the browser for a year ("immutable"), so the bytes behind an
  * address must never change. Once an item is ready, every write to its files is refused (409):
@@ -140,9 +143,12 @@ export async function handlePanoramas(
         .select(columns)
         .from(schema.panoramas)
         .where(
-          access.admin
-            ? eq(schema.panoramas.siteCode, site)
-            : and(eq(schema.panoramas.siteCode, site), eq(schema.panoramas.ready, true)),
+          and(
+            eq(schema.panoramas.siteCode, site),
+            // Deleted ones are hidden from everyone (src/server/itemTrash.ts).
+            isNull(schema.panoramas.deletedAt),
+            access.admin ? undefined : eq(schema.panoramas.ready, true),
+          ),
         )
         .orderBy(asc(schema.panoramas.takenAt));
       // Who uploaded each one is for staff only.
@@ -205,7 +211,7 @@ export async function handlePanoramas(
     const [stats] = await db
       .select({ n: count() })
       .from(schema.panoramas)
-      .where(eq(schema.panoramas.siteCode, site));
+      .where(and(eq(schema.panoramas.siteCode, site), isNull(schema.panoramas.deletedAt)));
     if ((stats?.n ?? 0) >= MAX_PER_SITE)
       return text(`A site holds at most ${MAX_PER_SITE} photos, panoramas and videos.`, 409);
     const row = { id: crypto.randomUUID(), siteCode: site, ...input, ready: false, createdBy: access.by };
@@ -272,6 +278,11 @@ export async function handlePanoramas(
   }
 
   if (method === "DELETE" && rest.length === 1) {
+    // One that was showing is kept for 30 days, hidden, so an owner can restore it.
+    if (row.ready) {
+      await softDelete(env.DB, "media", site, id, access.by);
+      return json({ ok: true });
+    }
     // The page deletes the item when an upload fails or is given up: its open video upload goes too.
     await abortUpload(env, key(site, id, "video.mp4"), row.uploadId);
     await env.files.delete((Object.keys(FILES) as FileName[]).map((f) => key(site, id, f)));
@@ -285,8 +296,9 @@ export async function handlePanoramas(
 }
 
 function findRow(db: ReturnType<typeof drizzle<typeof schema>>, site: string, id: string) {
+  // A deleted one is not found: its files and every change to it answer 404.
   return db.query.panoramas.findFirst({
-    where: and(eq(schema.panoramas.id, id), eq(schema.panoramas.siteCode, site)),
+    where: and(eq(schema.panoramas.id, id), eq(schema.panoramas.siteCode, site), isNull(schema.panoramas.deletedAt)),
   });
 }
 

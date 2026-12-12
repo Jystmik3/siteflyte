@@ -251,7 +251,7 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
 
   async function remove(p: Panorama) {
     const what = { photo: "this photo", video: "this video", pano: "this panorama" }[p.kind];
-    if (!confirm(`Delete ${p.name || what}? It's removed for everyone.`)) return;
+    if (!confirm(`Delete ${p.name || what}? It's removed for everyone. An owner can restore it for 30 days under "Recently deleted" on the site's Manage page.`)) return;
     await fetch(`${base}/${p.id}`, { method: "DELETE" });
     await load();
   }

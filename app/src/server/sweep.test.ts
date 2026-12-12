@@ -34,8 +34,8 @@ describe("the daily sweep", () => {
     for (let i = 0; i < 2; i++) {
       logs = [];
       const summary = await sweep();
-      expect(Object.keys(summary)).toEqual(["conversions", "uploads", "failed", "deleted", "packs", "media", "systems", "usage"]);
-      expect(logs).toHaveLength(8);
+      expect(Object.keys(summary)).toEqual(["conversions", "uploads", "failed", "deleted", "packs", "media", "systems", "items", "usage"]);
+      expect(logs).toHaveLength(9);
       expect(logs[0]).toBe("sweep conversions: looked 0, settled 0");
       expect(logs[3]).toBe("sweep deleted: flights 0, objects 0, skipped 0");
     }

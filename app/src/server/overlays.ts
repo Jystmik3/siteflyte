@@ -1,7 +1,8 @@
-import { and, asc, count, eq, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { fromOwnPage, readJson } from "./http";
+import { softDelete } from "./itemTrash";
 
 /*
  * A site's plan overlays: drawings (from a PDF, PNG or JPG) laid over the map, scaled and rotated to fit.
@@ -15,7 +16,9 @@ import { fromOwnPage, readJson } from "./http";
  *   PUT    /data/<code>/overlays/<id>/original          admins: the PDF, PNG or JPG as uploaded
  *   POST   /data/<code>/overlays/<id>/ready             admins: once both files are there
  *   PATCH  /data/<code>/overlays/<id>                   admins: { name?, transform?, opacity? }
- *   DELETE /data/<code>/overlays/<id>                   admins: the row and its files
+ *   DELETE /data/<code>/overlays/<id>                   admins: hides it everywhere; an owner can restore it
+ *                                                       for 30 days (src/server/itemTrash.ts). One whose
+ *                                                       upload never finished is removed at once.
  *
  * Tiles are served to be kept by the browser for a year ("immutable"), so once a plan is ready
  * its files are never written again (409): a new version of a plan is a new upload with a new id.
@@ -102,13 +105,12 @@ export async function handleOverlays(
         .select(columns)
         .from(schema.overlays)
         .where(
-          access.admin
-            ? eq(schema.overlays.siteCode, site)
-            : and(
-                eq(schema.overlays.siteCode, site),
-                eq(schema.overlays.ready, true),
-                isNotNull(schema.overlays.transform),
-              ),
+          and(
+            eq(schema.overlays.siteCode, site),
+            // Deleted ones are hidden from everyone (src/server/itemTrash.ts).
+            isNull(schema.overlays.deletedAt),
+            ...(access.admin ? [] : [eq(schema.overlays.ready, true), isNotNull(schema.overlays.transform)]),
+          ),
         )
         .orderBy(asc(schema.overlays.createdAt));
       return json({ canEdit: access.admin, overlays: rows.map(publicRow) });
@@ -163,7 +165,7 @@ export async function handleOverlays(
     const [stats] = await db
       .select({ n: count() })
       .from(schema.overlays)
-      .where(eq(schema.overlays.siteCode, site));
+      .where(and(eq(schema.overlays.siteCode, site), isNull(schema.overlays.deletedAt)));
     if ((stats?.n ?? 0) >= MAX_PER_SITE) return text(`A site holds at most ${MAX_PER_SITE} plans.`, 409);
     const row = { id: crypto.randomUUID(), siteCode: site, ...input, ready: false, createdBy: access.by };
     await db.insert(schema.overlays).values(row);
@@ -222,6 +224,11 @@ export async function handleOverlays(
   }
 
   if (method === "DELETE" && rest.length === 1) {
+    // One that was showing is kept for 30 days, hidden, so an owner can restore it.
+    if (row.ready) {
+      await softDelete(env.DB, "plan", site, id, access.by);
+      return json({ ok: true });
+    }
     await env.files.delete([key(site, id, "tiles.bin"), key(site, id, "original")]);
     await db.delete(schema.overlays).where(and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site)));
     return json({ ok: true });
@@ -231,8 +238,9 @@ export async function handleOverlays(
 }
 
 function findRow(db: ReturnType<typeof drizzle<typeof schema>>, site: string, id: string) {
+  // A deleted one is not found: its tiles and every change to it answer 404.
   return db.query.overlays.findFirst({
-    where: and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site)),
+    where: and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site), isNull(schema.overlays.deletedAt)),
   });
 }
 

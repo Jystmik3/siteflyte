@@ -38,6 +38,7 @@ import {
   purgeDeletedFlight,
   resetCoordinateSystem,
   restoreDeletedFlight,
+  restoreDeletedItem,
   setShareEnabled,
 } from "@/serverFunctions/sites";
 
@@ -194,14 +195,50 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
 
       <DatesSection code={code} flights={data.flights} />
 
-      {data.trash.length > 0 && (
+      {data.trash.length + data.deletedItems.length > 0 && (
         <Block
           title="Recently deleted"
           description={
-            "A deleted flight can be restored for 30 days; after that it is removed for good. Until then no new flight can be uploaded for its date." +
-            (data.owner ? "" : " An owner can restore it or delete it permanently.")
+            "A deleted flight, photo, panorama, video, plan or markup can be restored for 30 days; after that it is removed for good. Until a deleted flight is restored or removed, no new flight can be uploaded for its date." +
+            (data.owner ? "" : " An owner can restore these.")
           }
         >
+          {data.deletedItems.length > 0 && (
+            <Card padding={1}>
+              <List hasDividers>
+                {data.deletedItems.map((t) => (
+                  <ListItem
+                    key={`${t.source}-${t.id}`}
+                    startContent={<Icon icon={Trash2} color="secondary" />}
+                    label={
+                      <Text weight="medium" maxLines={1}>
+                        {t.what}
+                        {t.name ? ` · ${t.name}` : ""}
+                      </Text>
+                    }
+                    description={
+                      `Deleted ${localDate(t.deletedAt)}${t.deletedBy ? ` by ${t.deletedBy}` : ""} · ` +
+                      (t.daysLeft === 0
+                        ? "removed at the next daily clean-up"
+                        : `${t.daysLeft} ${t.daysLeft === 1 ? "day" : "days"} left`)
+                    }
+                    endContent={
+                      data.owner ? (
+                        <Button
+                          label="Restore"
+                          size="sm"
+                          clickAction={() =>
+                            run(() => restoreDeletedItem({ data: { code, id: t.id, source: t.source } }))
+                          }
+                        />
+                      ) : undefined
+                    }
+                  />
+                ))}
+              </List>
+            </Card>
+          )}
+          {data.trash.length > 0 && (
           <Card padding={1}>
             <List hasDividers>
               {data.trash.map((t) => (
@@ -248,6 +285,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
               ))}
             </List>
           </Card>
+          )}
         </Block>
       )}
 

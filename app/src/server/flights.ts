@@ -934,6 +934,19 @@ async function uploadPart(
   return json({ partNumber: n });
 }
 
+/** R2 says the multipart upload (or one of its parts) is no longer there: it can't be finished. */
+function uploadGone(e: unknown): boolean {
+  return /does not exist|could not be found|NoSuchUpload|InvalidPart|1002[45]/i.test(
+    String((e as Error)?.message ?? e),
+  );
+}
+
+/**
+ * Finishes one file's upload. Safe to call any number of times, also at once: R2 finishes the
+ * multipart upload before the database records it, so a retry (the reply was lost, or the
+ * database write failed) or a second request finds the upload gone and the finished file
+ * there. That file, at its full size and of the right kind, counts as done.
+ */
 async function completeFile(
   env: Env,
   db: Db,
@@ -941,9 +954,9 @@ async function completeFile(
   i: number,
   file: JobFile,
 ): Promise<Response> {
+  if (file.done) return json(await refreshView(env, db, row));
   if (row.state !== "uploading")
     return text("This flight's upload is finished.", 409);
-  if (file.done) return json(await refreshView(env, db, row));
   if (!file.uploadId)
     return text(`Nothing of ${file.name} is uploaded yet.`, 400);
   const parts = await db
@@ -960,15 +973,23 @@ async function completeFile(
   const complete =
     parts.length === partCount(file.size) &&
     parts.every((p, k) => p.partNumber === k + 1);
-  if (!complete || stored !== file.size)
+  if (!complete || stored !== file.size) {
+    // Another request may have finished this file (and cleared nothing): look again.
+    const now = await findJob(db, row.siteCode, row.id);
+    if (now && parseFiles(now.files)[i]?.done)
+      return json(await refreshView(env, db, now));
     return text(
       `${file.name} has ${stored} of its ${file.size} bytes uploaded. Upload the missing parts.`,
       400,
     );
-  const obj = await env.files
-    .resumeMultipartUpload(file.key, file.uploadId)
-    .complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })));
+  }
   const startOver = async (message: string) => {
+    // Only this upload is thrown away: not one that started since this request read the job.
+    const now = await findJob(db, row.siteCode, row.id);
+    const current = now ? parseFiles(now.files)[i] : undefined;
+    if (current?.done) return json(await refreshView(env, db, now!));
+    if (!current || current.uploadId !== file.uploadId)
+      return text("This upload changed in the meantime. Try again.", 409);
     await env.files.delete(file.key);
     await db
       .delete(schema.flightJobParts)
@@ -979,21 +1000,44 @@ async function completeFile(
         ),
       );
     await changeFiles(db, row, (files) => {
+      if (files[i].uploadId !== file.uploadId || files[i].done) return false;
       files[i].uploadId = null;
       return true;
     });
     return text(message, 400);
   };
+  let size: number;
+  try {
+    const obj = await env.files
+      .resumeMultipartUpload(file.key, file.uploadId)
+      .complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })));
+    size = obj.size;
+  } catch (e) {
+    // complete() ran before: the upload is gone and the finished file is there.
+    const there = await env.files.head(file.key);
+    if (!there) {
+      // Not a lost upload (R2 had a bad moment): the browser tries again.
+      if (!uploadGone(e)) throw e;
+      return startOver(
+        `The upload of ${file.name} was lost before it finished. Upload it again.`,
+      );
+    }
+    size = there.size;
+  }
   // Shouldn't happen (every part's length is checked); start this file over.
-  if (obj.size !== file.size)
+  if (size !== file.size)
     return startOver(`${file.name} didn't arrive whole. Upload it again.`);
   // A file whose first bytes aren't its kind (a renamed file) never reaches the converter.
   const head = await env.files.get(file.key, {
     range: { offset: 0, length: SNIFF_BYTES },
   });
-  const wrong = head
-    ? wrongKind(file.role, file.name, new Uint8Array(await head.arrayBuffer()))
-    : `${file.name} couldn't be read back.`;
+  if (!head)
+    return startOver(`${file.name} couldn't be read back. Upload it again.`);
+  const wrong = wrongKind(
+    file.role,
+    file.name,
+    new Uint8Array(await head.arrayBuffer()),
+  );
   if (wrong) return startOver(wrong);
   const saved = await changeFiles(db, row, (files) => {
     if (files[i].done) return false;

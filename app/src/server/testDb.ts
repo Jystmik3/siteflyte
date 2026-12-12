@@ -1,5 +1,6 @@
 // For tests only: a D1 stand-in on Node's built-in SQLite, with the real migrations applied.
-// It covers what the sign-in code uses: prepare().bind().first()/all()/run() and batch().
+// It covers what the sign-in code uses: prepare().bind().first()/all()/run() and batch(), and
+// raw() (rows as arrays), which Drizzle's D1 driver reads selected columns with.
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -19,6 +20,11 @@ export function testDb(): D1Database {
       all: async () => ({ results: rows(), success: true, meta: {} }),
       run: async () => ({ results: rows(), success: true, meta: {} }),
       first: async () => rows()[0] ?? null,
+      raw: async () => {
+        const prepared = sqlite.prepare(sql);
+        prepared.setReturnArrays(true);
+        return prepared.all(...args) as unknown as unknown[][];
+      },
     };
   };
   const db = {

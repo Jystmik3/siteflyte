@@ -3,11 +3,23 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/client/components/ui/button";
 import { Input } from "@/client/components/ui/input";
-import { isPdf, makePyramid, openPdf, planName, type PdfDoc } from "@/client/lib/overlay";
+import {
+  checkPlanImage,
+  deviceInfo,
+  isPdf,
+  makePyramid,
+  openPdf,
+  PDF_DPI,
+  PDF_LOW_DPI,
+  planName,
+  type PdfDoc,
+} from "@/client/lib/overlay";
+import { pdfPixelBudget, pixelBudget } from "@/client/lib/planSize";
 
 /*
  * Manage page: plan overlays. Pick a plan as a PDF (a multi-page set asks which sheet), PNG or
- * JPG; the browser draws PDF pages at 300 dpi, cuts the image into tiles and uploads them
+ * JPG; the browser draws PDF pages at 300 dpi (150 with "Lower resolution", or less to fit this
+ * device's memory: src/client/lib/planSize.ts), cuts the image into tiles and uploads them
  * (src/server/overlays.ts), keeping the file itself as the downloadable original. Then
  * "Place on map" opens the viewer to line it up over the site. Until it's placed, only admins
  * see it.
@@ -31,6 +43,9 @@ export function OverlaysSection({ code }: { code: string }) {
   const [overlays, setOverlays] = useState<Overlay[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Said after an upload: e.g. the sheet was drawn below the dpi asked for.
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lower, setLower] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -50,6 +65,7 @@ export function OverlaysSection({ code }: { code: string }) {
   // A file was picked: PDFs with more than one page wait for the sheet to be chosen.
   async function picked(file: File) {
     setError(null);
+    setNotice(null);
     if (input.current) input.current.value = "";
     if (!isPdf(file)) return upload(file);
     try {
@@ -74,6 +90,7 @@ export function OverlaysSection({ code }: { code: string }) {
 
   async function upload(file: File, doc?: PdfDoc, page = 1) {
     setError(null);
+    setNotice(null);
     let id: string | null = null;
     const many = (doc?.pages.length ?? 1) > 1;
     const label = many ? `${file.name} page ${page}` : file.name;
@@ -81,11 +98,22 @@ export function OverlaysSection({ code }: { code: string }) {
       if (!doc && !/^image\/(png|jpeg)$/.test(file.type))
         throw new Error(`${file.name} isn't a PDF, PNG or JPG.`);
       if (file.size > 95 * 1024 * 1024) throw new Error(`${file.name} is over 95 MB.`);
-      let source: File | ImageBitmap = file;
+      let source: File | HTMLCanvasElement = file;
+      let drawnNote: string | null = null;
       if (doc) {
         setBusy(`${label}: drawing the sheet…`);
-        source = (await doc.draw(page)).bitmap;
-      } else setBusy(`${label}: opening…`);
+        const drawn = await doc.draw(page, {
+          dpi: lower ? PDF_LOW_DPI : PDF_DPI,
+          maxPixels: pdfPixelBudget(deviceInfo()),
+        });
+        source = drawn.canvas;
+        if (drawn.reduced) drawnNote = `Rendered at ${drawn.dpi} dpi to fit this device.`;
+      } else {
+        setBusy(`${label}: opening…`);
+        // Measured from the file's header first: a plan too big for this device is refused
+        // before the browser tries to hold it.
+        await checkPlanImage(file, pixelBudget(deviceInfo()));
+      }
       const made = await makePyramid(source, (done, total) =>
         setBusy(`${label}: cutting tiles… ${done} of ${total}`),
       );
@@ -119,6 +147,7 @@ export function OverlaysSection({ code }: { code: string }) {
       id = null;
       await load();
       setBusy(null);
+      setNotice(drawnNote);
       // A one-page PDF is done with; a set stays open to add more sheets.
       if (doc && !many) void doc.destroy();
       // Straight on to placing it.
@@ -157,6 +186,7 @@ export function OverlaysSection({ code }: { code: string }) {
         clear. After the upload, line it up on the map by matching points or by dragging.
       </Text>
       {error && <p className="text-destructive">{error}</p>}
+      {notice && <p className="text-muted-foreground">{notice}</p>}
       <ul className="divide-y divide-border rounded-lg border border-border">
         {overlays !== null && overlays.length === 0 && (
           <li className="px-3 py-2 text-muted-foreground">None yet</li>
@@ -253,10 +283,19 @@ export function OverlaysSection({ code }: { code: string }) {
           </div>
         </div>
       )}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button size="sm" disabled={!!busy} onClick={() => input.current?.click()}>
           <Upload /> Add a plan
         </Button>
+        <label className="flex items-center gap-1.5 text-sm" title="PDF sheets are drawn at 150 dpi instead of 300: lighter for a phone, a tablet or a very large sheet.">
+          <input
+            type="checkbox"
+            checked={lower}
+            disabled={!!busy}
+            onChange={(e) => setLower(e.target.checked)}
+          />
+          Lower resolution (PDF at 150 dpi)
+        </label>
         {busy && <span className="text-muted-foreground">{busy}</span>}
       </div>
     </section>

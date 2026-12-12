@@ -6,7 +6,19 @@
  * detail the screen needs. Tiles are WebP (transparent where the plan is) when the browser
  * can write it, PNG otherwise. A plan without transparency has its white background made
  * clear, so the site shows through.
+ *
+ * Memory: a PNG or JPG is measured from its header first and refused above this device's pixel
+ * budget (planSize.ts); a PDF page is drawn small enough to fit it. Cutting runs on the page's
+ * own thread, one tile at a time, letting the page answer between tiles; each level is made from
+ * the one before, and the bigger one is let go as soon as it is cut.
  */
+
+import {
+  imageSize,
+  pdfRenderScale,
+  tooBig,
+  type DeviceInfo,
+} from "@/client/lib/planSize";
 
 export type PyramidLevel = { w: number; h: number; cols: number; rows: number };
 export type Pyramid = {
@@ -74,8 +86,65 @@ async function canWriteWebp() {
   return (await encode(c, "webp").catch(() => null))?.type === "image/webp";
 }
 
+/** What can be cut: a decoded image, or a PDF page drawn on a canvas. */
+type Source = ImageBitmap | HTMLCanvasElement;
+const release = (s: Source) => {
+  if (s instanceof ImageBitmap) s.close();
+  else s.width = s.height = 0;
+};
+
+/** Lets the page handle input and paint before the next piece of work. */
+const yieldToPage = () => {
+  const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return s?.yield ? s.yield() : new Promise<void>((r) => setTimeout(r, 0));
+};
+
+/** The tiles go up as one request (src/server/overlays.ts): stop cutting once they can't fit. */
+const MAX_TILES_BYTES = 95 * 1024 * 1024;
+
+/** This browser's memory hints, for the pixel budget (planSize.ts). */
+export function deviceInfo(): DeviceInfo {
+  const n = navigator as Navigator & { deviceMemory?: number };
+  return {
+    deviceMemory: n.deviceMemory,
+    userAgent: n.userAgent,
+    platform: n.platform,
+    maxTouchPoints: n.maxTouchPoints,
+  };
+}
+
+/** Width and height from an <img> load, which doesn't hold the decoded pixels; null if it won't load. */
+function loadedSize(file: File) {
+  return new Promise<{ width: number; height: number } | null>((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    const done = (v: { width: number; height: number } | null) => {
+      URL.revokeObjectURL(url);
+      img.src = "";
+      resolve(v);
+    };
+    img.onload = () => done({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+}
+
+/**
+ * A PNG or JPG checked before it is decoded: its size from the header (the first 512 KB),
+ * else from loading it as an image. Throws a plain message when it is over `budget` pixels.
+ */
+export async function checkPlanImage(file: File, budget: number) {
+  const head = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
+  const size = imageSize(head) ?? (await loadedSize(file));
+  if (!size || !size.width || !size.height)
+    throw new Error(`${file.name} couldn't be opened. Use a PDF, PNG or JPG of the plan.`);
+  const refuse = tooBig(file.name, size.width, size.height, budget);
+  if (refuse) throw new Error(refuse);
+  return size;
+}
+
 /** True when some pixels are see-through (checked on a small copy). */
-function hasTransparency(bmp: ImageBitmap) {
+function hasTransparency(bmp: Source) {
   const c = document.createElement("canvas");
   c.width = Math.min(512, bmp.width);
   c.height = Math.max(1, Math.round((bmp.height * c.width) / bmp.width));
@@ -86,20 +155,23 @@ function hasTransparency(bmp: ImageBitmap) {
   return false;
 }
 
-/** A PNG/JPG file, or a PDF page already drawn (see openPdf). The bitmap is closed when done. */
+/**
+ * A PNG/JPG file (checked first with checkPlanImage), or a PDF page already drawn (see openPdf).
+ * The bitmap or canvas is released when done.
+ */
 export async function makePyramid(
-  source: File | ImageBitmap,
+  source: File | Source,
   progress?: (done: number, total: number) => void,
 ): Promise<{ pyramid: Pyramid; tiles: Blob; width: number; height: number; clearedWhite: boolean }> {
-  const full =
-    source instanceof ImageBitmap
-      ? source
-      : await createImageBitmap(source).catch(() => {
-          throw new Error(`${source.name} couldn't be opened. Use a PDF, PNG or JPG of the plan.`);
-        });
+  const full: Source =
+    source instanceof File
+      ? await createImageBitmap(source).catch(() => {
+          throw new Error(
+            `${source.name} couldn't be opened. It may be too big for this device: export the plan at a lower resolution, or use a PDF, PNG or JPG.`,
+          );
+        })
+      : source;
   const { width, height } = full;
-  const format = (await canWriteWebp()) ? "webp" : "png";
-  const clear = !hasTransparency(full);
   const levels = pyramidLevels(width, height);
   const total = levels.reduce((s, l) => s + l.cols * l.rows, 0);
   const canvas = document.createElement("canvas");
@@ -107,41 +179,54 @@ export async function makePyramid(
   const parts: Blob[] = [];
   const index: [number, number][] = [];
   let offset = 0;
+  let format: "webp" | "png" = "png";
+  let clear = false;
+  // The level being cut; the one it was made from is released as soon as it exists.
+  let src: Source = full;
   try {
+    format = (await canWriteWebp()) ? "webp" : "png";
+    clear = !hasTransparency(full);
     for (let z = 0; z < levels.length; z++) {
       const l = levels[z];
-      const src =
-        z === 0
-          ? full
-          : await createImageBitmap(full, { resizeWidth: l.w, resizeHeight: l.h, resizeQuality: "high" });
-      try {
-        for (let r = 0; r < l.rows; r++) {
-          for (let c = 0; c < l.cols; c++) {
-            const tw = Math.min(TILE, l.w - c * TILE);
-            const th = Math.min(TILE, l.h - r * TILE);
-            canvas.width = tw;
-            canvas.height = th;
-            ctx.clearRect(0, 0, tw, th);
-            ctx.drawImage(src, c * TILE, r * TILE, tw, th, 0, 0, tw, th);
-            if (clear || z > 0) {
-              const img = ctx.getImageData(0, 0, tw, th);
-              if (clear) clearWhite(img.data);
-              keepLineWeight(img.data, z);
-              ctx.putImageData(img, 0, 0);
-            }
-            const blob = await encode(canvas, format);
-            parts.push(blob);
-            index.push([offset, blob.size]);
-            offset += blob.size;
-            progress?.(parts.length, total);
+      if (z > 0) {
+        const prev = src;
+        src = await createImageBitmap(prev, {
+          resizeWidth: l.w,
+          resizeHeight: l.h,
+          resizeQuality: "high",
+        }).catch(() => {
+          throw new Error("This browser ran out of memory cutting the plan. Export it at a lower resolution and try again.");
+        });
+        release(prev);
+      }
+      for (let r = 0; r < l.rows; r++) {
+        for (let c = 0; c < l.cols; c++) {
+          const tw = Math.min(TILE, l.w - c * TILE);
+          const th = Math.min(TILE, l.h - r * TILE);
+          canvas.width = tw;
+          canvas.height = th;
+          ctx.clearRect(0, 0, tw, th);
+          ctx.drawImage(src, c * TILE, r * TILE, tw, th, 0, 0, tw, th);
+          if (clear || z > 0) {
+            const img = ctx.getImageData(0, 0, tw, th);
+            if (clear) clearWhite(img.data);
+            keepLineWeight(img.data, z);
+            ctx.putImageData(img, 0, 0);
           }
+          const blob = await encode(canvas, format);
+          parts.push(blob);
+          index.push([offset, blob.size]);
+          offset += blob.size;
+          if (offset > MAX_TILES_BYTES)
+            throw new Error("This plan's tiles come to over 95 MB. Export it at a lower resolution and try again.");
+          progress?.(parts.length, total);
+          if (parts.length % 8 === 0) await yieldToPage();
         }
-      } finally {
-        if (src !== full) src.close();
       }
     }
   } finally {
-    full.close();
+    release(src);
+    if (src !== full) release(full);
     canvas.width = canvas.height = 0;
   }
   return {
@@ -157,13 +242,17 @@ export async function makePyramid(
 
 /** PDF pages are drawn at 300 dpi, the usual plotting resolution, unless that's too big for a canvas. */
 export const PDF_DPI = 300;
+/** "Lower resolution": half the pixels across, a quarter of the memory. */
+export const PDF_LOW_DPI = 150;
 const MAX_SIDE = 16000;
 const MAX_PIXELS = 100e6; // browsers refuse (or crash on) much bigger canvases
 
-/** Pixels per PDF point (1/72 in) for a page of w × h points: 300 dpi, scaled down to fit the limits. */
-export function pdfScale(w: number, h: number, dpi = PDF_DPI) {
-  const s = dpi / 72;
-  return Math.min(s, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_PIXELS / (w * h)));
+/**
+ * Pixels per PDF point (1/72 in) for a page of w × h points: 300 dpi, scaled down to fit the
+ * limits (`maxPixels`: this device's budget, at most 100 MP).
+ */
+export function pdfScale(w: number, h: number, dpi = PDF_DPI, maxPixels = MAX_PIXELS) {
+  return pdfRenderScale(w, h, dpi, Math.min(maxPixels, MAX_PIXELS), MAX_SIDE).scale;
 }
 
 export const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
@@ -184,7 +273,14 @@ export type PdfDoc = {
   pages: PdfPage[];
   destroy: () => Promise<void>;
   thumb: (n: number, px: number) => Promise<string>;
-  draw: (n: number) => Promise<{ bitmap: ImageBitmap; dpi: number }>;
+  /**
+   * The page drawn at `dpi`, or lower so it fits in `maxPixels` (`reduced`). The canvas goes
+   * to makePyramid, which releases it.
+   */
+  draw: (
+    n: number,
+    opts: { dpi: number; maxPixels: number },
+  ) => Promise<{ canvas: HTMLCanvasElement; dpi: number; reduced: boolean }>;
 };
 
 /** Opens a PDF: its pages (with sheet size), small previews, and a full-size draw of one page. */
@@ -218,17 +314,18 @@ export async function openPdf(file: File): Promise<PdfDoc> {
       canvas.width = canvas.height = 0;
       return url;
     },
-    async draw(n) {
+    async draw(n, { dpi, maxPixels }) {
       const vp = (await doc.getPage(n)).getViewport({ scale: 1 });
-      const scale = pdfScale(vp.width, vp.height);
-      const canvas = await render(n, scale);
-      try {
-        return { bitmap: await createImageBitmap(canvas), dpi: Math.round(scale * 72) };
-      } catch {
-        throw new Error("This browser couldn't draw a page that big. Try Chrome or Edge on a computer.");
-      } finally {
+      const fit = pdfRenderScale(vp.width, vp.height, dpi, Math.min(maxPixels, MAX_PIXELS), MAX_SIDE);
+      // Drawn straight onto the canvas that is cut: no second copy of the page in memory.
+      const canvas = await render(n, fit.scale).catch(() => {
+        throw new Error("This browser couldn't draw a page that big. Choose \"Lower resolution\" and try again.");
+      });
+      if (!canvas.width || !canvas.height) {
         canvas.width = canvas.height = 0;
+        throw new Error("This browser couldn't draw a page that big. Choose \"Lower resolution\" and try again.");
       }
+      return { canvas, dpi: fit.dpi, reduced: fit.reduced };
     },
   };
 }

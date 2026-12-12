@@ -211,6 +211,18 @@ application, the D1 database `siteflyte-<name>`, and the R2 bucket `siteflyte-<n
 (a bucket must be emptied before it can be deleted). Then delete
 `app/wrangler.<name>.jsonc`. This deletes every site and file in the copy for good.
 
+### Share-link privacy and logs
+
+Share URLs act like passwords. Keep automatic invocation logs off in the portal's
+Wrangler config (`observability.logs.invocation_logs: false`, as set in the template).
+If you already have a copy, update its own `app/wrangler.<name>.jsonc` too: updating the
+repository does not replace that file. Check dashboard logs, analytics and external log
+exports for full URLs using a disposable link before sharing private work. Restrict log
+access and retention, and revoke and reissue any still-active links recorded in logs.
+Share-link responses are not browser-cacheable. Revoking a link prevents new reads but
+cannot recall downloads, assets already rendered in open tabs, or old cached responses
+issued before this policy was in place.
+
 ### Backups
 
 SiteFlyte does not back up your data yet. A flight or site you delete is gone. Keep the

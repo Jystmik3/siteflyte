@@ -240,19 +240,31 @@ if (typeof document !== 'undefined') {
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   on('pano-prev', () => stepStill(-1));
   on('pano-next', () => stepStill(1));
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    if (document.getElementById('pano')?.hidden !== false || document.fullscreenElement) return;
+  const dialog = document.getElementById('pano');
+  dialog?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    if (!document.fullscreenElement) closePanorama();
+  });
+  dialog?.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    if (document.fullscreenElement) return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     stepStill(e.key === 'ArrowLeft' ? -1 : 1);
   });
 }
 
+let returnFocus = null;
+
 function showBox(p) {
+  const dialog = document.getElementById('pano');
   document.getElementById('pano-title').textContent = nameOf(p);
   document.getElementById('pano-meta').textContent = captionOf(p);
-  document.getElementById('pano').hidden = false;
+  if (!dialog.open) {
+    const opener = document.activeElement;
+    returnFocus = opener instanceof HTMLElement && opener !== document.body ? opener : document.getElementById('map');
+    dialog.showModal();
+  }
   closeViewers();
   showCarousel();
 }
@@ -345,5 +357,10 @@ export function closePanorama() {
   carousel = null;
   closeViewers();
   const box = document.getElementById('pano');
-  if (box) box.hidden = true;
+  if (box?.open) {
+    box.close();
+    const target = returnFocus?.isConnected ? returnFocus : document.getElementById('map');
+    target?.focus({ preventScroll: true });
+  }
+  returnFocus = null;
 }

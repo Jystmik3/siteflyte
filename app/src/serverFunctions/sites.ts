@@ -36,26 +36,24 @@ export const getSites = createServerFn()
   .middleware([ensureUserMiddleware])
   .handler(async ({ context: { user } }) => {
     const rows = await db.select().from(sites).orderBy(asc(sites.code));
-    const withFlights = await Promise.all(
-      rows.map(async (s) => {
-        const flights = await listFlights(env, s.code.toLowerCase());
-        const last = flights.at(-1);
-        return {
-          code: s.code,
-          name: s.name,
-          client: s.client,
-          // When the owner closed the site; null while it is open.
-          closedAt: s.closedAt,
-          flights: flights.length,
-          latest: last ? String(last.date) : null,
-          latestDir: last ? String(last.dir) : null,
-          // For the home page's map; null until the first flight sets the site's grid.
-          location: siteLocation(s.dsmGrid),
-          // A new site's map has no Manage link until it has a flight, so the list carries one.
-          manage: true,
-        };
-      }),
-    );
+    // listFlights already fans out within each site; avoid multiplying that by every site.
+    const withFlights = [];
+    for (const s of rows) {
+      const flights = await listFlights(env, s.code.toLowerCase());
+      const last = flights.at(-1);
+      withFlights.push({
+        code: s.code,
+        name: s.name,
+        client: s.client,
+        closedAt: s.closedAt,
+        flights: flights.length,
+        latest: last ? String(last.date) : null,
+        latestDir: last ? String(last.dir) : null,
+        // A new site's map has no Manage link until it has a flight, so the list carries one.
+        location: siteLocation(s.dsmGrid),
+        manage: true,
+      });
+    }
     return {
       owner: isOwner(user),
       email: user.email,

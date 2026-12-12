@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeVolume, computeChange } from './volume.js';
+import { compareVolumeText, volumeText } from './measure.js';
 
 // A fake DSM: a 20 × 20 grid of `res`-sized pixels, origin (0, 20 * res), all one height.
 function fakeDsm(res, height, { zScale = 1, xyScale = 1 } = {}) {
@@ -43,6 +44,33 @@ test('computeChange scales area by xyScale too', async () => {
   near(r.addedFt3, 16 * 1 * M ** 3);
   near(r.polygonAreaFt2, 16 * M * M);
   near(r.meanChangeFt, M);
+});
+
+test('partial footprint reports actual sampled area and suppresses stockpile difference', async () => {
+  const A = fakeDsm(1, 10), B = fakeDsm(1, 11);
+  const ring = [[-4, 0], [4, 0], [4, 4], [-4, 4]];
+  const a = await computeVolume(A, ring, { base: 'custom', custom: 8 });
+  const ch = await computeChange(A, B, ring);
+  assert.equal(a.polygonAreaFt2, 32);
+  assert.equal(a.coveredAreaFt2, 16);
+  assert.equal(ch.comparedAreaFt2, 16);
+  assert.equal(ch.nodataPixels, 0);
+  assert.match(volumeText(a, { date: 'A' }), /Partial coverage:[\s\S]*16.0 ft² of 32.0 ft²/);
+  assert.match(compareVolumeText(ch, a, a, { date: 'A' }, { date: 'B' }), /Stockpile difference not shown/);
+});
+
+test('second raster footprint loss is separate from NoData', async () => {
+  const A = fakeDsm(1, 10), B = { ...fakeDsm(1, 11), ox: 4 };
+  const ch = await computeChange(A, B, square(2, 6));
+  assert.equal(ch.comparedAreaFt2, 8);
+  assert.equal(ch.nodataPixels, 0);
+  assert.equal(ch.outsideFootprint, true);
+});
+
+test('no valid samples is a failure rather than zero change', async () => {
+  const A = fakeDsm(1, 10), empty = fakeDsm(1, NaN);
+  await assert.rejects(computeVolume(empty, square(2, 6), { base: 'custom', custom: 8 }), /No valid DSM samples/);
+  await assert.rejects(computeChange(A, empty, square(2, 6)), /No overlapping valid DSM samples/);
 });
 
 // A sloped fake DSM for profiles: height = column index (ft), 0.5-unit pixels, 40 × 40.

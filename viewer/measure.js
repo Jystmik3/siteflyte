@@ -51,13 +51,20 @@ export function areaText(ring, crs) {
   return `Area: ${fmt(sqft, 0)} ft²  (${fmt(sqft / 43560, 3)} ac)\nPerimeter: ${fmt(planarLength(closed, crs.hToFt))} ft`;
 }
 
+function coverageText(result, covered, footprintName) {
+  const gaps = [result.outsideFootprint ? `polygon extends beyond ${footprintName}` : '',
+    result.nodataPixels ? `${fmt(result.nodataPixels, 0)} NoData sample(s) inside the footprint` : ''].filter(Boolean);
+  const area = `Sampled area: ${fmt(covered, 1)} ft² of ${fmt(result.polygonAreaFt2, 1)} ft² requested (pixel estimate)`;
+  return gaps.length ? `Partial coverage: ${gaps.join('; ')}. Quantities cover valid samples only.\n${area}\n` : `${area}\n`;
+}
+
 /** One volume result (from volume.js computeVolume) for a flight. */
 export const volumeText = (r, f) =>
   `Volume · ${f.date} — ${r.base}\n` +
+  coverageText(r, r.coveredAreaFt2, 'the DSM footprint') +
   `Cut:  ${fmt(r.cutYd3, 1)} yd³  (${fmt(r.cutFt3, 0)} ft³)\n` +
   `Fill: ${fmt(r.fillYd3, 1)} yd³  (${fmt(r.fillFt3, 0)} ft³)\n` +
   `Net:  ${fmt(r.netYd3, 1)} yd³\n` +
-  `Area: ${fmt(r.polygonAreaFt2, 0)} ft²` + (r.nodataPixels ? `  (${fmt(100 * r.nodataPixels / r.pixels, 1)}% no data)` : '') + `\n` +
   `Terrain ${fmt(r.terrain[0])}–${fmt(r.terrain[1])} ft · base ${fmt(r.baseRange[0])}–${fmt(r.baseRange[1])} ft\n` +
   `${fmt(r.pixels, 0)} px at ${r.resolutionFt.toFixed(3)} ft · ${r.ms.total} ms`;
 
@@ -65,13 +72,15 @@ export const volumeText = (r, f) =>
 export function compareVolumeText(ch, ra, rb, a, b) {
   const d = (x) => `${x >= 0 ? '+' : '−'}${fmt(Math.abs(x), 1)}`;
   return `Surface change ${a.short ?? a.date} → ${b.short ?? b.date} (inside the polygon)\n` +
+    coverageText(ch, ch.comparedAreaFt2, 'the shared DSM footprint') +
     `Added:   ${fmt(ch.addedYd3, 1)} yd³  (higher on [2])\n` +
     `Removed: ${fmt(ch.removedYd3, 1)} yd³  (lower on [2])\n` +
     `Net:     ${d(ch.netYd3)} yd³\n` +
-    `Mean ΔZ ${ch.meanChangeFt >= 0 ? '+' : '−'}${Math.abs(ch.meanChangeFt).toFixed(2)} ft over ${fmt(ch.comparedAreaFt2, 0)} ft²` +
-    (ch.nodataPixels ? ` (${fmt(100 * ch.nodataPixels / ch.pixels, 1)}% not on both dates)` : '') + `\n\n` +
+    `Mean ΔZ ${ch.meanChangeFt >= 0 ? '+' : '−'}${Math.abs(ch.meanChangeFt).toFixed(2)} ft\n\n` +
     `[1] ${volumeText(ra, a)}\n\n[2] ${volumeText(rb, b)}\n\n` +
-    `Stockpile change 1 → 2 (each date on its own base): cut ${d(rb.cutYd3 - ra.cutYd3)} yd³, net ${d(rb.netYd3 - ra.netYd3)} yd³`;
+    (ch.outsideFootprint || ch.nodataPixels || ra.outsideFootprint || ra.nodataPixels || rb.outsideFootprint || rb.nodataPixels
+      ? 'Stockpile difference not shown: one or both dates have only partial coverage.'
+      : `Stockpile change 1 → 2 (each date on its own base): cut ${d(rb.cutYd3 - ra.cutYd3)} yd³, net ${d(rb.netYd3 - ra.netYd3)} yd³`);
 }
 
 /**

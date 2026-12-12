@@ -45,7 +45,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   const user = await currentUser(request, env);
   const auth = await handleAuth(request, env, user, (work) => ctx.waitUntil(work));
   if (auth) return auth;
-  const data = await handleData(request, env, user);
+  const data = await handleData(request, env, user, (work) => ctx.waitUntil(work));
   if (data) return data;
   const refused = gate(request, user);
   if (refused) return refused;

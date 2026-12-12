@@ -858,9 +858,8 @@ $('d-delete').onclick = async () => {
   await removeMarkup(f);
 };
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || $('pano').open) return; // the native dialog handles its own Escape
   if (plans.editing()) { plans.escape(); return; }
-  if (!$('pano').hidden) { closePanorama(); return; }
   if (!$('vid').hidden) { panos.closeVideo(); return; }
   if (!$('details').hidden && !draw) closeDetails();
 });

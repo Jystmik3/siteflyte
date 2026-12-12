@@ -10,8 +10,8 @@
   "main": "src/entry.worker.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
-  // Note: request logs include addresses, and a share link's token is part of its address.
-  "observability": { "enabled": true },
+  // Share URLs contain bearer credentials. Keep application logs, but not automatic request logs.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Answer only on the copy's own domain.
   "workers_dev": false,
   "preview_urls": false,

@@ -12,6 +12,7 @@
  * so no key or secret ever enters the container.
  */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { readBoundedText } from "./http";
 import {
   claimIsJobs,
   COULD_NOT_START,
@@ -127,8 +128,8 @@ export class PortalGateway extends WorkerEntrypoint<Env, JobProps> {
       return text("Not found", 404);
     const key = this.env.CONVERTER_KEY;
     if (!key) return text("The converter has no key", 503);
-    const body = await req.text();
-    if (body.length > MAX_CLAIM_BYTES) return text("Too large", 413);
+    const body = await readBoundedText(req, MAX_CLAIM_BYTES);
+    if (body instanceof Response) return body;
     let claim: unknown;
     try {
       claim = JSON.parse(body);
@@ -396,10 +397,8 @@ export default {
     const url = new URL(req.url);
     if (req.method !== "POST" || url.pathname !== "/jobs")
       return text("Not found", 404);
-    if (Number(req.headers.get("content-length") ?? 0) > MAX_JOB_BYTES)
-      return text("Too large", 413);
-    const body = await req.text();
-    if (body.length > MAX_JOB_BYTES) return text("Too large", 413);
+    const body = await readBoundedText(req, MAX_JOB_BYTES);
+    if (body instanceof Response) return body;
     const signed = await verify(env.CONVERTER_KEY ?? "", {
       method: req.method,
       pathname: url.pathname,

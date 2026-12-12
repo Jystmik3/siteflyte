@@ -75,7 +75,7 @@
     <h2>Status</h2>
     <div id="status" class="result">Loading…</div>
   </aside>
-  <main id="map"></main>
+  <main id="map" tabindex="-1"></main>
   <aside id="details" class="details" aria-label="Measurement details" hidden>
     <div class="details-head">
       <h2 id="d-title">Measurement</h2>
@@ -128,7 +128,7 @@
     <video id="vid-player" controls playsinline preload="metadata"></video>
     <p class="vid-hint">The gold marker follows the drone. Click the path to jump there.</p>
   </section>
-  <div id="pano" class="pano" role="dialog" aria-modal="true" aria-labelledby="pano-title" hidden>
+  <dialog id="pano" class="pano" aria-labelledby="pano-title">
     <div class="pano-head">
       <div class="pano-titles"><h2 id="pano-title">Panorama</h2><span id="pano-meta"></span></div>
       <div id="pano-nav" class="pano-nav" hidden>
@@ -136,11 +136,11 @@
         <span id="pano-pos"></span>
         <button id="pano-next" aria-label="Next" title="Next (right arrow)">›</button>
       </div>
-      <button id="pano-close" class="pano-close" aria-label="Close" title="Close (Esc)">×</button>
+      <button id="pano-close" class="pano-close" aria-label="Close" title="Close (Esc)" autofocus>×</button>
     </div>
     <div id="pano-view" class="pano-view"></div>
     <div id="pano-strip" class="pano-strip" aria-label="All of this date's" hidden></div>
-  </div>
+  </dialog>
   <footer class="statusbar">
     <span id="crs-text"></span>
     <span id="coords">—</span>

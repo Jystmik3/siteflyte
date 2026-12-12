@@ -64,6 +64,7 @@ export async function handleData(
   request: Request,
   env: Env,
   user: AppUser | null,
+  after: (work: Promise<unknown>) => void,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -109,7 +110,7 @@ export async function handleData(
     return serve(request, env, code, parts.slice(2), manage, "edit");
   }
 
-  if (parts[0] === "s" && parts[1]) return noIndex(await handleShare(request, env, url, parts));
+  if (parts[0] === "s" && parts[1]) return withShareHeaders(await handleShare(request, env, url, parts, after));
   return null;
 }
 
@@ -124,10 +125,11 @@ export function shareRights(mode: ShareMode): {
   return { markups: mode, plans: true };
 }
 
-/** Share pages and their data stay out of search engines, whoever links to them. */
-export function noIndex(response: Response): Response {
+/** Keep bearer-link responses out of search indexes and caches, even for immutable media. */
+export function withShareHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set("x-robots-tag", "noindex, nofollow");
+  headers.set("cache-control", "private, no-store");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -140,9 +142,10 @@ async function handleShare(
   env: Env,
   url: URL,
   parts: string[],
+  after: (work: Promise<unknown>) => void,
 ): Promise<Response> {
   {
-    const share = await findShare(env, parts[1]);
+    const share = await findShare(env, parts[1], after);
     if (!share) return notFound("This link is not active.");
     const code = share.siteCode.toLowerCase();
     const rights = shareRights(share.mode);
@@ -191,21 +194,28 @@ export async function hashToken(token: string): Promise<string> {
     .join("");
 }
 
-async function findShare(env: Env, token: string) {
+export async function recordShareUse(db: D1Database, id: string, now: number) {
+  await db.prepare(`UPDATE share_links SET last_used_at = ? WHERE id = ? AND enabled = 1
+    AND (last_used_at IS NULL OR last_used_at <= ?)`)
+    .bind(new Date(now).toISOString(), id, new Date(now - 60_000).toISOString())
+    .run();
+}
+
+async function findShare(env: Env, token: string, after: (work: Promise<unknown>) => void) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
   const db = drizzle(env.DB, { schema });
   const share = await db.query.shareLinks.findFirst({
     where: eq(schema.shareLinks.tokenHash, await hashToken(token)),
   });
   if (!share || !share.enabled) return null;
-  if (share.expiresAt && Date.parse(share.expiresAt) < Date.now()) return null;
-  // Best effort; at most one write per link per minute.
+  const now = Date.now();
+  if (share.expiresAt && Date.parse(share.expiresAt) < now) return null;
+  // Skip fresh observations cheaply, then let the conditional update resolve concurrent requests.
   const last = share.lastUsedAt ? Date.parse(share.lastUsedAt) : 0;
-  if (Date.now() - last > 60_000) {
-    await db
-      .update(schema.shareLinks)
-      .set({ lastUsedAt: new Date().toISOString() })
-      .where(eq(schema.shareLinks.id, share.id));
+  if (now - last >= 60_000) {
+    after(recordShareUse(env.DB, share.id, now).catch(() => {
+      console.warn("Could not record share link usage");
+    }));
   }
   return share;
 }
@@ -236,7 +246,8 @@ async function serve(
   let flight = await getPacks(env, prefix);
   if (wanted !== null && wanted !== flight.version)
     flight = await getPacks(env, prefix, 5_000);
-  const cacheControl = fileCacheControl(wanted, flight.version);
+  const cacheControl = flightFilePolicy(wanted, flight.version);
+  if (cacheControl instanceof Response) return cacheControl;
   for (const pack of flight.packs) {
     const entry = pack.files[path];
     if (entry)
@@ -245,20 +256,29 @@ async function serve(
   return notFound();
 }
 
-export async function listFlights(env: Env, code: string) {
-  const listing = await env.files.list({
-    prefix: `sites/${code}/`,
-    delimiter: "/",
-  });
-  const flights = await Promise.all(
-    listing.delimitedPrefixes.map(async (p) => {
-      const obj = await env.files.get(`${p}flight.json`);
-      return obj ? ((await obj.json()) as Record<string, unknown>) : null;
-    }),
-  );
-  return flights
-    .filter((f): f is Record<string, unknown> => f !== null)
-    .sort((a, b) => String(a.dir).localeCompare(String(b.dir)));
+export async function listFlights(env: Pick<Env, "files">, code: string) {
+  const prefix = `sites/${code}/`;
+  const flights: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.files.list({ prefix, delimiter: "/", cursor });
+    const folders = page.delimitedPrefixes.filter((p) => p.startsWith(prefix) && /^\d{8}\/$/.test(p.slice(prefix.length)));
+    for (let i = 0; i < folders.length; i += 4) {
+      const batch = await Promise.all(folders.slice(i, i + 4).map(async (folder) => {
+        const obj = await env.files.get(`${folder}flight.json`);
+        if (!obj) return null;
+        const entry = await obj.json<Record<string, unknown>>().catch(() => null);
+        if (entry?.dir !== folder.slice(prefix.length, -1) || typeof entry.date !== "string") {
+          console.warn("Skipping an invalid flight manifest", { code, dir: folder.slice(prefix.length, -1) });
+          return null;
+        }
+        return entry;
+      }));
+      for (const entry of batch) if (entry) flights.push(entry);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return flights.sort((a, b) => String(a.dir).localeCompare(String(b.dir)));
 }
 
 async function siteJson(
@@ -305,17 +325,19 @@ export function flightVersion(entry: {
 }
 
 /**
- * Browsers keep a flight file a day: its URL carries the flight's version, and a replaced
- * flight is a new URL. A file asked for under another version than the one served (a stale
- * page, or a pack list read before the replace) must not be kept under that URL.
+ * A versioned range must not contain bytes from a different flight generation. We do not
+ * currently retain version-specific manifests, so a stale client must reload site.json.
  */
-export function fileCacheControl(
+export function flightFilePolicy(
   wanted: string | null,
   version: string | null,
-): string {
-  return wanted !== null && wanted !== version
-    ? "no-store"
-    : "private, max-age=86400";
+): string | Response {
+  if (wanted === null) return "no-store";
+  if (wanted !== version) return new Response("This flight was updated. Reload the viewer to continue.", {
+    status: 409,
+    headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" },
+  });
+  return "private, max-age=86400";
 }
 
 /**

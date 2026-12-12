@@ -108,9 +108,19 @@ function bboxOf(ring) {
 }
 
 export function polygonArea(ring) {
+  if (!ring.length) return 0;
+  const [ox, oy] = ring[0];
   let s = 0;
-  for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length]; s += p[0] * q[1] - q[0] * p[1]; }
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    s += (p[0] - ox) * (q[1] - oy) - (q[0] - ox) * (p[1] - oy);
+  }
   return Math.abs(s / 2);
+}
+
+function extendsBeyondRaster(bb, dsm, level) {
+  return bb.minx < dsm.ox || bb.maxx > dsm.ox + level.width * level.rx
+    || bb.maxy > dsm.oy || bb.miny < dsm.oy - level.height * level.ry;
 }
 
 // Base surfaces. Each returns { describe, at(x, y) → elevation ft }.
@@ -244,6 +254,7 @@ export async function computeVolume(dsm, ringIn, opts = {}) {
       }
     }
   }
+  if (n === nNo) throw new Error('No valid DSM samples inside the polygon.');
   const xy = dsm.xyScale ?? 1;
   const px = L.rx * L.ry * xy ** 2; // ft² per pixel
   cut *= px; fill *= px;
@@ -252,6 +263,7 @@ export async function computeVolume(dsm, ringIn, opts = {}) {
     cutFt3: cut, fillFt3: fill, netFt3: cut - fill,
     cutYd3: cut / FT3_PER_YD3, fillYd3: fill / FT3_PER_YD3, netYd3: (cut - fill) / FT3_PER_YD3,
     polygonAreaFt2: polygonArea(ring) * xy ** 2, coveredAreaFt2: (n - nNo) * px,
+    outsideFootprint: extendsBeyondRaster(bb, dsm, L),
     pixels: n, nodataPixels: nNo, levelIndex: L.index, resolutionFt: L.rx * xy,
     terrain: [zMin, zMax], baseRange: [bMin, bMax], vertices: verts,
     ms: { read: Math.round(tRead - t0), total: Math.round(performance.now() - t0) },
@@ -287,7 +299,7 @@ export async function computeChange(dsmA, dsmB, ringIn, opts = {}) {
   ]);
   const tRead = performance.now();
   const bad = (v, d) => !Number.isFinite(v) || v === d.nodata;
-  let added = 0, removed = 0, n = 0, nNo = 0, sumD = 0, dMin = Infinity, dMax = -Infinity;
+  let added = 0, removed = 0, n = 0, nNo = 0, outsidePixels = 0, sumD = 0, dMin = Infinity, dMax = -Infinity;
   const xs = [];
   for (let r = 0; r < WA.h; r++) {
     const y = dsmA.oy - (WA.r0 + r + 0.5) * LA.ry;
@@ -305,8 +317,9 @@ export async function computeChange(dsmA, dsmB, ringIn, opts = {}) {
         n++;
         const x = dsmA.ox + (WA.c0 + c + 0.5) * LA.rx;
         const cb = Math.floor((x - dsmB.ox) / LB.rx) - WB.c0;
+        if (rb < 0 || rb >= WB.h || cb < 0 || cb >= WB.w) { outsidePixels++; continue; }
         const va = a[r * WA.w + c];
-        const vb = rb >= 0 && rb < WB.h && cb >= 0 && cb < WB.w ? b[rb * WB.w + cb] : NaN;
+        const vb = b[rb * WB.w + cb];
         if (bad(va, dsmA) || bad(vb, dsmB)) { nNo++; continue; }
         const d = vb * dsmB.zScale - va * dsmA.zScale;
         sumD += d; if (d < dMin) dMin = d; if (d > dMax) dMax = d;
@@ -316,13 +329,15 @@ export async function computeChange(dsmA, dsmB, ringIn, opts = {}) {
     }
   }
   const xy = dsmA.xyScale ?? 1;
-  const px = LA.rx * LA.ry * xy ** 2, valid = n - nNo; // px is ft² per pixel
+  const px = LA.rx * LA.ry * xy ** 2, valid = n - nNo - outsidePixels;
+  if (!valid) throw new Error('No overlapping valid DSM samples inside the polygon.');
   added *= px; removed *= px;
   return {
     addedFt3: added, removedFt3: removed, netFt3: added - removed,
     addedYd3: added / FT3_PER_YD3, removedYd3: removed / FT3_PER_YD3, netYd3: (added - removed) / FT3_PER_YD3,
     polygonAreaFt2: polygonArea(ring) * xy ** 2, comparedAreaFt2: valid * px,
-    meanChangeFt: valid ? sumD / valid : NaN, changeRange: [dMin, dMax],
+    meanChangeFt: sumD / valid, changeRange: [dMin, dMax],
+    outsideFootprint: extendsBeyondRaster(bb, dsmA, LA) || extendsBeyondRaster(bb, dsmB, LB),
     pixels: n, nodataPixels: nNo, resolutionFt: LA.rx * xy,
     ms: { read: Math.round(tRead - t0), total: Math.round(performance.now() - t0) },
   };

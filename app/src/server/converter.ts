@@ -10,6 +10,7 @@ import {
   type JobRequest,
   type Vertical,
 } from "./flights";
+import { readBoundedText } from "./http";
 import { sign, verify } from "./signing";
 
 /*
@@ -179,10 +180,8 @@ export async function handleConverterClaim(
   env: Env,
 ): Promise<Response> {
   if (request.method !== "POST") return text("Method not allowed", 405);
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_CLAIM_BYTES)
-    return text("Too large", 413);
-  const body = await request.text();
-  if (body.length > MAX_CLAIM_BYTES) return text("Too large", 413);
+  const body = await readBoundedText(request, MAX_CLAIM_BYTES);
+  if (body instanceof Response) return body;
   const signed = await verify(env.CONVERTER_KEY ?? "", {
     method: request.method,
     pathname: new URL(request.url).pathname,

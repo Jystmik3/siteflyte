@@ -249,6 +249,37 @@ export const flightJobParts = sqliteTable(
   (t) => [primaryKey({ columns: [t.jobId, t.fileIndex, t.partNumber] })],
 );
 
+// Deleted flights, kept for 30 days (src/server/trash.ts). Deleting a flight removes only its
+// flight.json from R2 (so it leaves every listing at once) and keeps that file's text here;
+// the packs stay where they are. Restoring writes flight.json back. After `purgeAfter`, or when
+// an owner deletes it for good, everything under the flight's folder is removed.
+// Times are UTC in the database's own form ("2026-12-10 23:05:00").
+export const deletedFlights = sqliteTable(
+  "deleted_flights",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    dir: text("dir").notNull(),
+    // The flight's date and label as its flight.json had them, for the list.
+    date: text("date").notNull().default(""),
+    label: text("label").notNull().default(""),
+    // flight.json exactly as it was.
+    flightJson: text("flight_json").notNull(),
+    deletedBy: text("deleted_by").notNull(),
+    deletedAt: text("deleted_at").notNull(),
+    purgeAfter: text("purge_after").notNull(),
+    restoredAt: text("restored_at"),
+    purgedAt: text("purged_at"),
+  },
+  (t) => [
+    index("deleted_flights_site_code").on(t.siteCode),
+    // One flight in the trash per site and date: its packs still sit in the date's folder.
+    uniqueIndex("deleted_flights_one_per_date")
+      .on(t.siteCode, t.dir)
+      .where(sql`restored_at IS NULL AND purged_at IS NULL`),
+  ],
+);
+
 // ---------- sign-in (src/server/signin.ts). Times here are epoch milliseconds.
 
 // People who can sign in: the owner and their staff. Clients never get a row; they use share

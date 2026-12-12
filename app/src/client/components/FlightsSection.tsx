@@ -897,7 +897,9 @@ export function FlightsSection({
               Delete the {deleting ? shortDate(deleting.dir) : ""} flight?
             </DialogTitle>
             <DialogDescription>
-              Clients will no longer see it. This can&apos;t be undone.
+              Clients will no longer see it. An owner can restore it for 30
+              days under &quot;Recently deleted&quot; on the site&apos;s Manage
+              page; after that it is removed for good.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

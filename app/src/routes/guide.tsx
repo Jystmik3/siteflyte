@@ -282,7 +282,11 @@ function Guide() {
           </ol>
           <p>
             To remove a flight, use the trash icon next to it under{" "}
-            <UI>Flight data</UI> on its date's page.
+            <UI>Flight data</UI> on its date's page. Clients stop seeing it at
+            once. For 30 days it is listed under <UI>Recently deleted</UI> on
+            the site's Manage page, where an owner can <UI>Restore</UI> it or{" "}
+            <UI>Delete permanently</UI>; after 30 days it is removed for good.
+            Until then no new flight can be uploaded for that date.
           </p>
         </Section>
 

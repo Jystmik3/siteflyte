@@ -3,6 +3,16 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { startConversion } from "./converter";
 import { fromOwnPage, readJson } from "./http";
+import {
+  deletePrefix,
+  isUniqueViolation,
+  Refused,
+  TRASHED_MESSAGE,
+  trashedFlight,
+  trashFlight,
+} from "./trash";
+
+export { isUniqueViolation };
 
 /*
  * Flight uploads and their conversion (signed-in staff only; everyone
@@ -21,7 +31,8 @@ import { fromOwnPage, readJson } from "./http";
  *   POST   /data/<code>/flights/jobs/<id>/start               all files in: starts the converter → JobView
  *   POST   /data/<code>/flights/jobs/<id>/retry               a failed job again (attempt + 1) → JobView
  *   DELETE /data/<code>/flights/jobs/<id>                     cancels: aborts uploads, deletes raw files and the row
- *   DELETE /data/<code>/flights/<yyyymmdd>                    deletes a published flight (flight.json first)
+ *   DELETE /data/<code>/flights/<yyyymmdd>                    deletes a published flight: it goes to the
+ *                                                               trash for 30 days (src/server/trash.ts)
  *
  * Raw files go to R2 as multipart uploads under `sites/<code>/jobs/<id>/in/<role>/<name>`, in
  * 50 MiB parts (Cloudflare refuses requests over 100 MB). Each finished part is recorded in
@@ -557,7 +568,7 @@ export async function handleFlights(
   // DELETE /flights/<yyyymmdd>
   if (rest.length === 1 && DIR.test(rest[0])) {
     if (method !== "DELETE") return text("Method not allowed", 405);
-    return deleteFlight(env, db, site, rest[0]);
+    return deleteFlight(env, db, site, rest[0], access.by);
   }
   if (rest[0] !== "jobs") return text("Not found", 404);
 
@@ -589,6 +600,9 @@ export async function handleFlights(
     } else if (row.state !== "failed") {
       return text("Only a failed conversion can be retried.", 409);
     }
+    // The date's flight is in the trash: its packs are still in the date's folder.
+    if (await trashedFlight(db, site, row.dir))
+      return text(TRASHED_MESSAGE(formatDir(row.dir)), 409);
     const sameDate = await db
       .select({
         id: schema.flightJobs.id,
@@ -773,6 +787,8 @@ async function createJob(
   const input = parseNewJob(body);
   if (typeof input === "string") return text(input, 400);
   const code = site.toLowerCase();
+  if (await trashedFlight(db, site, input.dir))
+    return text(TRASHED_MESSAGE(formatDir(input.dir)), 409);
   const live =
     input.replace && !input.meshOnly
       ? null
@@ -858,15 +874,6 @@ export function wrongKind(role: Role, name: string, b: Uint8Array): string | nul
   if (lower.endsWith(".png"))
     return startsWith(b, [0x89, 0x50, 0x4e, 0x47]) ? null : `${name} isn't a PNG image.`;
   return b.includes(0) ? `${name} isn't a text file.` : null;
-}
-
-/** A D1 "UNIQUE constraint failed" error, possibly wrapped by Drizzle. */
-export function isUniqueViolation(e: unknown): boolean {
-  for (let c: unknown = e, i = 0; c && i < 5; i++) {
-    if (/UNIQUE constraint failed/i.test(String((c as Error).message ?? c))) return true;
-    c = (c as { cause?: unknown }).cause;
-  }
-  return false;
 }
 
 /**
@@ -1187,20 +1194,6 @@ async function restartFile(
   return json(await refreshView(env, db, saved));
 }
 
-/** Deletes every object under a prefix. Returns how many there were. */
-async function deletePrefix(env: Env, prefix: string): Promise<number> {
-  let n = 0;
-  let cursor: string | undefined;
-  do {
-    const list = await env.files.list({ prefix, cursor, limit: 1000 });
-    const keys = list.objects.map((o) => o.key);
-    if (keys.length) await env.files.delete(keys);
-    n += keys.length;
-    cursor = list.truncated ? list.cursor : undefined;
-  } while (cursor);
-  return n;
-}
-
 /** Cancels an upload or clears a finished job: never while the converter is working on it. */
 async function deleteJob(env: Env, db: Db, row: JobRow): Promise<Response> {
   // Marked canceled first, so a start can't slip in while the files are deleted.
@@ -1230,30 +1223,25 @@ async function deleteJob(env: Env, db: Db, row: JobRow): Promise<Response> {
   return json({ ok: true });
 }
 
-/** A published flight: flight.json first (it disappears from site.json at once), then its packs. */
+/**
+ * A published flight goes to the trash: only its flight.json is removed (it disappears from
+ * site.json at once), and an owner can restore it for 30 days (src/server/trash.ts).
+ */
 async function deleteFlight(
   env: Env,
   db: Db,
   site: string,
   dir: string,
+  by: string,
 ): Promise<Response> {
-  const running = await db.query.flightJobs.findFirst({
-    where: and(
-      eq(schema.flightJobs.siteCode, site),
-      eq(schema.flightJobs.dir, dir),
-      eq(schema.flightJobs.state, "converting"),
-    ),
-  });
-  if (running)
-    return text("This flight is being converted. Wait for it to finish.", 409);
-  const prefix = `sites/${site.toLowerCase()}/${dir}/`;
-  const flight = await env.files.head(`${prefix}flight.json`);
-  if (flight) await env.files.delete(`${prefix}flight.json`);
-  const n = await deletePrefix(env, prefix);
-  if (!flight && n === 0) return text("Not found", 404);
+  try {
+    await trashFlight(env, db, site, dir, by);
+  } catch (e) {
+    if (e instanceof Refused) return text(e.message, e.status);
+    throw e;
+  }
   return json({ ok: true });
 }
-
 
 function json(data: unknown, status = 200) {
   return Response.json(data, {

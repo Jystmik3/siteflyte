@@ -77,6 +77,8 @@ export async function startConversion(
         eq(jobs.attempt, job.attempt),
         // One conversion or upload per flight date (start and retry check this too).
         sql`NOT EXISTS (SELECT 1 FROM flight_jobs o WHERE o.site_code = ${job.siteCode} AND o.dir = ${job.dir} AND o.id <> ${job.id} AND o.state IN ('uploading', 'converting'))`,
+        // Never for a date whose flight is in the trash (src/server/trash.ts).
+        sql`NOT EXISTS (SELECT 1 FROM deleted_flights d WHERE d.site_code = ${job.siteCode} AND d.dir = ${job.dir} AND d.restored_at IS NULL AND d.purged_at IS NULL)`,
       ),
     )
     .returning();

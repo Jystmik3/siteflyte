@@ -9,6 +9,7 @@ import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights } from "@/server/data";
 import type { AppUser } from "@/server/session";
 import { setSiteClosed } from "@/server/siteClosed";
+import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
 import { siteLocation } from "@/server/siteLocation";
 
 const codeInput = z.object({
@@ -109,6 +110,8 @@ export const getSite = createServerFn()
         label: String(f.label ?? ""),
         layers: (f.layers as string[]) ?? [],
       })),
+      // Deleted flights that can still be restored (owners restore; staff see the list).
+      trash: manage ? await listTrash(db, code) : [],
       shares: manage
         ? await db
             .select({
@@ -136,6 +139,26 @@ export const closeSite = createServerFn({ method: "POST" })
   .validator(codeInput.extend({ closed: z.boolean() }))
   .handler(async ({ data }) => {
     return { closedAt: await setSiteClosed(env.DB, data.code, data.closed) };
+  });
+
+const trashInput = codeInput.extend({ id: z.string().uuid() });
+
+/** Puts a deleted flight back (src/server/trash.ts). Owners only. */
+export const restoreDeletedFlight = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(trashInput)
+  .handler(async ({ data }) => {
+    await restoreFlight(env, db, data.code, data.id);
+    return { ok: true };
+  });
+
+/** Removes a deleted flight for good, ahead of its 30 days. Owners only. */
+export const purgeDeletedFlight = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(trashInput)
+  .handler(async ({ data }) => {
+    await purgeFlightNow(env, db, data.code, data.id);
+    return { ok: true };
   });
 
 /**

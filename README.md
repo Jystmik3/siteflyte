@@ -225,8 +225,10 @@ issued before this policy was in place.
 
 ### Backups
 
-SiteFlyte does not back up your data yet. A flight or site you delete is gone. Keep the
-files you uploaded from, and see Cloudflare's own tools for the database (D1 Time Travel
+SiteFlyte does not back up your data yet: there is no copy outside your own Cloudflare
+account. A flight you delete can be restored for 30 days (an owner does it under "Recently
+deleted" on the site's Manage page); after that it is gone, and so is a site you remove.
+Keep the files you uploaded from, and see Cloudflare's own tools for the database (D1 Time Travel
 and `wrangler d1 export`).
 
 ## Accounts and sign-in

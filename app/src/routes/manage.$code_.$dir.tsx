@@ -46,6 +46,7 @@ function DatePage() {
   const { site } = data;
   const code = site.code.toLowerCase();
   const flight = data.flights.find((f) => f.dir === dir);
+  const deleted = data.trash.find((t) => t.dir === dir);
   return (
     <AppShell
       nav={
@@ -81,7 +82,14 @@ function DatePage() {
         }
       />
       <VStack gap={8}>
-        {!flight && (
+        {deleted && (
+          <Banner
+            status="warning"
+            title="This date's flight was deleted"
+            description={`It can be restored for ${deleted.daysLeft} more ${deleted.daysLeft === 1 ? "day" : "days"} under "Recently deleted" on the site's Manage page. A new flight can't be uploaded for this date until an owner restores it or deletes it permanently.`}
+          />
+        )}
+        {!flight && !deleted && (
           <Banner
             status="info"
             title="This date has no flight yet"

@@ -29,11 +29,14 @@ import { CopyButton } from "@/client/components/CopyButton";
 import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
 import { PageHeader } from "@/client/components/PageHeader";
+import { longDate } from "@/client/lib/dates";
 import {
   closeSite,
   createShare,
   deleteShare,
   getSite,
+  purgeDeletedFlight,
+  restoreDeletedFlight,
   setShareEnabled,
 } from "@/serverFunctions/sites";
 
@@ -181,6 +184,63 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
       )}
 
       <DatesSection code={code} flights={data.flights} />
+
+      {data.trash.length > 0 && (
+        <Block
+          title="Recently deleted"
+          description={
+            "A deleted flight can be restored for 30 days; after that it is removed for good. Until then no new flight can be uploaded for its date." +
+            (data.owner ? "" : " An owner can restore it or delete it permanently.")
+          }
+        >
+          <Card padding={1}>
+            <List hasDividers>
+              {data.trash.map((t) => (
+                <ListItem
+                  key={t.id}
+                  startContent={<Icon icon={Trash2} color="secondary" />}
+                  label={
+                    <Text weight="medium" maxLines={1}>
+                      {longDate(t.dir)}
+                      {t.label ? ` · ${t.label}` : ""}
+                    </Text>
+                  }
+                  description={
+                    `Deleted ${localDate(t.deletedAt)} by ${t.deletedBy} · ` +
+                    (t.daysLeft === 0
+                      ? "removed at the next daily clean-up"
+                      : `${t.daysLeft} ${t.daysLeft === 1 ? "day" : "days"} left`)
+                  }
+                  endContent={
+                    data.owner ? (
+                      <HStack gap={2} vAlign="center">
+                        <Button
+                          label="Restore"
+                          size="sm"
+                          clickAction={() => run(() => restoreDeletedFlight({ data: { code, id: t.id } }))}
+                        />
+                        <Button
+                          label="Delete permanently"
+                          size="sm"
+                          clickAction={() => {
+                            if (
+                              !window.confirm(
+                                `Delete the ${longDate(t.dir)} flight permanently? Its files are removed now. This can't be undone.`,
+                              )
+                            )
+                              return;
+                            void run(() => purgeDeletedFlight({ data: { code, id: t.id } }));
+                          }}
+                        />
+                      </HStack>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </List>
+          </Card>
+        </Block>
+      )}
 
       <Block
         title="Share links"

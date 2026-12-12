@@ -60,6 +60,13 @@ class Gateway:
         self.log.append(("delete", key))
         self.objects.pop(key, None)
 
+    def claim(self, body):
+        """The portal's gate-only claim: `refuse` is raised instead, when set."""
+        self.log.append(("claim", body))
+        if getattr(self, "refuse", None):
+            raise self.refuse
+        return {"horizontal": None, "vertical": None, "grid": None}
+
 
 def built_mesh(mesh_dir, out, work):
     """Stands in for Obj2Tiles: a tileset and one tile."""
@@ -183,6 +190,42 @@ class RunTest(unittest.TestCase):
         status = self.run_job(gw, mesh=build_then_delete)
         self.assertEqual((status["state"], status["message"]), ("failed", NO_FLIGHT_FOR_MESH))
         self.assertFalse([k for k in gw.objects if k.startswith(PREFIX)])
+
+    def test_the_portal_is_asked_with_a_gate_only_claim_right_before_flight_json(self):
+        gw = Gateway({**self.inputs, PREFIX + "flight.json": json.dumps(flight(["2dabc121"])).encode()})
+        self.run_job(gw)
+        write = gw.log.index(("put", PREFIX + "flight.json"))
+        self.assertEqual(gw.log[write - 1], ("claim", {"jobId": JOB_ID, "attempt": 1, "site": SITE,
+                                                       "horizontal": None, "vertical": None, "grid": None}))
+        self.assertEqual(len([e for e in gw.log if e[0] == "claim"]), 1)  # no old mesh pack: nothing to delete
+
+    def test_the_portal_is_asked_again_before_an_earlier_mesh_pack_is_deleted(self):
+        gw = Gateway({**self.inputs,
+                      PREFIX + "flight.json": json.dumps(flight(["msolder1", "2dabc121"], ("ortho", "mesh"))).encode(),
+                      PREFIX + "msolder1.json": old_index("msolder1", 1), PREFIX + "msolder1.000": b"x"})
+        self.run_job(gw)
+        first_delete = next(i for i, e in enumerate(gw.log) if e[0] == "delete" and e[1].startswith(PREFIX))
+        self.assertEqual(gw.log[first_delete - 1][0], "claim")
+        self.assertGreater(first_delete, gw.log.index(("put", PREFIX + "flight.json")))
+
+    def test_a_canceled_job_or_closed_site_publishes_nothing_and_leaves_the_flight(self):
+        before = {PREFIX + "flight.json": json.dumps(flight(["msolder1", "2dabc121"], ("ortho", "mesh"))).encode(),
+                  PREFIX + "msolder1.json": old_index("msolder1", 1), PREFIX + "msolder1.000": b"x"}
+        gw = Gateway({**self.inputs, **before})
+        gw.refuse = convert.default_gateway.Refused(409, "No such conversion running")
+        status = self.run_job(gw)
+        self.assertEqual((status["state"], status["message"]), ("failed", convert.STOPPED))
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
+        self.assertEqual(self.sleeps, [])
+        self.assertTrue(all(k in gw.objects for k in self.inputs))  # raw files stay
+
+    def test_a_portal_that_cant_be_asked_publishes_nothing(self):
+        before = json.dumps(flight(["2dabc121"])).encode()
+        gw = Gateway({**self.inputs, PREFIX + "flight.json": before})
+        gw.refuse = convert.default_gateway.Refused(400, "Not a claim")  # a portal without the gate-only claim
+        status = self.run_job(gw)
+        self.assertEqual((status["state"], status["message"]), ("failed", convert.CANT_CONFIRM))
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, {PREFIX + "flight.json": before})
 
     def test_a_pack_name_already_live_is_never_overwritten(self):
         gw = Gateway({**self.inputs, PREFIX + "flight.json": json.dumps(flight(["msmesh11", "2dabc121"])).encode()})

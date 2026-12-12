@@ -326,7 +326,9 @@ def publish_gate(gw, job, horizontal):
     a yes, nothing is published.
 
     The claim carries the flight's own horizontal and no heights or grid. check() has claimed
-    by now, so the site has its system and this claim fills nothing in.
+    by now, so the site has its system and this claim fills nothing in. A mesh-only job reads
+    no coordinate system: its horizontal is None, a gate-only claim, which the portal checks
+    the same way and which writes nothing to the site.
     """
     body = {"jobId": job["jobId"], "attempt": job["attempt"], "site": job["site"],
             "horizontal": horizontal, "vertical": None, "grid": None}
@@ -722,11 +724,12 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
     st.start_heartbeat()
     state = {"uploaded": {}}
 
+    ask = publish_gate(gw, job, None)  # gate-only: a mesh-only job has no system to claim with
+
     def gate():
-        # A mesh-only job reads no coordinate system, and the portal's claim needs one: all
-        # that can be checked from here is that no newer attempt of this job has started.
-        if st.superseded():
+        if st.superseded():  # a newer attempt owns status.json: no need to ask
             raise Stopped(STOPPED)
+        ask()
 
     try:
         shutil.rmtree(work, ignore_errors=True)

@@ -205,4 +205,10 @@ describe("claimIsJobs", () => {
     expect(claimIsJobs({ ...claim, attempt: "2" }, job)).toBe(false);
     expect(claimIsJobs(null, job)).toBe(false);
   });
+
+  it("forwards a mesh-only job's gate-only claim (no systems), for this job only", () => {
+    const gate = { ...claim, horizontal: null, vertical: null, grid: null };
+    expect(claimIsJobs(gate, job)).toBe(true);
+    expect(claimIsJobs({ ...gate, attempt: 3 }, job)).toBe(false);
+  });
 });

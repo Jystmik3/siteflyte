@@ -15,11 +15,12 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppShell } from "@/client/components/AppShell";
 import { PageHeader } from "@/client/components/PageHeader";
-import { sizeText } from "@/server/usage";
+import { REFRESH_NOW, sizeText } from "@/server/usage";
 import {
   getAccounts,
   getUsage,
   inviteAccount,
+  refreshUsageNow,
   removeAccount,
   resendInvite,
   setAccountEnabled,
@@ -264,15 +265,33 @@ function People({ data }: { data: Loaded }) {
 
 type Usage = Awaited<ReturnType<typeof getUsage>>["sites"];
 
+/** A database time (UTC, "2026-12-10 23:05:00") as the panel shows it, in Mountain Time. */
+const countedText = (at: string | null) => (at ? when.format(new Date(`${at.replace(" ", "T")}Z`)) : "Not counted yet");
+
 /** Storage and conversion time per site: the two things a copy pays Cloudflare for. */
 function UsagePanel() {
   const [sites, setSites] = useState<Usage | null>(null);
   const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     getUsage()
       .then((r) => setSites(r.sites))
       .catch(() => setFailed(true));
   }, []);
+  async function refresh() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await refreshUsageNow();
+      setSites(r.sites);
+      setNote(`Counted ${r.refreshed} ${r.refreshed === 1 ? "site" : "sites"} again.`);
+    } catch {
+      setNote("Couldn't count again. Try once more in a minute.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const cell = { padding: "6px 10px", textAlign: "left" as const, verticalAlign: "top" as const };
   const num = { ...cell, textAlign: "right" as const, whiteSpace: "nowrap" as const };
   const total = (pick: (s: Usage[number]) => number) => (sites ?? []).reduce((sum, s) => sum + pick(s), 0);
@@ -282,14 +301,24 @@ function UsagePanel() {
         <Heading level={2}>Usage</Heading>
         <Text type="supporting" color="secondary">
           What each site stores, and how long its flights took to convert. Storage and converter
-          time are what this copy costs to run; nothing here is billed to anyone.
+          time are what this copy costs to run; nothing here is billed to anyone. Storage is
+          counted once a day, a few sites at a time, so each row says when its figure was counted
+          (Mountain Time). Conversion minutes include attempts that failed or were retried.
         </Text>
       </VStack>
+      {sites !== null && sites.length > 0 && (
+        <HStack gap={3} vAlign="center" wrap="wrap">
+          <Button label={busy ? "Counting…" : "Refresh now"} isDisabled={busy} clickAction={refresh} />
+          <Text type="supporting" color="secondary">
+            {note ?? `Counts the ${REFRESH_NOW.sites} sites with the oldest figures again.`}
+          </Text>
+        </HStack>
+      )}
       <Card padding={2}>
         {failed ? (
           <Text color="secondary">Couldn't load usage. Reload the page to try again.</Text>
         ) : sites === null ? (
-          <Text color="secondary">Adding it up…</Text>
+          <Text color="secondary">Loading…</Text>
         ) : sites.length === 0 ? (
           <Text color="secondary">No sites yet.</Text>
         ) : (
@@ -300,6 +329,7 @@ function UsagePanel() {
                   <th scope="col" style={{ ...cell, fontWeight: 600 }}>Site</th>
                   <th scope="col" style={{ ...num, fontWeight: 600 }}>Stored</th>
                   <th scope="col" style={{ ...num, fontWeight: 600 }}>Files</th>
+                  <th scope="col" style={{ ...num, fontWeight: 600 }}>Storage as of</th>
                   <th scope="col" style={{ ...num, fontWeight: 600 }}>Flights converted</th>
                   <th scope="col" style={{ ...num, fontWeight: 600 }}>Conversion minutes</th>
                 </tr>
@@ -310,8 +340,9 @@ function UsagePanel() {
                     <td style={{ ...cell, overflowWrap: "anywhere" }}>
                       {s.name} <Text type="supporting" color="secondary">{s.code}</Text>
                     </td>
-                    <td style={num}>{sizeText(s.bytes)}</td>
-                    <td style={num}>{s.files.toLocaleString("en-US")}</td>
+                    <td style={num}>{s.bytes === null ? "" : sizeText(s.bytes)}</td>
+                    <td style={num}>{s.files === null ? "" : s.files.toLocaleString("en-US")}</td>
+                    <td style={num}>{countedText(s.countedAt)}</td>
                     <td style={num}>{s.flights}</td>
                     <td style={num}>{s.minutes.toFixed(0)}</td>
                   </tr>
@@ -320,8 +351,9 @@ function UsagePanel() {
               <tfoot>
                 <tr style={{ borderTop: "2px solid var(--color-border, rgba(128,128,128,.4))", fontWeight: 600 }}>
                   <td style={cell}>All sites</td>
-                  <td style={num}>{sizeText(total((s) => s.bytes))}</td>
-                  <td style={num}>{total((s) => s.files).toLocaleString("en-US")}</td>
+                  <td style={num}>{sizeText(total((s) => s.bytes ?? 0))}</td>
+                  <td style={num}>{total((s) => s.files ?? 0).toLocaleString("en-US")}</td>
+                  <td style={num} />
                   <td style={num}>{total((s) => s.flights)}</td>
                   <td style={num}>{total((s) => s.minutes).toFixed(0)}</td>
                 </tr>

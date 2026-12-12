@@ -6,6 +6,7 @@ import { abortUpload } from "./panoramas";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./trash";
+import { refreshUsage } from "./usage";
 
 /*
  * The daily clean-up, run by a Cron Trigger (wrangler.jsonc "triggers", entry.worker.ts):
@@ -20,6 +21,8 @@ import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./tra
  *   6 media         removes photos, panoramas, videos and plans whose upload never finished,
  *                   and aborts the video uploads they left open
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
+ *   8 usage         recounts what a few sites store, oldest count first, for the owner's
+ *                   Usage panel (src/server/usage.ts)
  *
  * Every job handles a capped number of rows and objects per run and carries on the next day,
  * so one run stays well inside a Worker's limits. Every job is safe to run twice: each step
@@ -46,6 +49,8 @@ export const CAPS = {
   packObjects: 2000,
   media: 25,
   systems: 20,
+  usageSites: 20,
+  usageObjects: 100_000,
 };
 
 const INPUTS_GONE =
@@ -63,6 +68,7 @@ export async function runSweep(env: Env, now = new Date()): Promise<SweepSummary
     ["packs", () => removeOrphanPacks(env, now)],
     ["media", () => removeUnfinishedMedia(env, now)],
     ["systems", () => settleCrsClaims(env)],
+    ["usage", () => refreshUsage(env.DB, env.files, { sites: CAPS.usageSites, objects: CAPS.usageObjects }, now)],
   ];
   const summary: SweepSummary = {};
   for (const [name, job] of jobs) {

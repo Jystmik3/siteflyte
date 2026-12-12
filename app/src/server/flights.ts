@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
+import { outcomeOf, recordAttempt, STALLED } from "./attempts";
 import { startConversion } from "./converter";
 import { fromOwnPage, readJson } from "./http";
 import { dbTime } from "./siteClosed";
@@ -178,7 +179,6 @@ const STALL_MS = 15 * 60_000;
 const NO_STATUS_MS = 20 * 60_000;
 const MAX_RUN_MS = 75 * 60_000;
 const KEEP_FINISHED_MS = 7 * 24 * 60 * 60_000;
-const STALLED = "The conversion stopped responding. Retry it.";
 
 const ROLES: Role[] = ["ortho", "dsm", "pointcloud", "mesh"];
 const EXT: Record<Role, RegExp> = {
@@ -649,9 +649,15 @@ export async function handleFlights(
         `Another upload for ${formatDir(row.dir)} is uploading or converting. Finish or cancel it first.`,
         409,
       );
+    // Starting again clears the last attempt's time from the row: put it on record first
+    // (nothing happens if it already is).
+    await recordAttempt(env.DB, row, outcomeOf(row, "superseded"));
     const started = await startConversion(env, row);
     if (!started)
       return text("This upload changed in the meantime. Reload the page.", 409);
+    // The converter refused the job or could not be reached: that attempt ended at once.
+    if (started.state === "failed")
+      await recordAttempt(env.DB, { ...started, minutes: started.minutes ?? 0 }, "failed");
     return json(jobView(started, [], null, Date.now()));
   }
 
@@ -746,6 +752,21 @@ export async function refreshView(
       await db
         .delete(schema.flightJobParts)
         .where(eq(schema.flightJobParts.jobId, row.id));
+    // The attempt goes on record for the Usage panel (src/server/attempts.ts). One that
+    // stopped responding ran until the converter's last report, as far as anyone knows.
+    if (saved) {
+      const stalled = view.state === "failed" && view.message === STALLED;
+      const last = status && status.attempt === row.attempt ? status.updatedAt : null;
+      await recordAttempt(
+        env.DB,
+        {
+          ...row,
+          finishedAt: view.finishedAt,
+          minutes: stalled ? (last ? minutesBetween(row.startedAt, last) : null) : view.minutes,
+        },
+        stalled ? "stalled" : view.state === "done" ? "done" : "failed",
+      );
+    }
     // Done: the system this job claimed for the site stays. Failed: it goes again, if the
     // site has no flight (src/server/siteCrs.ts).
     if (saved) await releaseCrsClaim(env, row.siteCode);
@@ -1308,6 +1329,8 @@ export async function removeJob(env: Env, db: Db, row: JobRow): Promise<void> {
   await db
     .delete(schema.flightJobParts)
     .where(eq(schema.flightJobParts.jobId, row.id));
+  // The row is about to go: its last attempt stays on record (if it is not there already).
+  await recordAttempt(env.DB, row, "canceled");
   await db
     .delete(schema.flightJobs)
     .where(

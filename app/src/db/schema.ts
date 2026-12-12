@@ -272,6 +272,46 @@ export const flightJobs = sqliteTable(
   ],
 );
 
+// One row per conversion attempt that has ended, for the owner's Usage panel
+// (src/server/attempts.ts, src/server/usage.ts). flight_jobs keeps only its latest attempt's
+// time and loses it on a retry, and the job row itself goes when an upload is canceled or
+// cleared; these rows are added when an attempt settles and are never deleted.
+// `outcome`: done, failed, stalled (the converter stopped responding), canceled (the job was
+// removed before its last attempt was recorded) or superseded (a later attempt started first).
+// `minutes` is converter run time; null when it is not known. Times are as the job has them.
+export const jobAttempts = sqliteTable(
+  "job_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    jobId: text("job_id").notNull(),
+    siteCode: text("site_code").notNull(),
+    dir: text("dir").notNull(),
+    attempt: integer("attempt").notNull(),
+    startedAt: text("started_at"),
+    endedAt: text("ended_at"),
+    minutes: real("minutes"),
+    outcome: text("outcome", {
+      enum: ["done", "failed", "stalled", "canceled", "superseded"],
+    }).notNull(),
+  },
+  (t) => [
+    // An attempt is recorded once, whichever part of the app sees it end first.
+    uniqueIndex("job_attempts_job_attempt").on(t.jobId, t.attempt),
+    index("job_attempts_site_code").on(t.siteCode),
+  ],
+);
+
+// What each site stores in the bucket, as last counted (src/server/usage.ts). Counting lists
+// every object of a site, so it is done by the daily sweep, a few sites at a time, and by the
+// owner's "Refresh now"; the Usage panel only reads this. `computedAt` is UTC in the
+// database's own form ("2026-12-10 23:05:00").
+export const usageCache = sqliteTable("usage_cache", {
+  siteCode: text("site_code").primaryKey(),
+  bytes: integer("bytes").notNull(),
+  objects: integer("objects").notNull(),
+  computedAt: text("computed_at").notNull(),
+});
+
 // The parts of each file's multipart upload that finished, so an upload can resume.
 export const flightJobParts = sqliteTable(
   "flight_job_parts",

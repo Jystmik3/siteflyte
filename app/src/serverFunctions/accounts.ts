@@ -18,7 +18,7 @@ import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware
 import { currentUser } from "@/server/session";
 import { sourceUrl } from "@/server/settings";
 import { allowEmail, coarseOrigin, logEvent, normalizeEmail } from "@/server/signin";
-import { siteUsage } from "@/server/usage";
+import { REFRESH_NOW, refreshUsage, siteUsage } from "@/server/usage";
 
 function requestOrigin() {
   const request = getRequest();
@@ -73,11 +73,22 @@ export const getAccounts = createServerFn()
 
 /**
  * The Usage panel on the Accounts page: storage and conversion time per site. Owner only.
- * Asked for separately from the page, because it reads the whole file list.
+ * It reads the saved counts (src/server/usage.ts); nothing is listed in the bucket here.
  */
 export const getUsage = createServerFn()
   .middleware([ensureOwnerMiddleware])
-  .handler(async () => ({ sites: await siteUsage(env.DB, env.files) }));
+  .handler(async () => ({ sites: await siteUsage(env.DB) }));
+
+/**
+ * "Refresh now": recounts what a few sites store (the ones never counted, then the oldest
+ * counts) and answers with the panel's figures. Owner only.
+ */
+export const refreshUsageNow = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .handler(async () => {
+    const done = await refreshUsage(env.DB, env.files, REFRESH_NOW);
+    return { refreshed: done.sites, sites: await siteUsage(env.DB) };
+  });
 
 const id = z.object({ id: z.string().min(1).max(100) });
 const role = z.enum(["owner", "staff"]);

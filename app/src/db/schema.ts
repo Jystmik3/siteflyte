@@ -232,6 +232,12 @@ export const flightJobs = sqliteTable(
     finishedAt: text("finished_at"),
     // Converter run time, minutes.
     minutes: real("minutes"),
+    // When a part of this upload last arrived (UTC, "2026-12-10 23:05:00"); null until the
+    // first one. The daily sweep cancels an upload nothing has arrived for in 7 days.
+    activityAt: text("activity_at"),
+    // When the daily sweep removed a failed job's uploaded files (30 days after it failed);
+    // from then on it can't be retried.
+    inputsPurgedAt: text("inputs_purged_at"),
   },
   (t) => [
     index("flight_jobs_site_code").on(t.siteCode),

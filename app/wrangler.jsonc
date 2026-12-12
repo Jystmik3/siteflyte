@@ -26,6 +26,9 @@
   ],
   // Lowercase binding name on purpose: the code reads env.files.
   "r2_buckets": [{ "binding": "files", "bucket_name": "siteflyte-files" }],
+  // Once a day (09:17 UTC) the app cleans up after itself: flights deleted more than 30 days
+  // ago, abandoned uploads, files nothing uses any more (src/server/sweep.ts).
+  "triggers": { "crons": ["17 9 * * *"] },
   // Sends sign-in codes through Cloudflare Email Service (the default EMAIL_PROVIDER). The
   // domain of EMAIL_FROM must be set up for Email Sending in this Cloudflare account. A copy
   // that uses Resend can remove this binding.

@@ -1012,7 +1012,7 @@ function JobCard({
       {error && <p className="text-destructive">{error}</p>}
       {job.state !== "converting" && (
         <div className="flex gap-2">
-          {job.state === "failed" && (
+          {job.state === "failed" && !job.inputsGone && (
             <Button size="sm" disabled={working} onClick={onRetry}>
               Retry
             </Button>

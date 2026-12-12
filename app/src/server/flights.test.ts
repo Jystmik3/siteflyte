@@ -221,6 +221,8 @@ describe("jobView", () => {
     startedAt: new Date(T0).toISOString(),
     finishedAt: null,
     minutes: null,
+    activityAt: null,
+    inputsPurgedAt: null,
   };
   const status = (over: Partial<JobStatus> = {}): JobStatus => ({
     jobId: row.id,

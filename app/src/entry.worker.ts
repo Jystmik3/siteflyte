@@ -6,6 +6,7 @@ import { handleData } from "./server/data";
 import { gate } from "./server/gate";
 import { withSecurityHeaders } from "./server/headers";
 import { currentUser, isLocalHost } from "./server/session";
+import { runSweep } from "./server/sweep";
 
 // Every request the asset server doesn't answer comes here. What is open without signing in:
 //   /health                       an uptime check; says nothing about the copy
@@ -16,6 +17,7 @@ import { currentUser, isLocalHost } from "./server/session";
 // Everything else needs a signed-in person (src/server/session.ts).
 // Flight data and share links are answered before the React app: they are byte ranges out
 // of R2, not pages.
+// Once a day a Cron Trigger (wrangler.jsonc "triggers") runs the clean-up in src/server/sweep.ts.
 type Env = Cloudflare.Env;
 
 export default {
@@ -26,6 +28,9 @@ export default {
       console.error(error);
       return withSecurityHeaders(new Response("Something went wrong.", { status: 500 }));
     }
+  },
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runSweep(env));
   },
 } satisfies ExportedHandler<Env>;
 

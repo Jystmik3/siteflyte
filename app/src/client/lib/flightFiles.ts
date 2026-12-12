@@ -56,6 +56,8 @@ export type JobView = {
   startedAt: string | null;
   finishedAt: string | null;
   minutes: number | null;
+  /** A failed job whose uploaded files were removed (after 30 days): it can't be retried. */
+  inputsGone?: boolean;
 };
 
 const GB = 1024 ** 3;

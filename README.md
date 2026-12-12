@@ -167,6 +167,15 @@ first (on a fork: "Sync fork" on GitHub). Migrations only ever add to the databa
 converter is rebuilt by itself when the update brought changes to `converter/` (or add
 `--converter`); it keeps its key.
 
+Once a day the app cleans up after itself (flights deleted more than 30 days ago, abandoned
+uploads, files nothing uses any more). A Cron Trigger starts that, and it is set in each
+copy's own config file, which an update does not change. Add this block once to every
+`app/wrangler.<name>.jsonc` made before 12 December 2026, next to `"vars"`, then update:
+
+```jsonc
+"triggers": { "crons": ["17 9 * * *"] },
+```
+
 ### Closing a site, and counting sites
 
 When a site's work is finished, an owner can close it: the site's Manage page, "Close this

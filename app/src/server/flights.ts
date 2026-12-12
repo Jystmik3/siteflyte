@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { startConversion } from "./converter";
 import { fromOwnPage, readJson } from "./http";
+import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import {
   deletePrefix,
@@ -156,6 +157,8 @@ export type JobView = {
   startedAt: string | null;
   finishedAt: string | null;
   minutes: number | null;
+  /** A failed job whose uploaded files were removed (after 30 days): it can't be retried. */
+  inputsGone: boolean;
 };
 
 // ---------- limits
@@ -200,7 +203,7 @@ const partBytes = (size: number, n: number) =>
 
 const rawKey = (code: string, jobId: string, role: Role, name: string) =>
   `sites/${code.toLowerCase()}/jobs/${jobId}/in/${role}/${name}`;
-const jobPrefix = (code: string, jobId: string) =>
+export const jobPrefix = (code: string, jobId: string) =>
   `sites/${code.toLowerCase()}/jobs/${jobId}/`;
 const statusKey = (code: string, jobId: string) =>
   `${jobPrefix(code, jobId)}status.json`;
@@ -397,6 +400,7 @@ export function jobView(
     startedAt: row.startedAt,
     finishedAt,
     minutes,
+    inputsGone: row.inputsPurgedAt !== null,
   };
 }
 
@@ -610,6 +614,11 @@ export async function handleFlights(
         return text("Some files haven't finished uploading.", 409);
     } else if (row.state !== "failed") {
       return text("Only a failed conversion can be retried.", 409);
+    } else if (row.inputsPurgedAt) {
+      return text(
+        "This flight's uploaded files were removed 30 days after it failed, so it can't be retried. Upload the flight again.",
+        409,
+      );
     }
     // The date's flight is in the trash: its packs are still in the date's folder.
     if (await trashedFlight(db, site, row.dir))
@@ -690,7 +699,7 @@ async function readStatus(env: Env, row: JobRow): Promise<JobStatus | null> {
 }
 
 /** The job as the page sees it; a conversion that ended (or stopped responding) is saved. */
-async function refreshView(
+export async function refreshView(
   env: Env,
   db: Db,
   row: JobRow,
@@ -1042,6 +1051,11 @@ async function uploadPart(
       ],
       set: { etag: part.etag, size: want },
     });
+  // The daily sweep cancels an upload nothing has arrived for in 7 days (src/server/sweep.ts).
+  await db
+    .update(schema.flightJobs)
+    .set({ activityAt: dbTime(new Date()) })
+    .where(eq(schema.flightJobs.id, row.id));
   return json({ partNumber: n });
 }
 
@@ -1223,7 +1237,16 @@ async function deleteJob(env: Env, db: Db, row: JobRow): Promise<Response> {
     )
     .returning();
   if (!canceled) return text("Wait for the conversion to finish.", 409);
-  for (const f of parseFiles(canceled.files))
+  await removeJob(env, db, canceled);
+  return json({ ok: true });
+}
+
+/**
+ * Removes a job that is marked canceled: aborts its unfinished uploads, deletes its raw files
+ * and its rows. Safe to run again on a job it didn't finish removing (the daily sweep does).
+ */
+export async function removeJob(env: Env, db: Db, row: JobRow): Promise<void> {
+  for (const f of parseFiles(row.files))
     if (f.uploadId && !f.done)
       await env.files
         .resumeMultipartUpload(f.key, f.uploadId)
@@ -1233,9 +1256,15 @@ async function deleteJob(env: Env, db: Db, row: JobRow): Promise<Response> {
   await db
     .delete(schema.flightJobParts)
     .where(eq(schema.flightJobParts.jobId, row.id));
-  await db.delete(schema.flightJobs).where(eq(schema.flightJobs.id, row.id));
+  await db
+    .delete(schema.flightJobs)
+    .where(
+      and(
+        eq(schema.flightJobs.id, row.id),
+        eq(schema.flightJobs.state, "canceled"),
+      ),
+    );
   await releaseCrsClaim(env, row.siteCode);
-  return json({ ok: true });
 }
 
 /**

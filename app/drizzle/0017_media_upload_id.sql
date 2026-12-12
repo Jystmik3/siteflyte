@@ -1,0 +1,1 @@
+ALTER TABLE `panoramas` ADD `upload_id` text;

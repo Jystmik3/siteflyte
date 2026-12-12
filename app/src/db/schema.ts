@@ -156,6 +156,8 @@ export const markups = sqliteTable(
 // 1080p export) plus thumb.jpg, and its flight path in `track`.
 // `flightDir` files it under a flight date (yyyymmdd).
 // `ready` turns on once every file is uploaded, so a half-finished upload never shows.
+// From then on the files are never written again: they are served to be kept for a year
+// ("immutable"), so new content always means a new row and id.
 export const panoramas = sqliteTable(
   "panoramas",
   {
@@ -184,6 +186,10 @@ export const panoramas = sqliteTable(
     // { points: [[seconds, lat, lon, heightM, gimbalYaw, gimbalPitch], ...] }.
     track: text("track"),
     ready: integer("ready", { mode: "boolean" }).notNull().default(false),
+    // A video's multipart upload to R2 while it is under way, so an upload that never finishes
+    // can be aborted (by the page, or by the daily sweep). Null before it starts and once it
+    // is finished or aborted.
+    uploadId: text("upload_id"),
     createdBy: text("created_by").notNull(),
     createdAt: text("created_at")
       .notNull()

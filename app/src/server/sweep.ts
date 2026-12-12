@@ -2,6 +2,7 @@ import { and, asc, eq, gte, isNull, lt, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { jobPrefix, refreshView, removeJob } from "./flights";
+import { abortUpload } from "./panoramas";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./trash";
@@ -16,7 +17,8 @@ import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./tra
  *                   stays and says so; Retry is then refused)
  *   4 deleted       removes flights that have been in the trash for 30 days
  *   5 packs         removes pack files in a date's folder that its flight no longer names
- *   6 media         removes photos, panoramas, videos and plans whose upload never finished
+ *   6 media         removes photos, panoramas, videos and plans whose upload never finished,
+ *                   and aborts the video uploads they left open
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
  *
  * Every job handles a capped number of rows and objects per run and carries on the next day,
@@ -309,13 +311,17 @@ async function removeOrphanPacks(env: Env, now: Date) {
   return { folders: dirs, objects };
 }
 
-/** 6. Photos, panoramas, videos and plans never marked ready, a week after they were started. */
+/**
+ * 6. Photos, panoramas, videos and plans never marked ready, a week after they were started.
+ * A video upload that was left open is aborted, so R2 drops the pieces it still holds.
+ */
 async function removeUnfinishedMedia(env: Env, now: Date) {
   const before = dbTime(new Date(now.getTime() - UNFINISHED_MEDIA_MS));
   const counts: Record<string, number> = {};
-  for (const [table, folder] of [
-    ["panoramas", "panos"],
-    ["overlays", "overlays"],
+  let aborted = 0;
+  for (const [table, folder, uploadId] of [
+    ["panoramas", "panos", "upload_id"],
+    ["overlays", "overlays", "NULL"],
   ] as const) {
     const rows = await env.DB.prepare(
       `SELECT id, site_code FROM ${table} WHERE ready = 0 AND created_at < ? ORDER BY created_at LIMIT ?`,
@@ -325,15 +331,20 @@ async function removeUnfinishedMedia(env: Env, now: Date) {
     let n = 0;
     for (const r of rows.results) {
       // The row first, and not if it was marked ready in the meantime.
-      const gone = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ? AND ready = 0 RETURNING id`)
+      const gone = await env.DB.prepare(
+        `DELETE FROM ${table} WHERE id = ? AND ready = 0 RETURNING id, ${uploadId} AS upload_id`,
+      )
         .bind(r.id)
-        .first();
+        .first<{ id: string; upload_id: string | null }>();
       if (!gone) continue;
-      await deletePrefix(env, `sites/${r.site_code.toLowerCase()}/${folder}/${r.id}/`);
+      const prefix = `sites/${r.site_code.toLowerCase()}/${folder}/${r.id}/`;
+      if (await abortUpload(env, `${prefix}video.mp4`, gone.upload_id)) aborted++;
+      await deletePrefix(env, prefix);
       n++;
     }
     counts[table] = n;
   }
+  counts.uploadsAborted = aborted;
   return counts;
 }
 

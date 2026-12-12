@@ -19,10 +19,15 @@ import { fromOwnPage, readJson } from "./http";
  *   POST   /data/<code>/panoramas/<id>/video.mp4?uploads                 admins: start a video upload → { uploadId }
  *   PUT    /data/<code>/panoramas/<id>/video.mp4?uploadId=…&part=n       admins: one piece (≤ 50 MB) → { partNumber, etag }
  *   POST   /data/<code>/panoramas/<id>/video.mp4?uploadId=…              admins: { parts } finishes it
+ *   DELETE /data/<code>/panoramas/<id>/video.mp4                         admins: gives up an unfinished video upload
  *          (Cloudflare refuses requests over 100 MB, so videos go up to R2 in pieces.)
  *   POST   /data/<code>/panoramas/<id>/ready        admins: shows it, once every file is there
  *   PATCH  /data/<code>/panoramas/<id>              admins: { name?, description?, flightDir? }
  *   DELETE /data/<code>/panoramas/<id>              admins: the row and its files
+ *
+ * Files are served to be kept by the browser for a year ("immutable"), so the bytes behind an
+ * address must never change. Once an item is ready, every write to its files is refused (409):
+ * replacing a photo or video means uploading a new one, which gets a new id.
  *
  * The browser on the Manage page reads the GPS from the photo, makes the copies and cuts
  * the tiles (src/client/lib/panorama.ts), so the Worker only stores and serves bytes.
@@ -53,6 +58,9 @@ export function partProblem(n: number, size: number): { message: string; status:
   if (size > PART_MB * 1024 * 1024) return { message: "Part too large", status: 413 };
   return null;
 }
+/** Said when a write would change the files of an item that is already showing. */
+export const READY_MESSAGE =
+  "This item is already published, so its files can't be replaced. Upload it again as a new item, then delete this one.";
 type FileName = keyof typeof FILES;
 type Kind = "pano" | "photo" | "video";
 // The files each kind is made of; `ready` needs all of them.
@@ -209,8 +217,13 @@ export async function handlePanoramas(
   const row = await findRow(db, site, id);
   if (!row) return text("Not found", 404);
 
-  if (rest.length === 2 && part === "video.mp4" && row.kind === "video" && method !== "DELETE")
-    return uploadVideo(request, env, key(site, id, part));
+  // Once ready, the files are final: they are cached as immutable under this id.
+  const writesFile =
+    rest.length === 2 && isFile(part) && filesOf(row.kind).includes(part) && (method === "PUT" || part === "video.mp4");
+  if (writesFile && row.ready) return text(READY_MESSAGE, 409);
+
+  if (rest.length === 2 && part === "video.mp4" && row.kind === "video")
+    return uploadVideo(request, env, key(site, id, part), row);
 
   if (method === "PUT" && rest.length === 2 && isFile(part) && part !== "video.mp4" && filesOf(row.kind).includes(part)) {
     const want = part.endsWith(".bin") ? "application/octet-stream" : "image/jpeg";
@@ -236,9 +249,11 @@ export async function handlePanoramas(
     for (const f of filesOf(row.kind))
       if (!(await env.files.head(key(site, id, f)))) missing.push(f);
     if (missing.length) return text(`Missing files: ${missing.join(", ")}`, 409);
+    // A video upload still open would be a way to change the file later: it ends here.
+    await abortUpload(env, key(site, id, "video.mp4"), row.uploadId);
     await db
       .update(schema.panoramas)
-      .set({ ready: true })
+      .set({ ready: true, uploadId: null })
       .where(and(eq(schema.panoramas.id, id), eq(schema.panoramas.siteCode, site)));
     return json({ ok: true });
   }
@@ -257,6 +272,8 @@ export async function handlePanoramas(
   }
 
   if (method === "DELETE" && rest.length === 1) {
+    // The page deletes the item when an upload fails or is given up: its open video upload goes too.
+    await abortUpload(env, key(site, id, "video.mp4"), row.uploadId);
     await env.files.delete((Object.keys(FILES) as FileName[]).map((f) => key(site, id, f)));
     await db
       .delete(schema.panoramas)
@@ -328,15 +345,49 @@ async function serveVideo(request: Request, env: Env, k: string) {
   return new Response(body, { headers });
 }
 
-/** A video goes up to R2 in pieces: start, PUT each part, then finish with the list of parts. */
-async function uploadVideo(request: Request, env: Env, k: string) {
+/**
+ * Gives up a multipart upload, so R2 drops the pieces it holds. One that is already finished,
+ * aborted or unknown is not an error: there is nothing left to drop.
+ */
+export async function abortUpload(env: { files: R2Bucket }, k: string, uploadId: string | null) {
+  if (!uploadId) return false;
+  try {
+    await env.files.resumeMultipartUpload(k, uploadId).abort();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A video goes up to R2 in pieces: start, PUT each part, then finish with the list of parts.
+ * The upload's id is kept on the row while it is under way, and only that upload is taken:
+ * starting again aborts the one before, and DELETE gives it up.
+ */
+async function uploadVideo(
+  request: Request,
+  env: Env,
+  k: string,
+  row: { id: string; uploadId: string | null },
+) {
   const url = new URL(request.url);
+  const remember = (uploadId: string | null) =>
+    env.DB.prepare(`UPDATE panoramas SET upload_id = ? WHERE id = ? AND ready = 0`).bind(uploadId, row.id).run();
+  if (request.method === "DELETE") {
+    const aborted = await abortUpload(env, k, row.uploadId);
+    await remember(null);
+    return json({ ok: true, aborted });
+  }
   if (request.method === "POST" && url.searchParams.has("uploads")) {
+    await abortUpload(env, k, row.uploadId);
     const upload = await env.files.createMultipartUpload(k, { httpMetadata: { contentType: "video/mp4" } });
+    await remember(upload.uploadId);
     return json({ uploadId: upload.uploadId });
   }
   const uploadId = url.searchParams.get("uploadId");
   if (!uploadId) return text("Expected uploadId", 400);
+  if (uploadId !== row.uploadId)
+    return text("This video upload was canceled or started again. Upload the video again.", 409);
   const upload = env.files.resumeMultipartUpload(k, uploadId);
   if (request.method === "PUT") {
     const n = Number(url.searchParams.get("part"));
@@ -360,6 +411,7 @@ async function uploadVideo(request: Request, env: Env, k: string) {
       );
     if (!ok) return text("Bad parts", 400);
     const obj = await upload.complete(parts as R2UploadedPart[]);
+    await remember(null);
     if (obj.size > FILES["video.mp4"] * 1024 * 1024) {
       await env.files.delete(k);
       return text("File too large", 413);

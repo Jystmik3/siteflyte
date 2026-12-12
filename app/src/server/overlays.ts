@@ -17,6 +17,9 @@ import { fromOwnPage, readJson } from "./http";
  *   PATCH  /data/<code>/overlays/<id>                   admins: { name?, transform?, opacity? }
  *   DELETE /data/<code>/overlays/<id>                   admins: the row and its files
  *
+ * Tiles are served to be kept by the browser for a year ("immutable"), so once a plan is ready
+ * its files are never written again (409): a new version of a plan is a new upload with a new id.
+ *
  * The browser on the Manage page cuts the pyramid (src/client/lib/overlay.ts); placing it
  * happens in the map viewer, which PATCHes `transform`.
  */
@@ -31,6 +34,10 @@ const MAX_PER_SITE = 100;
 const MAX_JSON_BYTES = 64 * 1024;
 const ID = /^[0-9a-f-]{36}$/;
 const TILE = /^(\d{1,2})_(\d{1,4})_(\d{1,4})$/;
+
+/** Said when a write would change the files of a plan that is already showing. */
+export const READY_MESSAGE =
+  "This plan is already published, so its files can't be replaced. Upload the new version as a new plan, then delete this one.";
 
 export type PyramidLevel = { w: number; h: number; cols: number; rows: number };
 export type Pyramid = {
@@ -168,6 +175,8 @@ export async function handleOverlays(
   if (!row) return text("Not found", 404);
 
   if (method === "PUT" && rest.length === 2 && (part === "tiles.bin" || part === "original")) {
+    // Once ready, the files are final: the tiles are cached as immutable under this id.
+    if (row.ready) return text(READY_MESSAGE, 409);
     const type = request.headers.get("content-type") ?? "";
     const ok = part === "tiles.bin" ? type.startsWith("application/octet-stream") : !!originalExt(type);
     if (!ok) return text(part === "tiles.bin" ? "Expected application/octet-stream" : "Expected a PDF, PNG or JPG", 415);

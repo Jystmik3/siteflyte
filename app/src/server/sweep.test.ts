@@ -49,7 +49,7 @@ describe("the daily sweep", () => {
     const summary = await sweep();
     expect(summary.deleted).toHaveProperty("error");
     expect(errors).toHaveBeenCalledOnce();
-    expect(summary.media).toEqual({ panoramas: 0, overlays: 0 });
+    expect(summary.media).toEqual({ panoramas: 0, overlays: 0, uploadsAborted: 0 });
     // Next day it goes through.
     expect((await sweep()).deleted).toEqual({ flights: 1, objects: 1, skipped: 0 });
   });
@@ -248,11 +248,11 @@ describe("6 unfinished photos, videos and plans", () => {
     await plan("readyplan", 1, daysAgo(8));
     for (const k of ["panos/stuck/thumb.jpg", "panos/stuck/phone.jpg", "panos/ready/thumb.jpg", "panos/today/thumb.jpg", "overlays/stuckplan/tiles.bin", "overlays/readyplan/tiles.bin"])
       h.r2.seed(`sites/demo/${k}`, "x");
-    expect((await sweep()).media).toEqual({ panoramas: 1, overlays: 1 });
+    expect((await sweep()).media).toEqual({ panoramas: 1, overlays: 1, uploadsAborted: 0 });
     expect((await rows(`SELECT id FROM panoramas ORDER BY id`)).map((r) => r.id)).toEqual(["ready", "today"]);
     expect((await rows(`SELECT id FROM overlays`)).map((r) => r.id)).toEqual(["readyplan"]);
     expect(h.r2.keys()).toEqual(["sites/demo/overlays/readyplan/tiles.bin", "sites/demo/panos/ready/thumb.jpg", "sites/demo/panos/today/thumb.jpg"]);
-    expect((await sweep()).media).toEqual({ panoramas: 0, overlays: 0 });
+    expect((await sweep()).media).toEqual({ panoramas: 0, overlays: 0, uploadsAborted: 0 });
   });
 });
 

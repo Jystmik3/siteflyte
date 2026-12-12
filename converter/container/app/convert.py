@@ -8,6 +8,11 @@
   publish 3D  pack 3d<tag> and flight.json with every layer
   done        raw inputs deleted
 
+Before every flight.json write, and before any pack the flight used to name is deleted, the
+portal is asked again whether this attempt may still publish (the publish gate). A conversion
+that was canceled, started again, replaced by a new upload or whose site was closed writes
+nothing live and deletes only the packs it uploaded itself.
+
 A job with only a mesh folder (no orthomosaic) adds or replaces the 3D mesh of a flight that
 is already live: the mesh step, then pack ms<tag> listed first in the flight's flight.json.
 
@@ -66,6 +71,10 @@ PACK_2D = ("ortho.cog.tif", "dsm.cog.tif", "dsm_native.cog.tif", "thumb.jpg")
 
 GEOGRAPHIC = ("The files are in latitude/longitude. Export from PIX4Dmatic in a projected system, "
               "such as State Plane or UTM.")
+STOPPED = ("This conversion was stopped, started again or replaced, or its site was closed. "
+           "Nothing more was published from it.")
+CANT_CONFIRM = ("The portal couldn't be reached to confirm this conversion, so nothing more was published. "
+                "Retry it.")
 TOO_MANY_RETRIES = "This upload has been retried too many times. Cancel it and upload the flight again."
 DISPLAY_CHECK = "The elevation colors for this flight may be off: its heights didn't convert as expected."
 OUTSIDE_GRID = "Part of this flight's elevation is outside the site's elevation grid and won't show in color."
@@ -89,6 +98,11 @@ DSM_NATIVE_COG = ["-of", "COG", "-co", "COMPRESS=LERC_ZSTD", "-co", "MAX_Z_ERROR
 
 class JobFailed(Exception):
     """Ends the job with this plain message for the Manage page."""
+
+
+class Stopped(JobFailed):
+    """The portal no longer lets this attempt publish: it was canceled, started again or
+    replaced by a new upload, the flight was deleted or the site was closed."""
 
 
 # ---------- pure parts (tested locally)
@@ -165,27 +179,61 @@ def delete_pack(gw, prefix, name, chunks=None):
     gw.delete(f"{prefix}/{name}.json")
 
 
-def retire(gw, prefix, names, sleep=time.sleep):
-    """Deletes packs flight.json no longer names, once the portal's 60 s pack cache has let go."""
+def publish_gate(gw, job, horizontal):
+    """The check made right before anything goes live or a pack the flight used to name is
+    deleted: the claim again. Returns gate(), which raises Stopped when the portal refuses
+    (409: the job isn't converting this attempt any more, or its site or flight is gone) and
+    JobFailed when the portal can't be asked (gateway.claim has tried 5 times by then): without
+    a yes, nothing is published.
+
+    The claim carries the flight's own horizontal and no heights or grid. check() has claimed
+    by now, so the site has its system and this claim fills nothing in.
+    """
+    body = {"jobId": job["jobId"], "attempt": job["attempt"], "site": job["site"],
+            "horizontal": horizontal, "vertical": None, "grid": None}
+
+    def gate():
+        try:
+            gw.claim(body)
+        except default_gateway.Refused as e:
+            if e.status == 409:
+                raise Stopped(STOPPED)
+            print(f"publish gate refused: {e}", flush=True)
+            raise JobFailed(CANT_CONFIRM)
+        except Exception as e:
+            print(f"publish gate failed: {e}", flush=True)
+            raise JobFailed(CANT_CONFIRM)
+    return gate
+
+
+def retire(gw, prefix, names, sleep=time.sleep, gate=None):
+    """Deletes packs flight.json no longer names, once the portal's 60 s pack cache has let go.
+    `gate` (publish_gate) is asked after the wait, right before the first delete."""
     names = [n for n in dict.fromkeys(names) if PACK_NAME.match(n)]
     if not names:
         return
     sleep(GRACE_S)
+    if gate:
+        gate()
     for name in names:
         delete_pack(gw, prefix, name)
 
 
-def publish(gw, site, dir, entry, packs, previous, sleep=time.sleep):
+def publish(gw, site, dir, entry, packs, previous, sleep=time.sleep, gate=None):
     """Uploads packs [(index, folder)], then flight.json; then deletes the `previous` packs it
-    no longer names, GRACE_S later (`sleep` is how the wait happens)."""
+    no longer names, GRACE_S later (`sleep` is how the wait happens). `gate` (publish_gate) is
+    asked right before flight.json is written and again before the deletes: uploaded packs are
+    named by nothing until then, so a refused attempt has put nothing live."""
     prefix = f"sites/{site}/{dir}"
     for index, folder in packs:
         name = index["pack"]
         for i in range(index["chunks"]):
             gw.put(f"{prefix}/{chunk_name(name, i)}", os.path.join(folder, chunk_name(name, i)))
         gw.put(f"{prefix}/{name}.json", os.path.join(folder, f"{name}.json"), content_type=JSON)
+    if gate:
+        gate()
     gw.put(f"{prefix}/flight.json", json.dumps(entry).encode(), content_type=JSON)
-    retire(gw, prefix, [p for p in previous if p not in entry["packs"]], sleep)
+    retire(gw, prefix, [p for p in previous if p not in entry["packs"]], sleep, gate)
 
 
 # ---------- status.json
@@ -203,9 +251,24 @@ class Status:
         self._lock = threading.Lock()  # one write at a time: the job's and the heartbeat's
         self._stop = threading.Event()
         self._beat = None
+        self._superseded = False
+
+    def superseded(self):
+        """A newer attempt of this job owns status.json now (every attempt writes the same key).
+        Once seen, it stays: this attempt never writes its status again."""
+        if not self._superseded:
+            try:
+                current = self.gw.get_json(self.key)
+            except Exception:
+                return False
+            attempt = current.get("attempt") if isinstance(current, dict) else None
+            self._superseded = isinstance(attempt, int) and attempt > self.data["attempt"]
+        return self._superseded
 
     def write(self):
         with self._lock:
+            if self.superseded():  # never this attempt's progress or end over the new attempt's
+                return
             self.data["updatedAt"] = self.now()
             try:
                 body = json.dumps(self.data).encode()
@@ -345,6 +408,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
     st.start_heartbeat()
     # Pack objects uploaded but not yet live {name: chunks}; when the 2D flight.json went up.
     state = {"uploaded": {}, "flight_2d_at": None}
+    gate = None  # the publish gate, once check() has claimed
 
     try:
         # Pack tags repeat every 10 attempts: never overwrite (and later delete) a live pack.
@@ -367,6 +431,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         for key in inputs.get("mesh") or []:
             gw.get(key, os.path.join(mesh_dir, key.rsplit("/", 1)[1]))
         reply, found = check(gw, job, local)
+        gate = publish_gate(gw, job, found["ortho"].horizontal)
         st.step("check", "done")
 
         # 2. ortho, dsm
@@ -392,7 +457,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         for _, path in files:  # disk: the pack holds them now
             os.remove(path)
         state["uploaded"][name2d] = index2d["chunks"]
-        publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d]), [(index2d, packs_dir)], [])
+        publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d]), [(index2d, packs_dir)], [], gate=gate)
         state["flight_2d_at"] = time.monotonic()
         del state["uploaded"][name2d]  # live now: kept even if a later step fails
         for i in range(index2d["chunks"]):
@@ -441,11 +506,12 @@ def run(job, gw=default_gateway, sleep=time.sleep):
             for _, path in files3d:
                 os.remove(path)
             state["uploaded"][name3d] = index3d["chunks"]
-            publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d, name3d]), [(index3d, packs_dir)], [])
+            publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d, name3d]), [(index3d, packs_dir)], [],
+                    gate=gate)
             del state["uploaded"][name3d]  # live
             st.data["steps"]["publish"] = "done"
             st.live(["2d", "3d"])
-        _quietly(retire, gw, prefix, previous, wait_since_2d)
+        _quietly(retire, gw, prefix, previous, wait_since_2d, gate)
 
         # 7. done
         for key in _input_keys(inputs):
@@ -458,7 +524,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
             traceback.print_exc()
             message = f"The conversion failed at the {st.current} step. Retry it."
         st.finish("failed", message)
-        _clean_up(gw, prefix, state, previous, sleep)
+        _clean_up(gw, prefix, state, previous, sleep, None if isinstance(e, Stopped) else gate)
     finally:
         st.stop_heartbeat()
         shutil.rmtree(work, ignore_errors=True)
@@ -475,6 +541,12 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
     st = Status(gw, job)
     st.start_heartbeat()
     state = {"uploaded": {}, "flight_2d_at": None}
+
+    def gate():
+        # A mesh-only job reads no coordinate system, and the portal's claim needs one: all
+        # that can be checked from here is that no newer attempt of this job has started.
+        if st.superseded():
+            raise Stopped(STOPPED)
 
     try:
         shutil.rmtree(work, ignore_errors=True)
@@ -507,12 +579,12 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
             os.remove(path)
         state["uploaded"][name] = index["chunks"]
         current = live_flight(gw, prefix)
-        publish(gw, site, dir_, mesh_only_entry(current, offset, name), [(index, packs_dir)], [])
+        publish(gw, site, dir_, mesh_only_entry(current, offset, name), [(index, packs_dir)], [], gate=gate)
         del state["uploaded"][name]  # live
         st.step("publish", "done")
         st.live(["2d", "3d"])
         # Mesh packs of earlier mesh-only uploads: named nowhere now.
-        _quietly(retire, gw, prefix, [p for p in current["packs"] if MESH_PACK.match(p)], sleep)
+        _quietly(retire, gw, prefix, [p for p in current["packs"] if MESH_PACK.match(p)], sleep, gate)
 
         for key in inputs["mesh"]:
             _quietly(gw.delete, key)
@@ -530,20 +602,28 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _clean_up(gw, prefix, state, previous, sleep):
+def _clean_up(gw, prefix, state, previous, sleep, gate=None):
     """Failed: delete this attempt's pack objects that aren't live. If the new 2D went live, the
-    packs it replaced are named nowhere now: retire them too. Raw files stay for Retry."""
+    packs it replaced are named nowhere now: retire them too, when the publish gate still
+    allows it (no gate: a stopped attempt, which deletes nothing but its own uploads). Raw
+    files stay for Retry."""
     for name, chunks in state["uploaded"].items():
         _quietly(delete_pack, gw, prefix, name, chunks)
     since = state["flight_2d_at"]
-    if since is not None:
-        _quietly(retire, gw, prefix, previous, lambda s: sleep(max(0.0, s - (time.monotonic() - since))))
+    if since is not None and gate is not None:
+        try:
+            retire(gw, prefix, previous, lambda s: sleep(max(0.0, s - (time.monotonic() - since))), gate)
+        except Exception:
+            traceback.print_exc()
 
 
 def _quietly(fn, *args):
-    """Clean-up: a failure leaves an orphan object behind, not a failed job."""
+    """Clean-up: a failure leaves an orphan object behind, not a failed job. A refused publish
+    gate (Stopped) is not a clean-up failure: it ends the attempt."""
     try:
         fn(*args)
+    except Stopped:
+        raise
     except Exception:
         traceback.print_exc()
 

@@ -187,11 +187,10 @@ describe("nextStep", () => {
     ).toEqual({ do: "stop" });
   });
 
-  it("treats a newer attempt's status as this one being over", () => {
-    expect(nextStep(s, st({ attempt: 3 }), job, T)).toEqual({
-      do: "wait",
-      at: T + 15_000,
-      finalSeenAt: T,
+  it("stops a superseded attempt at once: a newer attempt owns the status", () => {
+    expect(nextStep(s, st({ attempt: 3 }), job, T)).toEqual({ do: "stop" });
+    expect(nextStep(s, st({ attempt: 3, state: "done" }), job, T)).toEqual({
+      do: "stop",
     });
   });
 });

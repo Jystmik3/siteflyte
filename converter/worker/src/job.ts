@@ -134,9 +134,12 @@ export type Next =
 
 /**
  * What the alarm of a launched attempt does next, from status.json as read now (null if
- * not read or missing). Once this attempt's status is done or failed (or a newer attempt
- * owns it, so the portal has ended this one), the container is kept GRACE_MS longer and then
- * stopped. Until then the status is read every POLL_MS; at the deadline the attempt fails.
+ * not read or missing). Once this attempt's status is done or failed, the container is kept
+ * GRACE_MS longer and then stopped. When a newer attempt owns the status, the portal has
+ * ended this one: its container is stopped at once, with no grace. Nothing it could still
+ * do may go live (the portal refuses its publish gate), and every minute it runs it could
+ * write its own status over the new attempt's. Until then the status is read every POLL_MS;
+ * at the deadline the attempt fails.
  */
 export function nextStep(
   s: { deadline: number; finalSeenAt: number | null },
@@ -151,9 +154,9 @@ export function nextStep(
         ? (status as { attempt?: unknown; state?: unknown })
         : null;
     const attempt = typeof c?.attempt === "number" ? c.attempt : 0;
+    if (attempt > job.attempt) return { do: "stop" };
     const over =
-      attempt > job.attempt ||
-      (attempt === job.attempt && (c?.state === "done" || c?.state === "failed"));
+      attempt === job.attempt && (c?.state === "done" || c?.state === "failed");
     if (over) seen = now;
   }
   if (seen !== null) {

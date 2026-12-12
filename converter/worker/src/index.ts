@@ -173,7 +173,8 @@ type Stored = {
  * alarm for now, so the portal's POST /jobs is answered at once; the alarm starts the
  * container, waits for /health and POSTs the job to /run. After that it reads status.json
  * every 15 s, pinging the container each time (nextStep in job.ts): GRACE_MS after the status is first seen done or failed it
- * stops the container; at the 60-min deadline it fails the attempt and stops it.
+ * stops the container; when a newer attempt owns the status it stops it at once; at the
+ * 60-min deadline it fails the attempt and stops it.
  */
 export class Job extends DurableObject<Env> {
   /** "already" if this attempt was started before (the portal retried a slow start). */

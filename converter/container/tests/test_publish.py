@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import _path  # noqa: F401
 import convert
-from convert import JobFailed, base_entry, flight_vertical, pack_tag, publish
+from convert import (CANT_CONFIRM, STOPPED, JobFailed, Stopped, base_entry, flight_vertical, pack_tag, publish,
+                     publish_gate)
 from packs import build_pack
 
 PREFIX = "sites/demo/20261117/"
@@ -106,6 +107,87 @@ class PublishTest(unittest.TestCase):
         self.assertEqual([k for op, k in self.log if op == "delete"], [PREFIX + "2d.json"])
 
 
+class GatedPublishTest(PublishTest):
+    """publish() with a publish gate: asked right before flight.json and right before the deletes."""
+
+    def gate(self, refuse_at=None, error=None):
+        asked = []
+
+        def gate():
+            asked.append(len(self.log))
+            self.log.append(("gate", len(asked)))
+            if refuse_at == len(asked):
+                raise error or Stopped(STOPPED)
+        return gate
+
+    def test_gate_then_flight_json_then_wait_then_gate_then_deletes(self):
+        gw = FakeGateway(self.log, {PREFIX + "2d.json": old_index("2d", 1)})
+        publish(gw, "demo", "20261117", self.entry(["2dabc121"]), [(self.index, self.out)], ["2d"],
+                sleep=lambda s: self.log.append(("sleep", s)), gate=self.gate())
+        flight = self.log.index(("put", PREFIX + "flight.json"))
+        self.assertEqual(self.log[flight - 1], ("gate", 1))
+        self.assertEqual(self.log[flight - 2], ("put", PREFIX + "2dabc121.json"))  # the pack is whole by then
+        self.assertEqual(self.log[flight + 1:flight + 4],
+                         [("sleep", 120), ("gate", 2), ("get", PREFIX + "2d.json")])
+        self.assertEqual([k for op, k in self.log[flight:] if op == "delete"], [PREFIX + "2d.000", PREFIX + "2d.json"])
+
+    def test_refused_before_flight_json_writes_no_flight_json_and_deletes_nothing(self):
+        gw = FakeGateway(self.log, {PREFIX + "2d.json": old_index("2d", 1)})
+        with self.assertRaises(Stopped):
+            publish(gw, "demo", "20261117", self.entry(["2dabc121"]), [(self.index, self.out)], ["2d"],
+                    sleep=lambda s: self.log.append(("sleep", s)), gate=self.gate(refuse_at=1))
+        self.assertNotIn(PREFIX + "flight.json", gw.objects)
+        self.assertFalse([e for e in self.log if e[0] in ("sleep", "delete")])
+
+    def test_refused_after_the_wait_deletes_nothing(self):
+        gw = FakeGateway(self.log, {PREFIX + "2d.json": old_index("2d", 1)})
+        with self.assertRaises(Stopped):
+            publish(gw, "demo", "20261117", self.entry(["2dabc121"]), [(self.index, self.out)], ["2d"],
+                    sleep=lambda s: self.log.append(("sleep", s)), gate=self.gate(refuse_at=2))
+        self.assertFalse([e for e in self.log if e[0] == "delete"])
+        self.assertIn(PREFIX + "2d.json", gw.objects)
+
+    def test_a_new_flight_asks_once(self):
+        gw = FakeGateway(self.log)
+        publish(gw, "demo", "20261117", self.entry(["2dabc121"]), [(self.index, self.out)], [], gate=self.gate())
+        self.assertEqual([e for e in self.log if e[0] == "gate"], [("gate", 1)])
+
+
+class PublishGateTest(unittest.TestCase):
+    JOB = {"jobId": "a" * 26, "attempt": 3, "site": "demo"}
+
+    def gate(self, error=None):
+        claims = []
+
+        def claim(body):
+            claims.append(body)
+            if error:
+                raise error
+            return {}
+        return publish_gate(SimpleNamespace(claim=claim), self.JOB, H), claims
+
+    def test_asks_for_this_attempt_and_claims_no_heights_or_grid(self):
+        gate, claims = self.gate()
+        gate()
+        self.assertEqual(claims, [{"jobId": "a" * 26, "attempt": 3, "site": "demo", "horizontal": H,
+                                   "vertical": None, "grid": None}])
+
+    def test_409_is_stopped(self):
+        gate, _ = self.gate(convert.default_gateway.Refused(409, "No such conversion running"))
+        with self.assertRaises(Stopped) as e:
+            gate()
+        self.assertEqual(str(e.exception), STOPPED)
+
+    def test_anything_else_fails_closed_without_being_a_stop(self):
+        for error in (convert.default_gateway.Refused(401, "Unauthorized"), RuntimeError("POST claim failed after 5 tries"),
+                      OSError("network")):
+            gate, _ = self.gate(error)
+            with self.assertRaises(JobFailed) as e:
+                gate()
+            self.assertNotIsInstance(e.exception, Stopped)
+            self.assertEqual(str(e.exception), CANT_CONFIRM)
+
+
 class EntryTest(unittest.TestCase):
     def test_pack_tag(self):
         self.assertEqual(pack_tag("abc12defghijklmnopqrstuvwx", 1), "abc121")
@@ -163,7 +245,8 @@ class RetryLimitTest(unittest.TestCase):
                 convert.run(job, gw=gw, sleep=lambda s: log.append(("sleep", s)))
             finally:
                 convert.WORK = old
-        self.assertEqual({op for op, _ in log}, {"put"})
+        # Only status.json is touched: read (a newer attempt may own it) and written.
+        self.assertEqual({op for op, _ in log}, {"get", "put"})
         self.assertEqual({k for _, k in log}, {f"sites/demo/jobs/abc12{'d' * 21}/status.json"})
         status = json.loads(gw.objects[f"sites/demo/jobs/abc12{'d' * 21}/status.json"])
         self.assertEqual(status["state"], "failed")

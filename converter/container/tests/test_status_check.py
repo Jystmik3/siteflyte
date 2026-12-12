@@ -108,6 +108,52 @@ class HeartbeatTest(unittest.TestCase):
         st.finish("failed", "x")
 
 
+class SupersededTest(unittest.TestCase):
+    """Every attempt of a job writes the same status.json: an old attempt yields to a newer one."""
+
+    class Shared(StatusGateway):
+        def __init__(self):
+            super().__init__()
+            self.current = None
+
+        def get_json(self, key):
+            return self.current
+
+        def put(self, key, data, content_type=None):
+            super().put(key, data, content_type)
+            self.current = json.loads(data)
+
+    def test_writes_while_the_status_is_its_own(self):
+        gw = self.Shared()
+        st = Status(gw, JOB, now=Clock())
+        st.step("check", "running")
+        st.step("check", "done")
+        self.assertEqual(len(gw.puts), 2)
+        self.assertFalse(st.superseded())
+
+    def test_never_writes_over_a_newer_attempt(self):
+        gw = self.Shared()
+        st = Status(gw, JOB, now=Clock())
+        st.step("check", "running")
+        newer = {"jobId": JOB["jobId"], "attempt": 2, "state": "running"}
+        gw.current = newer
+        st.step("check", "done")
+        st.warn("w")
+        st.finish("failed", "x")
+        self.assertEqual(len(gw.puts), 1)
+        self.assertEqual(gw.current, newer)
+        self.assertTrue(st.superseded())
+
+    def test_an_older_or_unreadable_status_is_written_over(self):
+        gw = self.Shared()
+        st = Status(gw, {**JOB, "attempt": 2}, now=Clock())
+        gw.current = {"attempt": 1, "state": "failed"}
+        st.step("check", "running")
+        gw.current = "not a status"
+        st.step("check", "done")
+        self.assertEqual(len(gw.puts), 2)
+
+
 # ---------- check(): the custom-system height lock
 
 # A footprint in EPSG:3857 (any box: the tests only look at whether a grid is there).

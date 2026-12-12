@@ -13,15 +13,16 @@ import Modify from 'ol/interaction/Modify.js';
 import Collection from 'ol/Collection.js';
 import Feature from 'ol/Feature.js';
 import Point from 'ol/geom/Point.js';
-import { computeProfile, renderProfile } from './profile.js';
+import { renderProfile } from './profile.js';
 import ScaleLine from 'ol/control/ScaleLine.js';
 import Attribution from 'ol/control/Attribution.js';
 import { Style, Stroke, Fill, Text, Circle as CircleStyle } from 'ol/style.js';
 import proj4 from 'proj4';
 import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
-import { openDsm, computeVolume, computeChange, sampleHeights } from './volume.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt, pointText } from './measure.js';
+import { computeVolume, computeChange, sampleHeights } from './volume.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
+import { createMeasureRunner } from './measurerun.js';
 import { siteCrs, dsmDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
 import { esriKey } from './settings.js';
@@ -321,11 +322,10 @@ map.on('pointermove', (e) => {
 // Drawn in 2D: x/y only (heights come from the DSM), so the 2D wording is unchanged.
 const toSite = (coords) => coords.map((c) => transform(c.slice(0, 2), 'EPSG:3857', crs.key));
 
-// Short map label for a finished measurement.
-function shortLabel(geom, isVol) {
+// Short map label for a finished Distance or Area (a Volume's comes from measurerun.js).
+function shortLabel(geom) {
   if (geom.getType() === 'LineString') return `${fmt(planarLength(toSite(geom.getCoordinates()), crs.hToFt))} ft`;
-  const sqft = planarArea(toSite(geom.getCoordinates()[0]), crs.hToFt);
-  return `${isVol ? 'Volume · ' : ''}${fmt(sqft, 0)} ft²`;
+  return `${fmt(planarArea(toSite(geom.getCoordinates()[0]), crs.hToFt), 0)} ft²`;
 }
 
 function describe(geom) {
@@ -333,42 +333,19 @@ function describe(geom) {
   return areaText(toSite(geom.getCoordinates()[0]), crs);
 }
 
-// --- Volume: analysis DSM is the native-CRS COG (the site's grid, exact pixel area); zScale/xyScale turn its heights and pixels into feet.
-const dsmHandles = new globalThis.Map(); // one open COG per flight
-const getDsm = (f = flight) => {
-  const url = `${location.origin}${flightFile(f, 'dsm_native.cog.tif')}`;
-  if (!dsmHandles.has(url)) dsmHandles.set(url, openDsm(url, { zScale: crs.vToFt, xyScale: crs.hToFt }));
-  return dsmHandles.get(url);
-};
+// --- Volume, change and profile runs, and the open DSMs: measurerun.js (shared with 3D).
+const runner = createMeasureRunner({ crs, flightFile });
+const getDsm = (f = flight) => runner.getDsm(f);
 // A volume markup made in 3D keeps its picked heights: 2D then uses them for the base, like 3D does.
-let lastVolumeRing = null, lastVolumeZ = null, lastVolumeFeature = null, volumeRun = 0;
+let lastVolumeRing = null, lastVolumeZ = null, lastVolumeFeature = null;
 
 async function runVolume() {
   if (!lastVolumeRing) return;
-  const run = ++volumeRun; // a newer run wins: an older one finishing late is dropped
-  $('result').textContent = 'Computing volume…';
-  try {
-    const opts = {
-      base: $('vol-base').value,
-      custom: parseFloat($('vol-custom').value),
-      maxPixels: $('vol-full').checked ? Infinity : 16e6, // ≈ full res for stockpile-sized areas
-      vertexZ: lastVolumeZ ?? undefined,
-    };
-    const ring = lastVolumeRing;
-    if (!view.compare) {
-      const r = await computeVolume(await getDsm(), ring, opts);
-      if (run !== volumeRun) return;
-      $('result').textContent = volumeText(r, flight);
-      window.__lastVolume = r;
-    } else {
-      // Same polygon on both dates; each date's own surface (and, for vertex bases, its own base).
-      const [ra, rb] = await Promise.all([view.a, view.b].map(async (f) => computeVolume(await getDsm(f), ring, opts)));
-      const ch = await computeChange(await getDsm(view.a), await getDsm(view.b), ring, opts);
-      if (run !== volumeRun) return;
-      $('result').textContent = compareVolumeText(ch, ra, rb, view.a, view.b);
-      window.__lastVolume = [ra, rb, ch];
-    }
-  } catch (e) { if (run === volumeRun) $('result').textContent = `Volume failed: ${e.message}`; console.error(e); }
+  const r = await runner.volume({
+    ring: lastVolumeRing, vertexZ: lastVolumeZ, base: $('vol-base').value, custom: parseFloat($('vol-custom').value),
+    full: $('vol-full').checked, flights: view.compare ? [view.a, view.b] : [flight],
+  }, (t) => { $('result').textContent = t; });
+  if (r) window.__lastVolume = r;
 }
 $('vol-base').onchange = () => { $('vol-custom-wrap').hidden = $('vol-base').value !== 'custom'; runVolume(); };
 $('vol-custom').onchange = runVolume;
@@ -417,17 +394,32 @@ function setTool(type) {
   });
   draw.on('drawend', (e) => {
     const geom = e.feature.getGeometry();
-    const props = { label: shortLabel(geom, isVol), detail: describe(geom), kind: isVol ? 'Volume' : type === 'LineString' ? 'Distance' : 'Area' };
-    // Open the new measurement's details so it can be named right away.
-    if (markupMode === 'edit') { e.feature.setProperties({ ...props, n: '…' }); saveMarkup(e.feature).then((ok) => ok && openDetails(e.feature)); }
-    else { e.feature.setProperties({ ...props, n: ++measureCount }); setTimeout(() => openDetails(e.feature)); }
+    if (isVol) { finishVolume(e.feature); return; }
+    finishMeasure(e.feature, { label: shortLabel(geom), detail: describe(geom), kind: type === 'LineString' ? 'Distance' : 'Area' });
     $('result').textContent = describe(geom);
-    if (isVol) { lastVolumeRing = toSite(geom.getCoordinates()[0]); lastVolumeZ = null; lastVolumeFeature = e.feature; runVolume(); }
   });
   map.addInteraction(draw);
   syncModify();
 }
 document.querySelectorAll('.tools button[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
+// Number (and save) a finished measurement, then open its details so it can be named right away.
+function finishMeasure(f, props) {
+  if (markupMode === 'edit') { f.setProperties({ ...props, n: '…' }); saveMarkup(f).then((ok) => ok && openDetails(f)); }
+  else { f.setProperties({ ...props, n: ++measureCount }); setTimeout(() => openDetails(f)); }
+}
+// A new Volume is labeled with its cut volume (as in 3D), so it is computed before it is kept.
+async function finishVolume(f) {
+  const ring = toSite(f.getGeometry().getCoordinates()[0]);
+  $('result').textContent = 'Computing volume…';
+  let m;
+  try { m = await runner.volumeMarkup(flight, ring, null); } catch (err) {
+    if (drawn.hasFeature(f)) drawn.removeFeature(f);
+    $('result').textContent = `Volume failed: ${err.message}`;
+    return;
+  }
+  finishMeasure(f, { label: m.label, detail: m.detail, kind: 'Volume' });
+  lastVolumeRing = ring; lastVolumeZ = null; lastVolumeFeature = f; runVolume();
+}
 
 // --- Adjusting a finished measurement: with Pan, the selected one (if this link may change it) can be
 // reshaped: drag a corner, drag along a line to add a corner, Alt+click a corner to remove it.
@@ -489,12 +481,8 @@ async function commitModify(e) {
   let label, detail;
   try {
     if (kind === 'Distance') { label = `${fmt(planarLength(open, crs.hToFt))} ft`; detail = distanceText(open, crs); }
-    else if (kind === 'Volume' && z) {
-      const r = await computeVolume(await getDsm(), open, { base: 'triangulated', vertexZ: vertexZFt(open, crs), maxPixels: 16e6 });
-      label = `Volume · ${fmt(r.cutYd3, 1)} yd³ cut`;
-      detail = `${volumeText(r, flight)}
-Base heights picked in 3D.`;
-    } else { label = shortLabel(geom, kind === 'Volume'); detail = areaText(open, crs); }
+    else if (kind === 'Volume') ({ label, detail } = await runner.volumeMarkup(flight, open, z ? vertexZFt(open, crs) : null));
+    else { label = shortLabel(geom); detail = areaText(open, crs); }
   } catch (err) { if (before) f.setGeometry(before); $('result').textContent = `Not changed: ${err.message}`; return; }
   if (isSaved(f)) {
     try {
@@ -523,21 +511,16 @@ Base heights picked in 3D.`;
 }
 
 // --- Elevation profile of the selected Distance line: this date's DSM, or both dates in compare.
-let profileOf = null, profileRun = 0;
+let profileOf = null;
 const profileSrc = new VectorSource();
 map.addLayer(new VectorLayer({ source: profileSrc, zIndex: 100, style: new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#ffffff' }), stroke: new Stroke({ color: '#14171c', width: 2 }) }) }) }));
 async function openProfile(f) {
   profileOf = f;
-  const run = ++profileRun;
   const el = $('profile');
   el.hidden = false;
-  el.textContent = 'Reading heights along the line…';
   const flights = view.compare ? [view.a, view.b] : [flight];
-  try {
-    const corners = toSite(f.getGeometry().getCoordinates());
-    const dsms = await Promise.all(flights.map(async (fl) => ({ dsm: await getDsm(fl), label: fl.date })));
-    const prof = await computeProfile(dsms, corners, crs);
-    if (run !== profileRun || profileOf !== f) return;
+  await runner.profile({ flights, corners: toSite(f.getGeometry().getCoordinates()) }, { show: (t) => { el.textContent = t; }, done: (prof) => {
+    if (profileOf !== f) return;
     renderProfile(el, prof, {
       title: `${f.get('n')} · ${f.get('name') || 'Distance'}: elevation profile`,
       labels: flights.map((fl) => fl.date),
@@ -546,9 +529,9 @@ async function openProfile(f) {
       onHover: (p) => { profileSrc.clear(); if (p) profileSrc.addFeature(new Feature(new Point(transform([p.x, p.y], crs.key, 'EPSG:3857')))); },
       onClose: closeProfile,
     });
-  } catch (err) { if (run === profileRun) el.textContent = `Profile failed: ${err.message}`; console.error(err); }
+  } });
 }
-function closeProfile() { profileOf = null; profileRun++; $('profile').hidden = true; profileSrc.clear(); }
+function closeProfile() { profileOf = null; runner.cancelProfile(); $('profile').hidden = true; profileSrc.clear(); }
 $('d-profile').onclick = () => { if (selected?.get('kind') === 'Distance') openProfile(selected); };
 // --- Measurements. Saved markups live on the portal, shared by everyone who can open the site:
 // signed-in members and "Can mark up" links save, rename and delete them ('edit'); "View only"

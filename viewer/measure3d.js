@@ -4,15 +4,16 @@
 // - Saved markups are the same ones the 2D map shows (portal /markups). A markup made here stores
 //   [lon, lat, z] per point, z in the site's vertical units; one made in 2D has no z and is laid on
 //   the DSM here. A volume made here uses its picked heights for the base, in 2D too.
-// - The math and wording come from measure.js / volume.js, shared with 2D.
+// - The math and wording come from measure.js / volume.js, and the runs from measurerun.js, shared with 2D.
 import { Group, Points, BufferGeometry, Float32BufferAttribute, PointsMaterial, Vector2, Vector3 } from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import proj4 from 'proj4';
-import { openDsm, computeVolume, computeChange, sampleHeights, profileAlong } from './volume.js';
-import { computeProfile, renderProfile } from './profile.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, volumeText, compareVolumeText, vertexZFt, pointText } from './measure.js';
+import { sampleHeights, profileAlong } from './volume.js';
+import { renderProfile } from './profile.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
+import { createMeasureRunner } from './measurerun.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
@@ -32,13 +33,9 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   let scratchCount = 0;
   let selected = null;
 
-  // ---------- DSM (volumes, and heights for markups drawn in 2D)
-  const dsmHandles = new Map();
-  const getDsm = (f = shown) => {
-    const url = `${location.origin}${flightFile(f, 'dsm_native.cog.tif')}`;
-    if (!dsmHandles.has(url)) dsmHandles.set(url, openDsm(url, { zScale: siteDef.vToFt, xyScale: siteDef.hToFt }));
-    return dsmHandles.get(url);
-  };
+  // ---------- DSM (volumes, and heights for markups drawn in 2D) and the measurement runs, shared with 2D
+  const runner = createMeasureRunner({ crs: siteDef, flightFile });
+  const getDsm = (f = shown) => runner.getDsm(f);
 
   // ---------- drawing objects
   const resolution = new Vector2(1, 1);
@@ -313,8 +310,8 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (kind === 'Distance') return { label: `${fmt(planarLength(pts, siteDef.hToFt))} ft`, detail: distanceText(pts, siteDef) };
     if (kind === 'Area') return { label: `${fmt(planarArea(pts, siteDef.hToFt), 0)} ft²`, detail: areaText(pts, siteDef) };
     result('Computing volume…');
-    const r = await computeVolume(await getDsm(), pts, { base: 'triangulated', vertexZ: vertexZFt(pts, siteDef), maxPixels: 16e6 });
-    return { label: `Volume · ${fmt(r.cutYd3, 1)} yd³ cut`, detail: `${volumeText(r, shown)}\nBase heights picked in 3D.` };
+    const { label, detail } = await runner.volumeMarkup(shown, pts, vertexZFt(pts, siteDef));
+    return { label, detail };
   }
   /** GeoJSON for the portal: [lon, lat, z], z in the site's vertical units; polygons closed. */
   function geometryOf(kind, pts) {
@@ -420,28 +417,12 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
 
-  let volumeRun = 0;
   async function runVolume() {
     if (!lastVolume) return;
-    const run = ++volumeRun; // a newer run wins: an older one finishing late is dropped
-    result('Computing volume…');
-    try {
-      const opts = {
-        base: $('vol-base').value,
-        custom: parseFloat($('vol-custom').value),
-        maxPixels: $('vol-full').checked ? Infinity : 16e6,
-        vertexZ: lastVolume.z ?? undefined,
-      };
-      const ring = lastVolume.ring;
-      if (!view.compare) {
-        const r = await computeVolume(await getDsm(), ring, opts);
-        if (run === volumeRun) result(volumeText(r, shown));
-      } else {
-        const [ra, rb] = await Promise.all([view.a, view.b].map(async (f) => computeVolume(await getDsm(f), ring, opts)));
-        const ch = await computeChange(await getDsm(view.a), await getDsm(view.b), ring, opts);
-        if (run === volumeRun) result(compareVolumeText(ch, ra, rb, view.a, view.b));
-      }
-    } catch (e) { if (run === volumeRun) result(`Volume failed: ${e.message}`); console.error(e); }
+    await runner.volume({
+      ring: lastVolume.ring, vertexZ: lastVolume.z, base: $('vol-base').value, custom: parseFloat($('vol-custom').value),
+      full: $('vol-full').checked, flights: view.compare ? [view.a, view.b] : [shown],
+    }, result);
   }
   $('vol-base').onchange = () => { $('vol-custom-wrap').hidden = $('vol-base').value !== 'custom'; runVolume(); };
   $('vol-custom').onchange = runVolume;
@@ -470,18 +451,14 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   document.querySelectorAll('.tools button[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
 
   // ---------- elevation profile of a Distance line (both dates in compare)
-  let profileOf = null, profileMarker = null, profileRun = 0;
+  let profileOf = null, profileMarker = null;
   async function openProfile(m) {
     profileOf = m;
-    const run = ++profileRun;
     const el = $('profile');
     el.hidden = false;
-    el.textContent = 'Reading heights along the line…';
     const flights = view.compare ? [view.a, view.b] : [shown];
-    try {
-      const dsms = await Promise.all(flights.map(async (f) => ({ dsm: await getDsm(f), label: f.date })));
-      const prof = await computeProfile(dsms, m.pts, siteDef);
-      if (run !== profileRun || profileOf !== m) return;
+    await runner.profile({ flights, corners: m.pts }, { show: (t) => { el.textContent = t; }, done: (prof) => {
+      if (profileOf !== m) return;
       renderProfile(el, prof, {
         title: `${m.n} · ${m.name || 'Distance'}: elevation profile`,
         labels: flights.map((f) => f.date),
@@ -490,9 +467,9 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
         onHover: showMarker,
         onClose: closeProfile,
       });
-    } catch (e) { if (run === profileRun) el.textContent = `Profile failed: ${e.message}`; console.error(e); }
+    } });
   }
-  function closeProfile() { profileOf = null; profileRun++; $('profile').hidden = true; showMarker(null); }
+  function closeProfile() { profileOf = null; runner.cancelProfile(); $('profile').hidden = true; showMarker(null); }
   function showMarker(p) {
     dispose(profileMarker);
     profileMarker = null;
@@ -549,7 +526,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     }
     if (markups.includes(m)) markups.splice(markups.indexOf(m), 1);
     unpaint(m);
-    if (m === selected) { closeDetails(); if (m.kind === 'Volume') { lastVolume = null; volumeRun++; } }
+    if (m === selected) { closeDetails(); if (m.kind === 'Volume') { lastVolume = null; runner.cancelVolume(); } }
     renderList();
     return true;
   }

@@ -4,6 +4,7 @@
 import { openDsm, releaseDsm, computeVolume, computeCompare, DSM_BLOCK_BYTES } from './volume.js';
 import { fmt, volumeText, compareVolumeText, heightsCaution } from './measure.js';
 import { flightToFt } from './crs.js';
+import { flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { computeProfile } from './profile.js';
 
 // The quick (not "full resolution") pixel budget: about full resolution for stockpile-sized areas.
@@ -52,7 +53,7 @@ const percent = (f) => `Computing… ${Math.round(100 * f)}%`;
  *                   vToFt its heights, unless the flight has its own (heights.toFt)
  * @param flightFile (flight, name) → same-origin path of a flight file
  */
-export function createMeasureRunner({ crs, flightFile, origin = globalThis.location?.origin ?? '', open = openDsm, release = releaseDsm }) {
+export function createMeasureRunner({ crs, flightFile, origin = globalThis.location?.origin ?? '', open = openDsm, release = releaseDsm, updated = flightWasUpdated }) {
   // Analysis DSM: the native-CRS COG (the site's grid, exact pixel area).
   const cache = dsmCache({ open, release });
   const getDsm = (f) => {
@@ -97,7 +98,7 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
       return [ra, rb, ch];
     } catch (e) {
       if (isAbort(e, signal)) return null;
-      if (live()) show(`Volume failed: ${e.message}`);
+      if (live()) show(updated() ? FLIGHT_UPDATED : `Volume failed: ${e.message}`);
       console.error(e);
       return null;
     } finally { if (volumeCtl === ctl) volumeCtl = null; }
@@ -112,7 +113,10 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
 
   /** Label and detail for a Volume markup on flight `f`; vertexZ (ft) when the corners were picked in 3D. */
   async function volumeMarkup(f, ring, vertexZ) {
-    const r = await computeVolume(await getDsm(f), ring, { base: 'triangulated', vertexZ: vertexZ ?? undefined, maxPixels: QUICK_MAX_PIXELS });
+    let r;
+    try { r = await computeVolume(await getDsm(f), ring, { base: 'triangulated', vertexZ: vertexZ ?? undefined, maxPixels: QUICK_MAX_PIXELS }); } catch (e) {
+      throw updated() ? new Error(FLIGHT_UPDATED) : e; // a replaced flight's file: say so, not "Error fetching data."
+    }
     return { label: volumeMarkupLabel(r), detail: volumeMarkupDetail(r, f, !!vertexZ), result: r };
   }
 
@@ -131,7 +135,7 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
       if (live()) done(prof, heightsCaution(flights));
     } catch (e) {
       if (isAbort(e, signal)) return;
-      if (live()) show(`Profile failed: ${e.message}`);
+      if (live()) show(updated() ? FLIGHT_UPDATED : `Profile failed: ${e.message}`);
       console.error(e);
     } finally { if (profileCtl === ctl) profileCtl = null; }
   }

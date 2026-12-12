@@ -24,13 +24,13 @@ import { computeVolume, computeChange, sampleHeights } from './volume.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
 import { siteCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
-import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
+import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
 import { esriKey } from './settings.js';
 import GeoJSON from 'ol/format/GeoJSON.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { setupPanoramas, closePanorama } from './panoramas.js';
 import { setupOverlays } from './overlays.js';
-import { NO_FLIGHTS } from './flightfiles.js';
+import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -55,6 +55,7 @@ if (!crs) {
   document.title = `${site.name ?? site.site} · SiteFlyte`;
   await new Promise(() => {});
 }
+watchFlightUpdates(site);
 proj4.defs(crs.key, crs.proj4);
 register(proj4);
 $('crs-text').textContent = footerText(site).map;
@@ -237,7 +238,7 @@ $('pano-close').onclick = closePanorama;
 ortho.getSource().getView().then((v) => {
   map.getView().fit(v.extent, { padding: [20, 20, 20, 20] });
 }).catch((e) => status(`Ortho failed: ${e.message}`));
-const watchTiles = (src) => src.on('tileloaderror', () => status('A tile failed to load'));
+const watchTiles = (src) => src.on('tileloaderror', () => status(flightWasUpdated() ? FLIGHT_UPDATED : 'A tile failed to load'));
 watchTiles(ortho.getSource());
 
 const syncLayers = () => {

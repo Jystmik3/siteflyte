@@ -8,7 +8,7 @@ import Tiles3D from '@giro3d/giro3d/entities/Tiles3D.js';
 import { sizeMeshCache } from './meshcache.js';
 import { setLazPerfPath } from '@giro3d/giro3d/sources/las/config.js';
 import { decoderPaths } from './decoders.js';
-import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
+import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
@@ -37,6 +37,7 @@ if (!siteDef) {
   document.title = `${site.name ?? site.site} · SiteFlyte`;
   await new Promise(() => {});
 }
+watchFlightUpdates(site);
 const view = parseView(site);
 // One flight, or two in compare (flight 1 left/top, flight 2 right/bottom of the divider).
 const flights = view.compare ? [view.a, view.b] : [view.flight];

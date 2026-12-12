@@ -98,3 +98,14 @@ test('each flight\'s analysis DSM opens with its own height factor', async () =>
   await runner.getDsm({ dir: 'new', heights: { toFt: 3937 / 1200 } });
   assert.deepEqual(seen, { '/d/old/dsm_native.cog.tif': 1, '/d/new/dsm_native.cog.tif': 3937 / 1200 });
 });
+
+test('after a flight is replaced, failed runs say so instead of a fetch error', async () => {
+  const { FLIGHT_UPDATED } = await import('./flightfiles.js');
+  const runner = createMeasureRunner({ crs, flightFile, origin: '', open: async () => { throw new Error('Error fetching data.'); }, updated: () => true });
+  let last = '';
+  await runner.volume({ ring: square, base: 'custom', custom: 0, flights: [{ dir: 'a', date: 'A' }] }, (t) => { last = t; });
+  assert.equal(last, FLIGHT_UPDATED);
+  await runner.profile({ flights: [{ dir: 'a', date: 'A' }], corners: [[1, 1], [5, 5]] }, { show: (t) => { last = t; }, done: () => {} });
+  assert.equal(last, FLIGHT_UPDATED);
+  await assert.rejects(runner.volumeMarkup({ dir: 'a', date: 'A' }, square, null), { message: FLIGHT_UPDATED });
+});

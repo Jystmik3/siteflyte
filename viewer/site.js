@@ -5,7 +5,7 @@
 // ?data=/s/<token>/data (share links). Same-origin paths only. With none named there is no site to
 // show; only the viewer's own dev server falls back to /demo (Vite serves ../data there).
 import { hasHandover, handoverPanelHtml } from './handover.js';
-import { flightFileUrl, pickFlight } from './flightfiles.js';
+import { flightFileUrl, pickFlight, watchingFetch, markFlightUpdated, onFlightUpdated, flightsChanged, FLIGHT_UPDATED } from './flightfiles.js';
 import { sourceUrl } from './settings.js';
 
 const want = new URLSearchParams(location.search).get('data');
@@ -36,6 +36,38 @@ export function currentFlight(site) {
 
 // A flight's file, versioned so a replaced flight isn't read from the browser cache.
 export const flightFile = (f, name) => flightFileUrl(DATA_BASE, f, name);
+
+// A flight replaced while the page is open (flightfiles.js): every fetch on the page (DSM and COG
+// range reads, map tiles, point cloud, mesh) is watched for the portal's 409, and site.json is read
+// again when the tab comes back (at most once a minute). Either shows one banner with a Reload button.
+export function watchFlightUpdates(site) {
+  globalThis.fetch = watchingFetch(globalThis.fetch.bind(globalThis), DATA_BASE, location.origin, markFlightUpdated);
+  onFlightUpdated(showUpdatedBanner);
+  const loaded = site.flights.slice();
+  let last = Date.now();
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || Date.now() - last < 60e3) return;
+    last = Date.now();
+    try {
+      const res = await fetch(`${DATA_BASE}/site.json`, { cache: 'no-cache' });
+      if (res.ok && flightsChanged(loaded, (await res.json()).flights)) markFlightUpdated();
+    } catch {} // offline or signed out: nothing to say here
+  });
+}
+
+function showUpdatedBanner() {
+  if (document.querySelector('.flight-updated')) return;
+  const bar = document.createElement('div');
+  bar.className = 'flight-updated';
+  bar.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = FLIGHT_UPDATED;
+  const btn = document.createElement('button');
+  btn.textContent = 'Reload';
+  btn.onclick = () => location.reload();
+  bar.append(text, btn);
+  document.body.append(bar);
+}
 
 // Sidebar "Handover" section for the shown flight (both pages). Hidden in compare and for flights
 // without a handover sheet in site.json.

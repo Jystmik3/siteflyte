@@ -33,3 +33,44 @@ test('pickFlight: the hash date, else the latest, else null', () => {
   assert.equal(pickFlight(flights, 'nope').dir, '20261117');
   assert.equal(pickFlight([], ''), null);
 });
+
+test('a 409 for a versioned flight file is a replaced flight; other replies are not', async () => {
+  const { isStaleFlightReply } = await import('./flightfiles.js');
+  const o = 'https://x.siteflyte.app';
+  assert.equal(isStaleFlightReply('/data/demo/20261117/dsm_native.cog.tif?v=1', 409, 'GET', '/data/demo', o), true);
+  assert.equal(isStaleFlightReply(`${o}/data/demo/20261117/mesh/tile.glb?v=1`, 409, undefined, '/data/demo', o), true);
+  assert.equal(isStaleFlightReply('/data/demo/20261117/dsm_native.cog.tif?v=1', 200, 'GET', '/data/demo', o), false);
+  assert.equal(isStaleFlightReply('/data/demo/20261117/dsm_native.cog.tif', 409, 'GET', '/data/demo', o), false); // no version
+  assert.equal(isStaleFlightReply('/data/demo/overlays/3?v=1', 409, 'PATCH', '/data/demo', o), false); // a write (closed site)
+  assert.equal(isStaleFlightReply('/data/other/2026/x?v=1', 409, 'GET', '/data/demo', o), false);
+  assert.equal(isStaleFlightReply('https://elsewhere.example/data/demo/a?v=1', 409, 'GET', '/data/demo', o), false);
+});
+
+test('the watching fetch passes replies through and reports a stale flight once', async () => {
+  const { watchingFetch, markFlightUpdated, onFlightUpdated, flightWasUpdated } = await import('./flightfiles.js');
+  const o = 'https://x.siteflyte.app';
+  const reply = (status) => async () => ({ status, ok: status < 300 });
+  let stale = 0;
+  const ok = watchingFetch(reply(206), '/data/demo', o, () => stale++);
+  assert.equal((await ok('/data/demo/1/dsm.cog.tif?v=1')).status, 206);
+  const gone = watchingFetch(reply(409), '/data/demo', o, () => stale++);
+  assert.equal((await gone('/data/demo/1/dsm.cog.tif?v=1')).status, 409);
+  assert.equal((await gone({ url: `${o}/data/demo/1/pointcloud.copc.laz?v=1`, method: 'GET' })).status, 409); // a Request (Giro3D)
+  assert.equal(stale, 2);
+  let banners = 0;
+  onFlightUpdated(() => banners++);
+  assert.equal(flightWasUpdated(), false);
+  markFlightUpdated(); markFlightUpdated();
+  assert.equal(banners, 1);
+  assert.equal(flightWasUpdated(), true);
+  onFlightUpdated(() => banners++); // late listener runs at once
+  assert.equal(banners, 2);
+});
+
+test('site.json flights changed: replaced or removed, not just added', async () => {
+  const { flightsChanged } = await import('./flightfiles.js');
+  const a = { dir: '1', publishedAt: 't1' }, b = { dir: '2', publishedAt: 't2' };
+  assert.equal(flightsChanged([a, b], [a, b, { dir: '3', publishedAt: 't3' }]), false);
+  assert.equal(flightsChanged([a, b], [a, { ...b, publishedAt: 't9' }]), true);
+  assert.equal(flightsChanged([a, b], [a]), true);
+});

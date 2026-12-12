@@ -29,7 +29,8 @@ export const sites = sqliteTable("sites", {
   name: text("name").notNull(),
   client: text("client"),
   // The site's coordinate system, set once (the first flight
-  // upload claims it). All null until then.
+  // upload claims it). All null until then. The claim is provisional until the job that
+  // made it is done: see crsClaimedBy below.
   // Horizontal: crsCode "EPSG:6428" or "custom"; crsWkt/crsProj4 as read from the
   // flight; crsUnit "ftUS" | "ft" | "m".
   crsCode: text("crs_code"),
@@ -44,6 +45,11 @@ export const sites = sqliteTable("sites", {
   vUnit: text("v_unit"),
   // The display-DSM grid, "minx,miny,maxx,maxy" in EPSG:3857.
   dsmGrid: text("dsm_grid"),
+  // The flight job whose claim set the system, while that claim is still provisional; null
+  // once that job is done (or on sites from before 2026-12-12). If the job ends failed,
+  // canceled or deleted and the site has no flights, live or in the trash, the system is
+  // cleared so the next upload can set it afresh (src/server/siteCrs.ts).
+  crsClaimedBy: text("crs_claimed_by"),
   // No longer read (see pilots above).
   ownerPilotId: text("owner_pilot_id").references(() => pilots.id),
   createdBy: text("created_by").notNull(),

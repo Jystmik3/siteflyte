@@ -162,6 +162,11 @@ function Guide() {
             the other way around), is refused with a message naming both
             systems. Nothing on the site changes; export again in the site's
             system and upload again. The drone's flying height is never checked.
+            If the very first upload was in the wrong system and it failed, was
+            canceled or was deleted for good, the site forgets that system and
+            the next flight sets it. An owner can also use{" "}
+            <UI>Reset coordinate system</UI> on the Manage page, which is
+            offered while the site has no flights.
           </Note>
           <ul className={list}>
             <li>

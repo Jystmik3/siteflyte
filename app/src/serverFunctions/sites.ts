@@ -10,6 +10,7 @@ import { hashToken, listFlights } from "@/server/data";
 import type { AppUser } from "@/server/session";
 import { setSiteClosed } from "@/server/siteClosed";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
+import { canResetCrs, resetSiteCrs } from "@/server/siteCrs";
 import { siteLocation } from "@/server/siteLocation";
 
 const codeInput = z.object({
@@ -110,6 +111,14 @@ export const getSite = createServerFn()
         label: String(f.label ?? ""),
         layers: (f.layers as string[]) ?? [],
       })),
+      // The site's coordinate system, for the owner's "Reset coordinate system".
+      crs: site.crsCode
+        ? {
+            code: site.crsCode,
+            name: site.crsName || site.crsCode,
+            canReset: manage && (await canResetCrs(env, code)),
+          }
+        : null,
       // Deleted flights that can still be restored (owners restore; staff see the list).
       trash: manage ? await listTrash(db, code) : [],
       shares: manage
@@ -139,6 +148,18 @@ export const closeSite = createServerFn({ method: "POST" })
   .validator(codeInput.extend({ closed: z.boolean() }))
   .handler(async ({ data }) => {
     return { closedAt: await setSiteClosed(env.DB, data.code, data.closed) };
+  });
+
+/**
+ * Removes a site's coordinate system, so the next flight uploaded sets it. Owners only, and
+ * only while the site has no flights (src/server/siteCrs.ts enforces it).
+ */
+export const resetCoordinateSystem = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(codeInput)
+  .handler(async ({ data }) => {
+    await resetSiteCrs(env, data.code);
+    return { ok: true };
   });
 
 const trashInput = codeInput.extend({ id: z.string().uuid() });

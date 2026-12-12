@@ -1,0 +1,1 @@
+ALTER TABLE `sites` ADD `crs_claimed_by` text;

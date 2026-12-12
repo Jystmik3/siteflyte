@@ -24,3 +24,91 @@ export function siteCrsJson(site: typeof sites.$inferSelect): {
     heightsWarning: site.vDatum === "none",
   };
 }
+
+// ---------- a provisional claim, and resetting the system
+//
+// The first flight's claim (src/server/converter.ts) writes the site's system before
+// anything is published, and names the claiming job in sites.crs_claimed_by. Until that job
+// is done the claim is provisional: a first upload that was wrong, failed, was canceled or
+// deleted must not lock the site's system for good. releaseCrsClaim is called whenever a job
+// ends or a deleted flight is removed for good, and by the daily sweep.
+
+type Env = { DB: D1Database; files: R2Bucket };
+
+const CLEAR = `crs_code = NULL, crs_name = NULL, crs_wkt = NULL, crs_proj4 = NULL, crs_unit = NULL,
+  v_datum = NULL, v_name = NULL, v_unit = NULL, dsm_grid = NULL, crs_claimed_by = NULL`;
+const NO_TRASH = `NOT EXISTS (SELECT 1 FROM deleted_flights d WHERE d.site_code = sites.code
+  AND d.restored_at IS NULL AND d.purged_at IS NULL)`;
+const noJobs = (states: string) =>
+  `NOT EXISTS (SELECT 1 FROM flight_jobs j WHERE j.site_code = sites.code AND j.state IN (${states}))`;
+
+/** Does the site have a published flight (a flight.json in one of its date folders)? */
+export async function hasLiveFlight(files: R2Bucket, code: string): Promise<boolean> {
+  const prefix = `sites/${code.toLowerCase()}/`;
+  let cursor: string | undefined;
+  do {
+    const page = await files.list({ prefix, delimiter: "/", cursor });
+    for (const folder of page.delimitedPrefixes)
+      if (/^\d{8}\/$/.test(folder.slice(prefix.length)) && (await files.head(`${folder}flight.json`))) return true;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return false;
+}
+
+/**
+ * Settles a provisional claim. "confirmed": the claiming job is done, the system stays.
+ * "cleared": that job failed, was canceled or is gone, and the site has no flight, live or in
+ * the trash, and no conversion running (one would publish in the old system): the system is
+ * removed, so the next upload sets it. "kept": nothing to do yet.
+ */
+export async function releaseCrsClaim(env: Env, site: string): Promise<"kept" | "confirmed" | "cleared"> {
+  const code = site.toUpperCase();
+  const row = await env.DB.prepare(`SELECT crs_claimed_by AS job FROM sites WHERE code = ?`)
+    .bind(code)
+    .first<{ job: string | null }>();
+  if (!row?.job) return "kept";
+  const job = await env.DB.prepare(`SELECT state FROM flight_jobs WHERE id = ?`).bind(row.job).first<{ state: string }>();
+  if (job?.state === "done") {
+    await env.DB.prepare(`UPDATE sites SET crs_claimed_by = NULL WHERE code = ? AND crs_claimed_by = ?`)
+      .bind(code, row.job)
+      .run();
+    return "confirmed";
+  }
+  if (job?.state === "uploading" || job?.state === "converting") return "kept";
+  if (await hasLiveFlight(env.files, code)) return "kept";
+  const cleared = await env.DB.prepare(
+    `UPDATE sites SET ${CLEAR} WHERE code = ? AND crs_claimed_by = ? AND ${NO_TRASH} AND ${noJobs("'converting'")} RETURNING code`,
+  )
+    .bind(code, row.job)
+    .first();
+  return cleared ? "cleared" : "kept";
+}
+
+/** May the owner reset this site's system now: no flight, live or in the trash, and no upload or conversion under way. */
+export async function canResetCrs(env: Env, site: string): Promise<boolean> {
+  const code = site.toUpperCase();
+  const free = await env.DB.prepare(
+    `SELECT 1 FROM sites WHERE code = ? AND crs_code IS NOT NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")}`,
+  )
+    .bind(code)
+    .first();
+  return Boolean(free) && !(await hasLiveFlight(env.files, code));
+}
+
+/**
+ * "Reset coordinate system" (owner): removes the site's system so the next flight sets it.
+ * Only while the site has no flight, live or in the trash, and nothing uploading or converting;
+ * checked here, whatever the page offered.
+ */
+export async function resetSiteCrs(env: Env, site: string): Promise<void> {
+  const code = site.toUpperCase();
+  const refuse =
+    "The coordinate system can only be reset while the site has no flights, none in Recently deleted, and no upload or conversion under way.";
+  if (await hasLiveFlight(env.files, code)) throw new Error(refuse);
+  const done = await env.DB.prepare(
+    `UPDATE sites SET ${CLEAR} WHERE code = ? AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")} RETURNING code`,
+  )
+    .bind(code)
+    .first();
+  if (!done) throw new Error(refuse);
+}

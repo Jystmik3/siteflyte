@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { startConversion } from "./converter";
 import { fromOwnPage, readJson } from "./http";
+import { releaseCrsClaim } from "./siteCrs";
 import {
   deletePrefix,
   isUniqueViolation,
@@ -725,6 +726,9 @@ async function refreshView(
       await db
         .delete(schema.flightJobParts)
         .where(eq(schema.flightJobParts.jobId, row.id));
+    // Done: the system this job claimed for the site stays. Failed: it goes again, if the
+    // site has no flight (src/server/siteCrs.ts).
+    if (saved) await releaseCrsClaim(env, row.siteCode);
   }
   return view;
 }
@@ -1230,6 +1234,7 @@ async function deleteJob(env: Env, db: Db, row: JobRow): Promise<Response> {
     .delete(schema.flightJobParts)
     .where(eq(schema.flightJobParts.jobId, row.id));
   await db.delete(schema.flightJobs).where(eq(schema.flightJobs.id, row.id));
+  await releaseCrsClaim(env, row.siteCode);
   return json({ ok: true });
 }
 

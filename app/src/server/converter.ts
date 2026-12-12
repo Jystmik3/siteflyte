@@ -12,6 +12,7 @@ import {
 } from "./flights";
 import { readBoundedText } from "./http";
 import { dbTime } from "./siteClosed";
+import { releaseCrsClaim } from "./siteCrs";
 import { sign, verify } from "./signing";
 
 /*
@@ -113,6 +114,8 @@ export async function startConversion(
         ),
       )
       .returning();
+    // A first flight that never ran doesn't keep the site's system (src/server/siteCrs.ts).
+    if (failed) await releaseCrsClaim(env, row.siteCode);
     return failed ?? row;
   };
 
@@ -204,7 +207,8 @@ async function currentPacks(env: Env, flightKey: string): Promise<string[]> {
  * or a new upload took its place), when the site is closed, and when the date's flight was
  * deleted since this attempt started. The first claim sets the site's system (each part only
  * while it is still empty, in the UPDATE itself, so two first flights racing get the same
- * answer); every claim gets the stored system back. A claim that sends no system
+ * answer) and notes this job as the one that set it: until the job is done that is provisional
+ * (src/server/siteCrs.ts). Every claim gets the stored system back. A claim that sends no system
  * (`horizontal: null`, as a job with only a mesh does before it publishes) is checked the
  * same way and writes nothing.
  */
@@ -282,6 +286,7 @@ export async function handleConverterClaim(
         crsWkt: fillH(h.wkt, "crs_wkt"),
         crsProj4: fillH(h.proj4, "crs_proj4"),
         crsUnit: fillH(h.unit, "crs_unit"),
+        crsClaimedBy: fillH(job.id, "crs_claimed_by"),
         ...(v
           ? {
               vDatum: fillWhenSame("v_datum", v.datum, "v_datum"),

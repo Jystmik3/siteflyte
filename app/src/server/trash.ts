@@ -2,6 +2,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { CLOSED_MESSAGE, closedAtOf, dbTime } from "./siteClosed";
+import { releaseCrsClaim } from "./siteCrs";
 
 /*
  * Deleted flights: a trash with a 30-day way back, without copying anything large.
@@ -306,7 +307,11 @@ export async function purgeFlight(
   const at = dbTime(now);
   if (!(await claim(db, row.id, { purgedAt: at }))) return null;
   try {
-    return await deletePrefix(env, prefix);
+    const n = await deletePrefix(env, prefix);
+    // The site's last flight may just have gone: a system that only a failed or canceled
+    // first upload set goes with it (src/server/siteCrs.ts).
+    await releaseCrsClaim(env, row.siteCode);
+    return n;
   } catch (e) {
     // Back in the trash, so the next try (or the daily sweep) finishes it.
     await db

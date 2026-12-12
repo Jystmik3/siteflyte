@@ -36,6 +36,7 @@ import {
   deleteShare,
   getSite,
   purgeDeletedFlight,
+  resetCoordinateSystem,
   restoreDeletedFlight,
   setShareEnabled,
 } from "@/serverFunctions/sites";
@@ -383,6 +384,30 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
       <OverlaysSection code={code} />
 
       <ClientLogoSection code={code} />
+
+      {data.owner && data.crs?.canReset && (
+        <Block
+          title="Coordinate system"
+          description={`This site's coordinate system is ${data.crs.name}${data.crs.name === data.crs.code ? "" : ` (${data.crs.code})`}. The first flight set it, and every flight must match it. The site has no flights now, so you can reset it if that first upload was in the wrong system; the next flight uploaded sets it again.`}
+        >
+          <HStack>
+            <Button
+              label="Reset coordinate system"
+              clickAction={() => {
+                const crs = data.crs;
+                if (
+                  !crs ||
+                  !window.confirm(
+                    `Reset the coordinate system of ${data.site.name}? It is now ${crs.name}${crs.name === crs.code ? "" : ` (${crs.code})`}. The next flight you upload sets it again.`,
+                  )
+                )
+                  return;
+                void run(() => resetCoordinateSystem({ data: { code } }));
+              }}
+            />
+          </HStack>
+        </Block>
+      )}
 
       {data.owner && (
         <Block

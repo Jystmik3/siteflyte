@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { shareLinks, siteEvents, sites } from "@/db/schema";
 import { isOwner, siteAccess } from "@/server/access";
-import { hashToken, listFlights } from "@/server/data";
+import { hashToken, listFlights, shareExpiry } from "@/server/data";
 import type { AppUser } from "@/server/session";
 import { dbTime, setSiteClosed } from "@/server/siteClosed";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
@@ -195,6 +195,8 @@ export const purgeDeletedFlight = createServerFn({ method: "POST" })
 /**
  * A new share link. "view" sees the site and its saved markups; "edit" may
  * also save and delete markups; "public" sees the map, photos and videos only.
+ * `days` is how long it lasts: a number of days, or "never" for a link with no expiry. Left
+ * out, the link lasts one year (shareExpiry in src/server/data.ts).
  * The token is returned once and never stored.
  */
 export const createShare = createServerFn({ method: "POST" })
@@ -203,7 +205,7 @@ export const createShare = createServerFn({ method: "POST" })
     codeInput.extend({
       label: z.string().trim().min(1).max(80),
       mode: z.enum(["view", "edit", "public"]).default("view"),
-      days: z.number().int().min(1).max(3650).optional(),
+      days: z.union([z.number().int().min(1).max(3650), z.literal("never")]).optional(),
     }),
   )
   .handler(async ({ data, context: { user } }) => {
@@ -219,9 +221,7 @@ export const createShare = createServerFn({ method: "POST" })
       tokenHash: await hashToken(token),
       label: data.label,
       mode: data.mode,
-      expiresAt: data.days
-        ? new Date(Date.now() + data.days * 86_400_000).toISOString()
-        : null,
+      expiresAt: shareExpiry(data.days),
       createdBy: user.email,
     });
     return { path: `/s/${token}` };

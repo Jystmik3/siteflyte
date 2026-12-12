@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { flightFilePolicy, flightVersion, listFlights, parsePack, recordShareUse, shareRights, withShareHeaders } from "./data";
+import { SHARE_DEFAULT_DAYS, flightFilePolicy, flightVersion, listFlights, parsePack, recordShareUse, shareExpiry, shareRights, withShareHeaders } from "./data";
 import { testDb } from "./testDb";
 
 describe("flight discovery", () => {
@@ -124,5 +124,24 @@ describe("share link levels", () => {
     expect(file.headers.get("content-range")).toBe("bytes 0-0/9");
     expect(file.headers.get("cache-control")).toBe("private, no-store");
     expect(await file.text()).toBe("x");
+  });
+});
+
+describe("how long a new share link lasts", () => {
+  const now = Date.parse("2026-12-12T18:00:00Z");
+
+  it("lasts one year when the request does not say", () => {
+    expect(SHARE_DEFAULT_DAYS).toBe(365);
+    expect(shareExpiry(undefined, now)).toBe("2027-12-12T18:00:00.000Z");
+  });
+
+  it("lasts the days asked for", () => {
+    expect(shareExpiry(30, now)).toBe("2027-01-11T18:00:00.000Z");
+    expect(shareExpiry(90, now)).toBe("2027-03-12T18:00:00.000Z");
+    expect(shareExpiry(365, now)).toBe("2027-12-12T18:00:00.000Z");
+  });
+
+  it("never expires only when that was asked for in so many words", () => {
+    expect(shareExpiry("never", now)).toBeNull();
   });
 });

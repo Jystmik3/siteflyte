@@ -151,6 +151,14 @@ function Block({
 }
 
 type ShareMode = "view" | "edit" | "public";
+// How long a new link lasts. "never" is sent as such, so the server can tell it from a
+// request that did not say (which gets one year).
+type ShareLife = "30" | "90" | "365" | "never";
+/** "Expires 2027-12-12", "Expired 2026-11-01" or "No expiry". */
+function expiryText(expiresAt: string | null) {
+  if (!expiresAt) return "No expiry";
+  return `${Date.parse(expiresAt) < Date.now() ? "Expired" : "Expires"} ${localDate(expiresAt)}`;
+}
 const MODE_LABEL: Record<ShareMode, string> = {
   edit: "Can mark up",
   view: "View only",
@@ -160,7 +168,7 @@ const MODE_LABEL: Record<ShareMode, string> = {
 function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   const router = useRouter();
   const [label, setLabel] = useState("");
-  const [days, setDays] = useState("");
+  const [life, setLife] = useState<ShareLife>("365");
   const [mode, setMode] = useState<ShareMode>("view");
   const [newLink, setNewLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +253,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
 
       <Block
         title="Share links"
-        description="No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser; “Public” links show only the maps, photos and videos. Turn a link off and it stops working at once."
+        description="No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser; “Public” links show only the maps, photos and videos. A new link lasts one year unless you choose otherwise. Turn a link off and it stops working at once."
       >
         {newLink && (
           <Banner
@@ -281,7 +289,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                   </HStack>
                 }
                 description={
-                  (s.expiresAt ? `Expires ${localDate(s.expiresAt)}` : "No expiry") +
+                  expiryText(s.expiresAt) +
                   " · " +
                   (s.lastUsedAt ? `last used ${localDate(s.lastUsedAt)}` : "never used")
                 }
@@ -318,12 +326,12 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                     code,
                     label,
                     mode,
-                    days: days ? Number(days) : undefined,
+                    days: life === "never" ? "never" : Number(life),
                   },
                 });
                 setNewLink(new URL(path, location.origin).toString());
                 setLabel("");
-                setDays("");
+                setLife("365");
                 setMode("view");
               });
             }}
@@ -362,18 +370,25 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                 <Banner
                   status="warning"
                   title="Anyone who gets this link can see this site"
-                  description="It shows the maps, 3D views, photos and videos for every date, with no sign-in, and it can be passed on. It leaves out markups, plans and the measuring tools. Set an expiry if you can, and turn the link off when it is no longer needed."
+                  description="It shows the maps, 3D views, photos and videos for every date, with no sign-in, and it can be passed on. It leaves out markups, plans and the measuring tools. Give it the shortest life that works, and turn the link off when it is no longer needed."
                 />
               )}
-              <HStack gap={2} vAlign="end" wrap="wrap">
-                <TextInput
-                  label="Expires in days"
-                  isOptional
-                  inputMode="numeric"
-                  value={days}
-                  onChange={(v) => setDays(v.replace(/\D/g, "").replace(/^0+/, ""))}
-                  width={200}
-                />
+              <SegmentedControl
+                label="How long the link works"
+                value={life}
+                onChange={(v) => setLife(v as ShareLife)}
+              >
+                <SegmentedControlItem value="30" label="30 days" />
+                <SegmentedControlItem value="90" label="90 days" />
+                <SegmentedControlItem value="365" label="1 year" />
+                <SegmentedControlItem value="never" label="No expiry" />
+              </SegmentedControl>
+              {life === "never" && (
+                <Text type="supporting" color="secondary">
+                  This link will work until someone turns it off or deletes it.
+                </Text>
+              )}
+              <HStack>
                 <Button type="submit" variant="primary" label="Create link" />
               </HStack>
             </VStack>

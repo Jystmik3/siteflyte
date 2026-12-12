@@ -194,6 +194,20 @@ export async function hashToken(token: string): Promise<string> {
     .join("");
 }
 
+/** How long a new share link lasts when whoever makes it does not say. */
+export const SHARE_DEFAULT_DAYS = 365;
+
+/**
+ * When a new share link stops working (ISO time), or null for one that never does.
+ * `days` is what the request said: a number of days, "never" (asked for in so many words), or
+ * undefined when it said nothing, which gets the default of one year. So a link only lasts
+ * for good when someone chose that.
+ */
+export function shareExpiry(days: number | "never" | undefined, now: number = Date.now()): string | null {
+  if (days === "never") return null;
+  return new Date(now + (days ?? SHARE_DEFAULT_DAYS) * 86_400_000).toISOString();
+}
+
 export async function recordShareUse(db: D1Database, id: string, now: number) {
   await db.prepare(`UPDATE share_links SET last_used_at = ? WHERE id = ? AND enabled = 1
     AND (last_used_at IS NULL OR last_used_at <= ?)`)

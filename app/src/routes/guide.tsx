@@ -380,13 +380,32 @@ function Guide() {
               remember that anyone who gets it can see the site.
             </li>
             <li>
-              Optionally set <UI>Expires in days</UI>, then <UI>Create</UI>.
+              Choose how long the link works: <UI>30 days</UI>,{" "}
+              <UI>90 days</UI>, <UI>1 year</UI> (the default) or{" "}
+              <UI>No expiry</UI>. Then <UI>Create link</UI>. The list shows the
+              day each link stops working. Links made before this choice
+              existed keep whatever they had.
             </li>
             <li>
               <UI>Copy the link right away: it's shown only once.</UI> Send it
               by email or text.
             </li>
           </ol>
+          <p>What each kind of link shows:</p>
+          <ul className={list}>
+            <li>
+              <UI>Public</UI>: the flights (maps and 3D views), photos,
+              panoramas, videos and the client logo. No plans and no markups.
+            </li>
+            <li>
+              <UI>View only</UI>: all of that, plus the plans and the saved
+              markups, to look at but not change.
+            </li>
+            <li>
+              <UI>Can mark up</UI>: all of that, and it can add and change
+              markups.
+            </li>
+          </ul>
           <ul className={list}>
             <li>
               Make one link per client or company. Each shows when it was last

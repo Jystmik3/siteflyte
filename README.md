@@ -291,6 +291,21 @@ application, the D1 database `siteflyte-<name>`, and the R2 bucket `siteflyte-<n
 (a bucket must be emptied before it can be deleted). Then delete
 `app/wrangler.<name>.jsonc`. This deletes every site and file in the copy for good.
 
+### What a share link shows
+
+A share link opens one site with no sign-in. Whoever makes it picks one of three kinds:
+
+| Kind | Shows | Can change |
+| --- | --- | --- |
+| Public | Flights (maps and 3D views), photos, panoramas, video and the client logo. No plans, no markups. | Nothing |
+| View only | Everything a public link shows, plus plans and saved markups. | Nothing |
+| Can mark up | Everything a view-only link shows. | Adds and changes markups |
+
+A new link lasts one year unless its maker picks 30 days, 90 days or "No expiry"; the list
+on the Manage page shows the day each link stops working. Links made before 12 December
+2026 keep what they had, which for most is no expiry: check the list and replace any that
+should not last.
+
 ### Share-link privacy and logs
 
 Share URLs act like passwords. Keep automatic invocation logs off in the portal's
@@ -461,6 +476,10 @@ Accounts are for the owner and their staff. Clients never get one: they use shar
   you have used before, or ask whoever runs the copy for a one-time code.
 - **Two levels:** an owner does everything, including the Accounts page. Staff do all site
   work but cannot change accounts.
+- **Staff see every site.** Anyone with an account, owner or staff, can open and manage every
+  site in the copy; there is no per-site access for staff. If some people must not see each
+  other's sites (two companies, or a contractor who should see one client only), give them
+  separate copies.
 - **The Accounts page** (owner): add a person, set their level, switch them off (which signs
   them out at once), sign them out everywhere, remove them, and read the sign-in log.
 - **Your mailbox is the key.** Anyone who can read an owner's email can sign in as them.

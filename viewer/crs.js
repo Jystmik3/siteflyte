@@ -56,10 +56,22 @@ export function siteCrs(site) {
 }
 
 // Factor from the display DSM's values to feet: the first flight that says, else meters.
+// (For flights converted before per-flight `heights`; see flightDisplayFt.)
 export function dsmDisplayFt(site) {
   const f = (site?.flights ?? []).find((x) => Number.isFinite(x?.dsmDisplayFt) && x.dsmDisplayFt > 0);
   return f ? f.dsmDisplayFt : DSM_DISPLAY_FT_DEFAULT;
 }
+
+// Per-flight height facts, written by the converter into each flight entry as `heights`:
+// { datum, tagged, unit, toFt, displayFt, offsetFromPreviousFt, previousDir, suspect }.
+// Older flights have none; they keep the site-wide factors above.
+const factor = (v) => Number.isFinite(v) && v > 0;
+
+/** Feet per unit of this flight's analysis DSM (dsm_native): its own heights.toFt, else the site's vToFt. */
+export const flightToFt = (f, crs) => (factor(f?.heights?.toFt) ? f.heights.toFt : crs.vToFt);
+
+/** Feet per unit of this flight's display DSM: its own heights.displayFt, else dsmDisplayFt(site). */
+export const flightDisplayFt = (site, f) => (factor(f?.heights?.displayFt) ? f.heights.displayFt : dsmDisplayFt(site));
 
 // ---- Client-visible coordinate-system wording ----
 // Text is built from site.json's crsName / vName, falling back to the code. One system has fixed

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { siteCrs, dsmDisplayFt, footerText, coordWords } from './crs.js';
+import { siteCrs, dsmDisplayFt, flightToFt, flightDisplayFt, footerText, coordWords } from './crs.js';
 
 // A real system used as test data: NAD83(2011) / Colorado Central (ftUS), EPSG:6428.
 const P6428 = '+proj=lcc +lat_0=37.8333333333333 +lon_0=-105.5 +lat_1=39.75 +lat_2=38.45 +x_0=914401.828803658 +y_0=304800.609601219 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=us-ft +no_defs';
@@ -40,4 +40,19 @@ test('dsmDisplayFt takes the first flight that has it', () => {
   assert.equal(dsmDisplayFt({ flights: [{}, { dsmDisplayFt: 1 }, { dsmDisplayFt: 2 }] }), 1);
   assert.equal(dsmDisplayFt({ flights: [] }), 3937 / 1200);
   assert.equal(dsmDisplayFt({}), 3937 / 1200);
+});
+
+test('per-flight height factors: each flight its own, older flights as before', () => {
+  const site = { flights: [{ dsmDisplayFt: 1 }, { heights: { toFt: 3937 / 1200, displayFt: 1 / 0.3048 } }, {}] };
+  const crs = { vToFt: 1 };
+  assert.equal(flightToFt(site.flights[1], crs), 3937 / 1200);
+  assert.equal(flightDisplayFt(site, site.flights[1]), 1 / 0.3048);
+  // No `heights`: the site's vertical factor, and the first flight's display factor (as before).
+  assert.equal(flightToFt(site.flights[2], crs), 1);
+  assert.equal(flightDisplayFt(site, site.flights[2]), 1);
+  assert.equal(flightDisplayFt({ flights: [{}] }, {}), 3937 / 1200);
+  // Missing or unusable numbers fall back too.
+  assert.equal(flightToFt({ heights: { toFt: 0 } }, crs), 1);
+  assert.equal(flightToFt({ heights: { unit: 'm' } }, crs), 1);
+  assert.equal(flightDisplayFt(site, { heights: { displayFt: NaN } }), 1);
 });

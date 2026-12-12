@@ -2,7 +2,8 @@
 // (options, the newest-run-wins counter, cancellation, progress, result and error text), elevation
 // profile reads, and how a Volume markup is labeled. Rendering and DOM wiring stay in each page. No DOM here.
 import { openDsm, releaseDsm, computeVolume, computeCompare, DSM_BLOCK_BYTES } from './volume.js';
-import { fmt, volumeText, compareVolumeText } from './measure.js';
+import { fmt, volumeText, compareVolumeText, heightsCaution } from './measure.js';
+import { flightToFt } from './crs.js';
 import { computeProfile } from './profile.js';
 
 // The quick (not "full resolution") pixel budget: about full resolution for stockpile-sized areas.
@@ -47,7 +48,8 @@ const isAbort = (e, signal) => signal?.aborted || e?.name === 'AbortError';
 const percent = (f) => `Computing… ${Math.round(100 * f)}%`;
 
 /**
- * @param crs        the site system (crs.js siteCrs): vToFt / hToFt turn the analysis DSM into feet
+ * @param crs        the site system (crs.js siteCrs): hToFt turns the analysis DSM's pixels into feet, and
+ *                   vToFt its heights, unless the flight has its own (heights.toFt)
  * @param flightFile (flight, name) → same-origin path of a flight file
  */
 export function createMeasureRunner({ crs, flightFile, origin = globalThis.location?.origin ?? '', open = openDsm, release = releaseDsm }) {
@@ -55,7 +57,7 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
   const cache = dsmCache({ open, release });
   const getDsm = (f) => {
     const url = `${origin}${flightFile(f, 'dsm_native.cog.tif')}`;
-    const h = cache.get(url, { zScale: crs.vToFt, xyScale: crs.hToFt, cacheBlocks: DSM_CACHE_BLOCKS });
+    const h = cache.get(url, { zScale: flightToFt(f, crs), xyScale: crs.hToFt, cacheBlocks: DSM_CACHE_BLOCKS });
     h.catch(() => cache.forget(url, h));
     return h;
   };
@@ -114,7 +116,10 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
     return { label: volumeMarkupLabel(r), detail: volumeMarkupDetail(r, f, !!vertexZ), result: r };
   }
 
-  /** Elevation profile along `corners` on each flight. `show(text)` for progress and errors, `done(prof)` for the result. */
+  /**
+   * Elevation profile along `corners` on each flight. `show(text)` for progress and errors,
+   * `done(prof, caution)` for the result and its height caution line ('' when none).
+   */
   async function profile({ flights, corners }, { show, done }) {
     const ctl = profileCtl = start(profileCtl);
     const { signal } = ctl;
@@ -123,7 +128,7 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
     try {
       const dsms = await Promise.all(flights.map(async (f) => ({ dsm: await getDsm(f), label: f.date })));
       const prof = await computeProfile(dsms, corners, crs, { signal });
-      if (live()) done(prof);
+      if (live()) done(prof, heightsCaution(flights));
     } catch (e) {
       if (isAbort(e, signal)) return;
       if (live()) show(`Profile failed: ${e.message}`);

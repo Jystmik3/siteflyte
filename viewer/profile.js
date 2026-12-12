@@ -107,7 +107,7 @@ export function panRange([a, b], [lo, hi], delta) {
  * Draws the profile into `el` (the #profile panel): an SVG chart, summary numbers and a CSV button.
  * onHover({ x, y, z } | null) moves a marker on the map; onClose hides the panel.
  */
-export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, onClose }) {
+export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, onClose, caution = '' }) {
   // viewBox = the panel's real width in px, so text and lines aren't stretched.
   const W = Math.max(360, (el.clientWidth || 1000) - 24), H = 190, L = 60, R = 12, T = 10, B = 24;
   const all = prof.z.flat().filter(Number.isFinite);
@@ -232,6 +232,12 @@ export function renderProfile(el, prof, { title, labels, crs, csvName, onHover, 
       (s.gaps ? ` · ${fmt((100 * s.gaps) / zz.length, 1)}% no data` : '');
     sum.append(line);
   });
+  if (caution) {
+    const c = document.createElement('div');
+    c.className = 'profile-caution';
+    c.textContent = caution;
+    sum.append(c);
+  }
   const note = document.createElement('div');
   note.className = 'profile-note';
   note.textContent = 'Heights from the elevation model (DSM), one sample per pixel. Rise, fall and length along the ground are measured at 1 ft steps, over the whole line. ' +

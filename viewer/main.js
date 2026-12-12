@@ -23,7 +23,7 @@ import { transform } from 'ol/proj.js';
 import { computeVolume, computeChange, sampleHeights } from './volume.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
-import { siteCrs, dsmDisplayFt, footerText, NO_SYSTEM } from './crs.js';
+import { siteCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, DATA_BASE } from './site.js';
 import { esriKey } from './settings.js';
 import GeoJSON from 'ol/format/GeoJSON.js';
@@ -115,48 +115,53 @@ const makeDsmSource = (f) => new GeoTIFF({
 const ortho = new WebGLTileLayer({ source: makeOrthoSource(flight) });
 
 // Display DSM (EPSG:3857 COG): GDAL converted the heights to METERS when reprojecting to web mercator
-// (no vertical CRS), so convert back here. `dsmFt` = feet per display-DSM unit (1 m = 3.280833… US survey ft
-// unless the flight says otherwise with `dsmDisplayFt`).
-const dsmFt = dsmDisplayFt(site);
-// One color ramp across ALL flights (so the same color = the same elevation on every date).
+// (no vertical CRS), so convert back here. `dsmFtOf(f)` = feet per display-DSM unit for that flight
+// (its own heights.displayFt; older flights: 1 m = 3.280833… US survey ft unless the site says otherwise).
+// Each layer's style variable `k` is that factor, set when its flight is shown.
+const dsmFtOf = (f) => flightDisplayFt(site, f);
+// One color ramp across ALL flights (so the same color = the same elevation on every date), in feet.
 const allFt = site.flights.flatMap((f) => f.dsmRangeFt ?? []);
-const DSM_MIN = Math.min(...allFt) / dsmFt, DSM_MAX = Math.max(...allFt) / dsmFt; // display-DSM units
-const ramp = (t) => DSM_MIN + t * (DSM_MAX - DSM_MIN);
-const DSM_STYLE = {
+const MIN_FT = Math.min(...allFt), MAX_FT = Math.max(...allFt);
+const ramp = (t) => MIN_FT + t * (MAX_FT - MIN_FT);
+const FT = (band, k) => ['*', ['band', band], ['var', k]]; // a band in feet
+const LOW = (band, k) => ['<', ['band', band], ['-', ['/', MIN_FT, ['var', k]], 30]]; // tile padding / no data read as 0
+const dsmStyle = () => ({
+    variables: { k: dsmFtOf(flight) },
     color: ['case',
       ['!=', ['band', 1], ['band', 1]], [0, 0, 0, 0],            // NaN → transparent
-      ['<', ['band', 1], DSM_MIN - 30], [0, 0, 0, 0],            // tile padding / no data read as 0 → transparent
-      ['interpolate', ['linear'], ['band', 1],
+      LOW(1, 'k'), [0, 0, 0, 0],                                 // tile padding / no data read as 0 → transparent
+      ['interpolate', ['linear'], FT(1, 'k'),
         ramp(0.00), [43, 131, 186, 1],
         ramp(0.25), [171, 221, 164, 1],
         ramp(0.50), [255, 255, 191, 1],
         ramp(0.75), [253, 174, 97, 1],
         ramp(1.00), [215, 25, 28, 1]],
     ],
-};
-const dsm = new WebGLTileLayer({ source: makeDsmSource(flight), visible: false, opacity: 0.85, style: DSM_STYLE });
+});
+const dsm = new WebGLTileLayer({ source: makeDsmSource(flight), visible: false, opacity: 0.85, style: dsmStyle() });
 // Compare: flight 2's layers, drawn only on its side of the divider.
 const orthoB = new WebGLTileLayer({ visible: false });
-const dsmB = new WebGLTileLayer({ visible: false, opacity: 0.85, style: DSM_STYLE });
+const dsmB = new WebGLTileLayer({ visible: false, opacity: 0.85, style: dsmStyle() });
 
 // Elevation change (compare only): both dates' display DSMs as bands 1 and 2 of one source, subtracted on
 // the GPU. They must share a grid (same z19 web-mercator tiling and origin); the pipeline builds them that way.
-// Heights in these COGs are display-DSM units (meters; see above). Red = lower on date 2 (removed), blue = higher (added).
+// Heights in these COGs are display-DSM units (meters; see above), turned into feet with each date's own
+// factor (k1, k2). Red = lower on date 2 (removed), blue = higher (added).
 const makeChangeSource = (f1, f2) => new GeoTIFF({
   sources: [{ url: flightFile(f1, 'dsm.cog.tif') }, { url: flightFile(f2, 'dsm.cog.tif') }],
   sourceOptions: COG_OPTS, normalize: false, interpolate: false, transition: 0,
 });
-const D = ['-', ['band', 2], ['band', 1]]; // display-DSM units
+const D = ['-', FT(2, 'k2'), FT(1, 'k1')]; // ft
 const change = new WebGLTileLayer({
   visible: false,
   opacity: 0.9,
   style: {
-    variables: { scale: 5 / dsmFt, dead: 0.25 / dsmFt }, // ± color range and no-change band, display-DSM units
+    variables: { scale: 5, dead: 0.25, k1: dsmFtOf(flight), k2: dsmFtOf(flight) }, // ± color range and no-change band, ft
     color: ['case',
       ['!=', ['band', 1], ['band', 1]], [0, 0, 0, 0],
       ['!=', ['band', 2], ['band', 2]], [0, 0, 0, 0],
-      ['<', ['band', 1], DSM_MIN - 30], [0, 0, 0, 0],
-      ['<', ['band', 2], DSM_MIN - 30], [0, 0, 0, 0],
+      LOW(1, 'k1'), [0, 0, 0, 0],
+      LOW(2, 'k2'), [0, 0, 0, 0],
       ['<', ['abs', D], ['var', 'dead']], [0, 0, 0, 0],
       ['interpolate', ['linear'], ['/', D, ['var', 'scale']],
         -1, [178, 24, 43, 1],
@@ -247,7 +252,7 @@ const syncLayers = () => {
 $('lyr-change').onchange = syncLayers;
 $('change-scale').onchange = (e) => {
   const ft = Number(e.target.value);
-  change.updateStyleVariables({ scale: ft / dsmFt });
+  change.updateStyleVariables({ scale: ft });
   $('change-max').textContent = `+${ft} ft`;
   $('change-min').textContent = `−${ft} ft`;
 };
@@ -304,13 +309,13 @@ map.on('pointermove', (e) => {
   const layer = side === 1 ? dsm : dsmB;
   if (layer.getVisible()) {
     const v = layer.getData(e.pixel);
-    if (v && Number.isFinite(v[0])) z = `  Z ${(v[0] * dsmFt).toFixed(2)} ft`;
+    if (v && Number.isFinite(v[0])) z = `  Z ${(v[0] * dsmFtOf(side === 1 ? flight : view.b)).toFixed(2)} ft`;
   }
   if (view.compare) z += `  [${side}]`;
   if (change.getVisible()) {
     const v = change.getData(e.pixel);
     if (v && Number.isFinite(v[0]) && Number.isFinite(v[1])) {
-      const d = (v[1] - v[0]) * dsmFt;
+      const d = v[1] * dsmFtOf(view.b) - v[0] * dsmFtOf(view.a);
       z += `  ΔZ ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)} ft`;
     }
   }
@@ -519,7 +524,7 @@ async function openProfile(f) {
   const el = $('profile');
   el.hidden = false;
   const flights = view.compare ? [view.a, view.b] : [flight];
-  await runner.profile({ flights, corners: toSite(f.getGeometry().getCoordinates()) }, { show: (t) => { el.textContent = t; }, done: (prof) => {
+  await runner.profile({ flights, corners: toSite(f.getGeometry().getCoordinates()) }, { show: (t) => { el.textContent = t; }, done: (prof, caution) => {
     if (profileOf !== f) return;
     renderProfile(el, prof, {
       title: `${f.get('n')} · ${f.get('name') || 'Distance'}: elevation profile`,
@@ -528,6 +533,7 @@ async function openProfile(f) {
       csvName: `${String(site.site ?? 'site').toLowerCase()}-${f.get('n')}-profile.csv`,
       onHover: (p) => { profileSrc.clear(); if (p) profileSrc.addFeature(new Feature(new Point(transform([p.x, p.y], crs.key, 'EPSG:3857')))); },
       onClose: closeProfile,
+      caution,
     });
   } });
 }
@@ -965,9 +971,12 @@ function applyView(v) {
   $('to-3d').href = `./3d.html${location.search}${viewHash(v)}`;
   ortho.setSource(makeOrthoSource(flight)); watchTiles(ortho.getSource());
   dsm.setSource(makeDsmSource(flight));
+  dsm.updateStyleVariables({ k: dsmFtOf(flight) });
   if (v.compare) {
     orthoB.setSource(makeOrthoSource(v.b)); watchTiles(orthoB.getSource());
     dsmB.setSource(makeDsmSource(v.b));
+    dsmB.updateStyleVariables({ k: dsmFtOf(v.b) });
+    change.updateStyleVariables({ k1: dsmFtOf(flight), k2: dsmFtOf(v.b) });
     change.setSource(makeChangeSource(flight, v.b));
     const cs = change.getSource();
     cs.on('change', () => { if (cs.getState() === 'error') status(`Elevation change unavailable: ${cs.getError()?.message ?? 'the two DSMs are not on the same grid'}`); });
@@ -991,4 +1000,4 @@ applyView(view);
 
 window.__map = map; // for debugging in the browser pane
 window.__selectFlight = (dir) => selectFlight(site.flights.find((f) => f.dir === dir));
-window.__test = { describe, transform, dsm, dsmB, change, computeChange, dsmFt, getDsm, computeVolume, flightFile, applyView, get view() { return view; }, swipe, setRing: (r) => { lastVolumeRing = r; return runVolume(); } };
+window.__test = { describe, transform, dsm, dsmB, change, computeChange, get dsmFt() { return dsmFtOf(flight); }, getDsm, computeVolume, flightFile, applyView, get view() { return view; }, swipe, setRing: (r) => { lastVolumeRing = r; return runVolume(); } };

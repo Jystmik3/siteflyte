@@ -190,6 +190,7 @@ body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
 .profile-chart .cursor { stroke:#ffffff; stroke-width:1; }
 .profile-stats > div { border-left:3px solid; padding-left:6px; margin-top:4px; font-size:12px; }
 .profile-stats .profile-note { border:0; padding:0; color:var(--muted); font-size:11px; }
+.profile-stats .profile-caution { border-left-color:#ffcc00; color:#ffcc00; }
 
 /* Public share links (site.json markups: "none"): the map alone, no measuring or markups. */
 body.no-measure #measure-title, body.no-measure .tools, body.no-measure #vol-opts, body.no-measure #measure-hint,

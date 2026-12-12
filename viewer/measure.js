@@ -61,8 +61,45 @@ function coverageText(result, covered, footprintName) {
 // When "full resolution" was asked for an area too large to read at it in the browser.
 const cappedText = (r) => (r.capped ? `Computed at ${fmt(r.resolutionFt, 2)} ft pixels: the area is too large for full resolution in the browser.\n` : '');
 
-/** One volume result (from volume.js computeVolume) for a flight. */
-export const volumeText = (r, f) =>
+// ---- Height cautions, from each flight's `heights` facts (crs.js). Flights without them get none.
+const datumName = (h) => (!h.datum || h.datum === 'none' ? 'no height datum on record' : h.datum);
+
+/** One line for a single date whose heights look off next to the flight before it; '' otherwise. */
+export function suspectText(f) {
+  if (f?.heights?.suspect !== true) return '';
+  const off = f.heights.offsetFromPreviousFt;
+  return Number.isFinite(off)
+    ? `Caution: heights on ${f.date} differ from the previous flight by about ${fmt(Math.abs(off), 1)} ft across the site.`
+    : `Caution: heights on ${f.date} may not match the previous flight.`;
+}
+
+/** One line when two dates may not share a height datum; '' otherwise. */
+export function datumCautionText(a, b) {
+  const ha = a?.heights, hb = b?.heights;
+  const why = [];
+  for (const f of [a, b]) {
+    if (f?.heights?.suspect === true) {
+      const off = f.heights.offsetFromPreviousFt;
+      why.push(Number.isFinite(off) ? `${f.date} is about ${fmt(Math.abs(off), 1)} ft off the flight before it` : `${f.date} does not match the flight before it`);
+    }
+  }
+  if (ha && hb) {
+    if ((ha.datum ?? 'none') !== (hb.datum ?? 'none')) why.push(`${a.date}: ${datumName(ha)}; ${b.date}: ${datumName(hb)}`);
+    else if (!!ha.tagged !== !!hb.tagged) why.push(`only ${(ha.tagged ? a : b).date} has its height datum recorded in the file`);
+  }
+  return why.length ? `Caution: these two dates may not share a height datum (${why.join('; ')}). Check before relying on the change.` : '';
+}
+
+/** The caution line for a result over these flights (one or two), or ''. */
+export const heightsCaution = (flights) => (flights.length > 1 ? datumCautionText(flights[0], flights[1]) : suspectText(flights[0]));
+
+/** One volume result (from volume.js computeVolume) for a flight, with its caution line when it has one. */
+export const volumeText = (r, f) => {
+  const caution = suspectText(f);
+  return `${caution ? `${caution}\n` : ''}${dateVolumeText(r, f)}`;
+};
+
+const dateVolumeText = (r, f) =>
   `Volume · ${f.date} — ${r.base}\n` +
   cappedText(r) +
   coverageText(r, r.coveredAreaFt2, 'the DSM footprint') +
@@ -75,14 +112,16 @@ export const volumeText = (r, f) =>
 /** Compare view: the surface change between two dates and each date's own volume. */
 export function compareVolumeText(ch, ra, rb, a, b) {
   const d = (x) => `${x >= 0 ? '+' : '−'}${fmt(Math.abs(x), 1)}`;
-  return `Surface change ${a.short ?? a.date} → ${b.short ?? b.date} (inside the polygon)\n` +
+  const caution = datumCautionText(a, b);
+  return (caution ? `${caution}\n` : '') +
+    `Surface change ${a.short ?? a.date} → ${b.short ?? b.date} (inside the polygon)\n` +
     cappedText(ch) +
     coverageText(ch, ch.comparedAreaFt2, 'the shared DSM footprint') +
     `Added:   ${fmt(ch.addedYd3, 1)} yd³  (higher on [2])\n` +
     `Removed: ${fmt(ch.removedYd3, 1)} yd³  (lower on [2])\n` +
     `Net:     ${d(ch.netYd3)} yd³\n` +
     `Mean ΔZ ${ch.meanChangeFt >= 0 ? '+' : '−'}${Math.abs(ch.meanChangeFt).toFixed(2)} ft\n\n` +
-    `[1] ${volumeText(ra, a)}\n\n[2] ${volumeText(rb, b)}\n\n` +
+    `[1] ${dateVolumeText(ra, a)}\n\n[2] ${dateVolumeText(rb, b)}\n\n` +
     (ch.outsideFootprint || ch.nodataPixels || ra.outsideFootprint || ra.nodataPixels || rb.outsideFootprint || rb.nodataPixels
       ? 'Stockpile difference not shown: one or both dates have only partial coverage.'
       : `Stockpile change 1 → 2 (each date on its own base): cut ${d(rb.cutYd3 - ra.cutYd3)} yd³, net ${d(rb.netYd3 - ra.netYd3)} yd³`);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planarLength, planarArea, slopeLength, distanceText, areaText, vertexZFt, pointText } from './measure.js';
+import { planarLength, planarArea, slopeLength, distanceText, areaText, vertexZFt, pointText, suspectText, datumCautionText, heightsCaution, volumeText, compareVolumeText } from './measure.js';
 
 const ftUS = { hToFt: 1, vToFt: 1 };
 const metres = { hToFt: 1 / 0.3048, vToFt: 1 / 0.3048 };
@@ -43,4 +43,41 @@ test('point readout: site units for x and y, feet for elevation, a reason when t
     'X (easting): 3,123,456.789 ftUS\nY (northing): 1,712,345.600 ftUS\nElevation: 5,280.12 ft');
   assert.match(pointText(1, 2, NaN, 'ftUS'), /Elevation: no surface here$/);
   assert.match(pointText(1, 2, NaN, 'ftUS', 'reading…'), /Elevation: reading…$/);
+});
+
+const H = (o) => ({ datum: 'NAVD88', tagged: true, unit: 'ftUS', toFt: 1, displayFt: 1, offsetFromPreviousFt: 0.1, previousDir: '', suspect: false, ...o });
+const vol = { base: 'b', capped: false, coveredAreaFt2: 1, polygonAreaFt2: 1, cutYd3: 1, cutFt3: 27, fillYd3: 0, fillFt3: 0, netYd3: 1, terrain: [1, 2], baseRange: [1, 1], pixels: 1, resolutionFt: 1, ms: { total: 1 } };
+const chg = { addedYd3: 1, removedYd3: 0, netYd3: 1, comparedAreaFt2: 1, polygonAreaFt2: 1, meanChangeFt: 0.1, capped: false };
+
+test('height cautions: none for matching dates or older flights without facts', () => {
+  const a = { date: 'A', heights: H() }, b = { date: 'B', heights: H() };
+  assert.equal(datumCautionText(a, b), '');
+  assert.equal(datumCautionText({ date: 'A' }, { date: 'B' }), '');
+  assert.equal(datumCautionText({ date: 'A' }, b), ''); // only one has facts: nothing to compare
+  assert.equal(suspectText(a), '');
+  assert.equal(suspectText({ date: 'A' }), '');
+  assert.doesNotMatch(compareVolumeText(chg, vol, vol, a, b), /Caution/);
+  assert.doesNotMatch(volumeText(vol, a), /Caution/);
+});
+
+test('height cautions: suspect, different datum, one tagged', () => {
+  const ok = { date: 'A', heights: H() };
+  const sus = { date: 'B', heights: H({ suspect: true, offsetFromPreviousFt: -3.26 }) };
+  assert.equal(datumCautionText(ok, sus), 'Caution: these two dates may not share a height datum (B is about 3.3 ft off the flight before it). Check before relying on the change.');
+  const other = { date: 'B', heights: H({ datum: 'none', tagged: false }) };
+  assert.match(datumCautionText(ok, other), /\(A: NAVD88; B: no height datum on record\)/);
+  const untagged = { date: 'B', heights: H({ tagged: false }) };
+  assert.match(datumCautionText(ok, untagged), /\(only A has its height datum recorded in the file\)/);
+  assert.equal(heightsCaution([ok, untagged]), datumCautionText(ok, untagged));
+  const t = compareVolumeText(chg, vol, vol, ok, sus);
+  assert.match(t, /^Caution: these two dates may not share a height datum/);
+  assert.equal(t.match(/Caution/g).length, 1); // once, not again under each date
+});
+
+test('single date: a suspect flight gets one caution line', () => {
+  const sus = { date: 'B', heights: H({ suspect: true, offsetFromPreviousFt: 2.04 }) };
+  assert.equal(suspectText(sus), 'Caution: heights on B differ from the previous flight by about 2.0 ft across the site.');
+  assert.equal(suspectText({ date: 'C', heights: H({ suspect: true, offsetFromPreviousFt: null }) }), 'Caution: heights on C may not match the previous flight.');
+  assert.match(volumeText(vol, sus), /^Caution: heights on B differ[^\n]*\nVolume · B/);
+  assert.equal(heightsCaution([sus]), suspectText(sus));
 });

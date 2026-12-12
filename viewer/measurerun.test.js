@@ -90,3 +90,11 @@ test('a canceled volume shows no error; a new run cancels the old', async () => 
   assert.equal(await first, null);
   assert.ok(await second);
 });
+
+test('each flight\'s analysis DSM opens with its own height factor', async () => {
+  const seen = {};
+  const runner = createMeasureRunner({ crs: { hToFt: 1, vToFt: 1 }, flightFile, origin: '', open: async (url, o) => { seen[url] = o.zScale; return fakeDsm(1); } });
+  await runner.getDsm({ dir: 'old' });
+  await runner.getDsm({ dir: 'new', heights: { toFt: 3937 / 1200 } });
+  assert.deepEqual(seen, { '/d/old/dsm_native.cog.tif': 1, '/d/new/dsm_native.cog.tif': 3937 / 1200 });
+});

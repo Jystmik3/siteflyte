@@ -457,7 +457,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     const el = $('profile');
     el.hidden = false;
     const flights = view.compare ? [view.a, view.b] : [shown];
-    await runner.profile({ flights, corners: m.pts }, { show: (t) => { el.textContent = t; }, done: (prof) => {
+    await runner.profile({ flights, corners: m.pts }, { show: (t) => { el.textContent = t; }, done: (prof, caution) => {
       if (profileOf !== m) return;
       renderProfile(el, prof, {
         title: `${m.n} · ${m.name || 'Distance'}: elevation profile`,
@@ -466,6 +466,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
         csvName: `${String(site.site ?? 'site').toLowerCase()}-${m.n}-profile.csv`,
         onHover: showMarker,
         onClose: closeProfile,
+        caution,
       });
     } });
   }

@@ -16,6 +16,8 @@ import { fromOwnPage, readJson } from "./http";
  *   GET    /data/<code>/flights/jobs/<id>                     → JobView (reads the converter's status.json)
  *   PUT    /data/<code>/flights/jobs/<id>/files/<i>/parts/<n> one 50 MiB part (the last one the rest)
  *   POST   /data/<code>/flights/jobs/<id>/files/<i>/complete  finishes that file's upload → JobView
+ *   POST   /data/<code>/flights/jobs/<id>/files/<i>/restart   { fingerprint } throws away what is uploaded
+ *                                                               of that file, to send it again → JobView
  *   POST   /data/<code>/flights/jobs/<id>/start               all files in: starts the converter → JobView
  *   POST   /data/<code>/flights/jobs/<id>/retry               a failed job again (attempt + 1) → JobView
  *   DELETE /data/<code>/flights/jobs/<id>                     cancels: aborts uploads, deletes raw files and the row
@@ -25,6 +27,12 @@ import { fromOwnPage, readJson } from "./http";
  * 50 MiB parts (Cloudflare refuses requests over 100 MB). Each finished part is recorded in
  * flight_job_parts, so an upload resumes where it stopped. The converter (src/server/converter.ts)
  * writes its progress to `sites/<code>/jobs/<id>/status.json`.
+ *
+ * Resuming must not splice two different files into one. The browser sends a fingerprint of
+ * each file when the job is created (SHA-256 of its first and last 1 MiB, size and modified
+ * time; src/client/lib/flightFiles.ts) and again with every part and complete, in
+ * X-File-Fingerprint: a file whose fingerprint differs is refused until it is restarted. Each
+ * part also carries its own SHA-256 (X-Part-SHA256), checked against the bytes that arrived.
  */
 
 type Env = { DB: D1Database; files: R2Bucket; CONVERTER_KEY?: string; CONVERTER_URL?: string };
@@ -97,7 +105,7 @@ export type NewJob = {
   replace: boolean;
   /** Only a 3D mesh: it is added to the date's live flight, whose other layers stay. */
   meshOnly: boolean;
-  files: { role: Role; name: string; size: number }[];
+  files: { role: Role; name: string; size: number; fingerprint?: string }[];
 };
 // One entry of flight_jobs.files.
 export type JobFile = {
@@ -107,6 +115,8 @@ export type JobFile = {
   key: string;
   uploadId: string | null;
   done: boolean;
+  /** What the browser read of the file when the upload started; absent on jobs from before 2026-12-12. */
+  fingerprint?: string;
 };
 export type JobView = {
   id: string;
@@ -114,7 +124,13 @@ export type JobView = {
   label: string;
   state: JobState;
   attempt: number;
-  files: { role: Role; name: string; size: number; done: boolean }[];
+  files: {
+    role: Role;
+    name: string;
+    size: number;
+    done: boolean;
+    fingerprint?: string;
+  }[];
   partsDone: Record<number, number[]>;
   steps: Record<Step, StepState> | null;
   live: ("2d" | "3d")[];
@@ -158,6 +174,7 @@ const ROLE_NAME: Record<Role, string> = {
 // Plain file names only: they become part of an R2 key and of the converter's local paths.
 const NAME = /^[A-Za-z0-9 _.+()-]{1,200}$/;
 const DIR = /^\d{8}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
 const JOB_ID = /^[a-z0-9]{26}$/;
 
 const partCount = (size: number) => Math.ceil(size / PART_SIZE);
@@ -214,7 +231,7 @@ export function parseNewJob(body: unknown): NewJob | string {
   const files: NewJob["files"] = [];
   for (const f of b.files) {
     if (!f || typeof f !== "object") return bad;
-    const { role, name, size } = f as Record<string, unknown>;
+    const { role, name, size, fingerprint } = f as Record<string, unknown>;
     if (!ROLES.includes(role as Role))
       return "Each file is an orthomosaic, DSM, point cloud or mesh.";
     const r = role as Role;
@@ -225,7 +242,12 @@ export function parseNewJob(body: unknown): NewJob | string {
     if (!EXT[r].test(name)) return `${name} isn't a ${ROLE_NAME[r]} file.`;
     if (files.some((g) => g.role === r && g.name === name))
       return `${name} is listed twice.`;
-    files.push({ role: r, name, size });
+    if (
+      fingerprint !== undefined &&
+      (typeof fingerprint !== "string" || !SHA256.test(fingerprint))
+    )
+      return bad;
+    files.push({ role: r, name, size, ...(fingerprint ? { fingerprint } : {}) });
   }
 
   const of = (r: Role) => files.filter((f) => f.role === r);
@@ -341,12 +363,15 @@ export function jobView(
     label: row.label,
     state,
     attempt: row.attempt,
-    files: parseFiles(row.files).map(({ role, name, size, done }) => ({
-      role,
-      name,
-      size,
-      done,
-    })),
+    files: parseFiles(row.files).map(
+      ({ role, name, size, done, fingerprint }) => ({
+        role,
+        name,
+        size,
+        done,
+        ...(fingerprint ? { fingerprint } : {}),
+      }),
+    ),
     partsDone,
     steps: s?.steps ?? null,
     live: s?.live ?? [],
@@ -598,7 +623,11 @@ export async function handleFlights(
     }
     if (rest.length === 5 && rest[4] === "complete") {
       if (method !== "POST") return text("Method not allowed", 405);
-      return completeFile(env, db, row, i, file);
+      return completeFile(request, env, db, row, i, file);
+    }
+    if (rest.length === 5 && rest[4] === "restart") {
+      if (method !== "POST") return text("Method not allowed", 405);
+      return restartFile(request, env, db, row, i);
     }
   }
   return text("Not found", 404);
@@ -869,6 +898,45 @@ async function changeFiles(
   return null;
 }
 
+/**
+ * Why this request can't continue the file, or null: the job has the file's fingerprint and
+ * the browser's X-File-Fingerprint (read from the file it holds now) isn't the same.
+ */
+function fileChanged(request: Request, file: JobFile): string | null {
+  if (!file.fingerprint) return null;
+  return request.headers.get("x-file-fingerprint") === file.fingerprint
+    ? null
+    : `${file.name} changed since this upload started, so it can't be continued. Start that file over to upload it again from the beginning.`;
+}
+
+/**
+ * A part's bytes on their way to R2, hashed as they pass: nothing is held back but the chunk
+ * in hand. R2 needs a stream of known length, hence the FixedLengthStream.
+ */
+function hashing(body: ReadableStream<Uint8Array>, length: number) {
+  // (Typed through a cast: Node's own Crypto type, which has no DigestStream, wins here.)
+  const digest = new (
+    crypto as unknown as { DigestStream: typeof DigestStream }
+  ).DigestStream("SHA-256");
+  const writer = digest.getWriter();
+  // Read only after the upload succeeded; a failed upload must not leave it unhandled.
+  digest.digest.catch(() => {});
+  const through = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(chunk, controller) {
+      await writer.write(chunk);
+      controller.enqueue(chunk);
+    },
+    flush: () => writer.close(),
+  });
+  return {
+    body: body.pipeThrough(through).pipeThrough(new FixedLengthStream(length)),
+    sha256: async () =>
+      [...new Uint8Array(await digest.digest)]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join(""),
+  };
+}
+
 async function uploadPart(
   request: Request,
   env: Env,
@@ -881,6 +949,8 @@ async function uploadPart(
   if (row.state !== "uploading")
     return text("This flight's upload is finished.", 409);
   if (file.done) return text("This file is already uploaded.", 409);
+  const changed = fileChanged(request, file);
+  if (changed) return text(changed, 409);
   const n = /^\d{1,5}$/.test(partParam ?? "") ? Number(partParam) : 0;
   if (n < 1 || n > partCount(file.size)) return text("Bad part number", 400);
   const length = request.headers.get("content-length");
@@ -911,9 +981,29 @@ async function uploadPart(
       return text("This upload changed in the meantime. Try again.", 409);
     uploadId = winner;
   }
+  const sent = request.headers.get("x-part-sha256");
+  if (sent !== null && !SHA256.test(sent)) return text("Bad part hash", 400);
+  const checked = sent ? hashing(request.body, want) : null;
   const part = await env.files
     .resumeMultipartUpload(file.key, uploadId)
-    .uploadPart(n, request.body);
+    .uploadPart(n, checked ? checked.body : request.body);
+  if (checked && (await checked.sha256()) !== sent) {
+    // R2 holds the damaged part under this number until it is sent again; forget any
+    // earlier record of it, so the upload can't finish without that.
+    await db
+      .delete(schema.flightJobParts)
+      .where(
+        and(
+          eq(schema.flightJobParts.jobId, row.id),
+          eq(schema.flightJobParts.fileIndex, i),
+          eq(schema.flightJobParts.partNumber, n),
+        ),
+      );
+    return text(
+      `Part ${n} of ${file.name} didn't arrive as it was sent. Send it again.`,
+      422,
+    );
+  }
   await db
     .insert(schema.flightJobParts)
     .values({
@@ -948,6 +1038,7 @@ function uploadGone(e: unknown): boolean {
  * there. That file, at its full size and of the right kind, counts as done.
  */
 async function completeFile(
+  request: Request,
   env: Env,
   db: Db,
   row: JobRow,
@@ -957,6 +1048,8 @@ async function completeFile(
   if (file.done) return json(await refreshView(env, db, row));
   if (row.state !== "uploading")
     return text("This flight's upload is finished.", 409);
+  const changed = fileChanged(request, file);
+  if (changed) return text(changed, 409);
   if (!file.uploadId)
     return text(`Nothing of ${file.name} is uploaded yet.`, 400);
   const parts = await db
@@ -1046,6 +1139,51 @@ async function completeFile(
   });
   if (!saved)
     return text("This upload changed in the meantime. Try again.", 409);
+  return json(await refreshView(env, db, saved));
+}
+
+/**
+ * Throws away what is uploaded of one file (its parts, or the finished file) and takes the
+ * fingerprint of the file the browser holds now, so it is sent again from the beginning.
+ */
+async function restartFile(
+  request: Request,
+  env: Env,
+  db: Db,
+  row: JobRow,
+  i: number,
+): Promise<Response> {
+  if (row.state !== "uploading")
+    return text("This flight's upload is finished.", 409);
+  const body = await readJson(request, MAX_JSON_BYTES);
+  if (body instanceof Response) return body;
+  const fingerprint = (body as { fingerprint?: unknown } | null)?.fingerprint;
+  if (typeof fingerprint !== "string" || !SHA256.test(fingerprint))
+    return text("This isn't a file's fingerprint.", 400);
+  let old: JobFile | undefined;
+  const saved = await changeFiles(db, row, (files) => {
+    old = { ...files[i] };
+    files[i].uploadId = null;
+    files[i].done = false;
+    files[i].fingerprint = fingerprint;
+    return true;
+  });
+  if (!saved || !old)
+    return text("This upload changed in the meantime. Try again.", 409);
+  if (old.uploadId && !old.done)
+    await env.files
+      .resumeMultipartUpload(old.key, old.uploadId)
+      .abort()
+      .catch(() => {});
+  await env.files.delete(old.key);
+  await db
+    .delete(schema.flightJobParts)
+    .where(
+      and(
+        eq(schema.flightJobParts.jobId, row.id),
+        eq(schema.flightJobParts.fileIndex, i),
+      ),
+    );
   return json(await refreshView(env, db, saved));
 }
 

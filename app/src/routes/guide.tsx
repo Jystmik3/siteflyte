@@ -262,7 +262,9 @@ function Guide() {
               connection drops or you close the tab, open the date's page again:
               the flight shows <UI>Upload not finished</UI>. Click{" "}
               <UI>Pick the same files to continue</UI> and choose the same
-              export folder: it carries on where it stopped.
+              export folder: it carries on where it stopped. If a file was
+              exported again in the meantime, the portal says so and offers to
+              start that file over, so two versions are never mixed.
             </li>
             <li>
               When the files are in, the portal converts them for the web in the

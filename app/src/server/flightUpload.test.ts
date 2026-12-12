@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { JobView } from "./flights";
 import { flightsHarness, tiffBytes } from "./testFlights";
 
@@ -80,5 +81,138 @@ describe("finishing a file (completeFile)", () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("isn't a GeoTIFF");
     expect(h.r2.keys()).toEqual([]);
+  });
+});
+
+// Node has neither of the Workers runtime's two stream helpers the part check uses.
+beforeAll(() => {
+  class TestDigestStream extends WritableStream<Uint8Array> {
+    digest: Promise<ArrayBuffer>;
+    constructor() {
+      const hash = createHash("sha256");
+      let done!: (v: ArrayBuffer) => void;
+      super({
+        write: (chunk) => void hash.update(chunk),
+        close: () => done(new Uint8Array(hash.digest()).buffer),
+      });
+      this.digest = new Promise((resolve) => (done = resolve));
+    }
+  }
+  Object.assign(crypto, { DigestStream: TestDigestStream });
+  class TestFixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+    constructor(_length: number) {
+      super();
+    }
+  }
+  Object.assign(globalThis, { FixedLengthStream: TestFixedLengthStream });
+});
+
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const PRINT = "a".repeat(64);
+const OTHER = "b".repeat(64);
+
+describe("resuming an upload with a file that changed (fingerprints)", () => {
+  async function started() {
+    const h = await flightsHarness();
+    // Two parts: 50 MiB and 4 bytes.
+    const size = 50 * 1024 * 1024 + 4;
+    const job = await h.newJob("20261117", size, { fingerprint: PRINT });
+    const part1 = tiffBytes(50 * 1024 * 1024);
+    const part = (n: number, bytes: Uint8Array, headers: Record<string, string>) =>
+      h.call("PUT", `jobs/${job.id}/files/0/parts/${n}`, bytes, headers);
+    expect((await part(1, part1, { "x-file-fingerprint": PRINT })).status).toBe(200);
+    return { ...h, job, part, part1 };
+  }
+
+  it("stores the fingerprint with the job and shows it to the page", async () => {
+    const { job, row } = await started();
+    expect(job.files[0].fingerprint).toBe(PRINT);
+    expect(JSON.parse(String((await row(job.id))!.files))[0].fingerprint).toBe(PRINT);
+  });
+
+  it("refuses to continue a file whose fingerprint differs, or isn't sent", async () => {
+    const { job, part, call } = await started();
+    const tail = new Uint8Array(4).fill(9);
+    for (const headers of [{ "x-file-fingerprint": OTHER }, {}] as Record<string, string>[]) {
+      const res = await part(2, tail, headers);
+      expect(res.status).toBe(409);
+      expect(await res.text()).toBe(
+        "site-orthomosaic.tiff changed since this upload started, so it can't be continued. Start that file over to upload it again from the beginning.",
+      );
+    }
+    const done = await call("POST", `jobs/${job.id}/files/0/complete`, undefined, { "x-file-fingerprint": OTHER });
+    expect(done.status).toBe(409);
+    expect(((await (await call("GET", `jobs/${job.id}`)).json()) as JobView).partsDone).toEqual({ 0: [1] });
+  });
+
+  it("continues with the same file", async () => {
+    const { job, part, call } = await started();
+    const same = { "x-file-fingerprint": PRINT };
+    expect((await part(2, new Uint8Array(4).fill(9), same)).status).toBe(200);
+    expect((await call("POST", `jobs/${job.id}/files/0/complete`, undefined, same)).status).toBe(200);
+  });
+
+  it("starts a changed file over: its parts are dropped and the new fingerprint is kept", async () => {
+    const { job, part, call, r2, row } = await started();
+    const res = await call("POST", `jobs/${job.id}/files/0/restart`, { fingerprint: OTHER });
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as JobView;
+    expect(view.partsDone).toEqual({});
+    expect(view.files[0]).toMatchObject({ done: false, fingerprint: OTHER });
+    expect(JSON.parse(String((await row(job.id))!.files))[0].uploadId).toBeNull();
+    expect(r2.uploads.size).toBe(0); // the old multipart upload was aborted
+    // The old file can no longer continue; the new one uploads from part 1.
+    expect((await part(1, tiffBytes(50 * 1024 * 1024), { "x-file-fingerprint": PRINT })).status).toBe(409);
+    expect((await part(1, tiffBytes(50 * 1024 * 1024), { "x-file-fingerprint": OTHER })).status).toBe(200);
+    expect((await call("POST", `jobs/${job.id}/files/0/restart`, { fingerprint: "nope" })).status).toBe(400);
+  });
+
+  it("starts a finished file over too", async () => {
+    const h = await flightsHarness();
+    const job = await h.newJob("20261117", 16, { fingerprint: PRINT });
+    const same = { "x-file-fingerprint": PRINT };
+    await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, tiffBytes(16), same);
+    expect((await h.call("POST", `jobs/${job.id}/files/0/complete`, undefined, same)).status).toBe(200);
+    expect(h.r2.keys()).toHaveLength(1);
+    const res = await h.call("POST", `jobs/${job.id}/files/0/restart`, { fingerprint: OTHER });
+    expect(((await res.json()) as JobView).files[0].done).toBe(false);
+    expect(h.r2.keys()).toEqual([]);
+  });
+
+  it("lets an upload from before fingerprints resume as it did", async () => {
+    const h = await flightsHarness();
+    const job = await h.newJob();
+    expect(job.files[0].fingerprint).toBeUndefined();
+    expect((await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, tiffBytes(16))).status).toBe(200);
+    expect((await h.call("POST", `jobs/${job.id}/files/0/complete`)).status).toBe(200);
+  });
+
+  it("refuses a fingerprint that isn't one when the job is created", async () => {
+    const h = await flightsHarness();
+    await expect(h.newJob("20261117", 16, { fingerprint: "xyz" })).rejects.toThrow("400");
+  });
+});
+
+describe("each part's hash", () => {
+  it("accepts a part whose bytes match the hash sent with it", async () => {
+    const h = await flightsHarness();
+    const job = await h.newJob();
+    const bytes = tiffBytes(16);
+    const res = await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, bytes, { "x-part-sha256": sha(bytes) });
+    expect(res.status).toBe(200);
+    expect((await h.call("POST", `jobs/${job.id}/files/0/complete`)).status).toBe(200);
+  });
+
+  it("refuses a part that arrived different, and forgets it, so it is sent again", async () => {
+    const h = await flightsHarness();
+    const job = await h.newJob();
+    const bytes = tiffBytes(16);
+    expect((await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, bytes, { "x-part-sha256": sha(bytes) })).status).toBe(200);
+    const res = await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, tiffBytes(16, 8), { "x-part-sha256": sha(bytes) });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain("didn't arrive as it was sent");
+    expect(((await (await h.call("GET", `jobs/${job.id}`)).json()) as JobView).partsDone).toEqual({});
+    expect((await h.call("POST", `jobs/${job.id}/files/0/complete`)).status).toBe(400);
+    expect((await h.call("PUT", `jobs/${job.id}/files/0/parts/1`, bytes, { "x-part-sha256": "zz" })).status).toBe(400);
   });
 });

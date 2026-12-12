@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  changedFiles,
   classifyExports,
+  fileFingerprint,
   formatGB,
   mapSources,
   planResume,
@@ -362,5 +364,65 @@ describe("mapSources", () => {
     expect(map.get(0)).toBe("a-orthomosaic.tiff");
     expect(map.get(1)).toBe("b-dsm.tiff");
     expect(map.size).toBe(2);
+  });
+});
+
+describe("fileFingerprint", () => {
+  const MIB = 1024 * 1024;
+  const file = (bytes: Uint8Array, lastModified = 1_797_000_000_000) =>
+    new File([bytes as BlobPart], "a-orthomosaic.tiff", { lastModified });
+  const big = () => {
+    const b = new Uint8Array(3 * MIB);
+    b.fill(1, 0, MIB);
+    b.fill(2, MIB, 2 * MIB);
+    b.fill(3, 2 * MIB);
+    return b;
+  };
+
+  it("is the same for the same file, a 64-character hash", async () => {
+    const a = await fileFingerprint(file(big()));
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(await fileFingerprint(file(big()))).toBe(a);
+  });
+
+  it("changes with the first or last 1 MiB, the size and the modified time", async () => {
+    const a = await fileFingerprint(file(big()));
+    const first = big();
+    first[10] = 9;
+    const last = big();
+    last[3 * MIB - 1] = 9;
+    expect(await fileFingerprint(file(first))).not.toBe(a);
+    expect(await fileFingerprint(file(last))).not.toBe(a);
+    expect(await fileFingerprint(file(big().slice(0, 3 * MIB - 1)))).not.toBe(a);
+    expect(await fileFingerprint(file(big(), 1_797_000_000_001))).not.toBe(a);
+  });
+
+  it("reads only the two ends: the middle doesn't count", async () => {
+    const middle = big();
+    middle[MIB + 5] = 9;
+    expect(await fileFingerprint(file(middle))).toBe(await fileFingerprint(file(big())));
+  });
+
+  it("takes a file smaller than 1 MiB", async () => {
+    expect(await fileFingerprint(file(new Uint8Array([1, 2, 3])))).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("changedFiles", () => {
+  const job = {
+    files: [
+      { role: "ortho" as const, name: "a.tiff", size: 1, done: true, fingerprint: "aa" },
+      { role: "dsm" as const, name: "b.tiff", size: 1, done: false, fingerprint: "bb" },
+      { role: "pointcloud" as const, name: "c.laz", size: 1, done: false },
+    ],
+  };
+
+  it("lists the files whose fingerprint is no longer the job's, finished ones too", () => {
+    expect(changedFiles(job, new Map([[0, "aa"], [1, "bb"], [2, "cc"]]))).toEqual([]);
+    expect(changedFiles(job, new Map([[0, "xx"], [1, "yy"], [2, "cc"]]))).toEqual([0, 1]);
+  });
+
+  it("never lists a file of an upload from before fingerprints", () => {
+    expect(changedFiles(job, new Map([[2, "zz"]]))).toEqual([]);
   });
 });

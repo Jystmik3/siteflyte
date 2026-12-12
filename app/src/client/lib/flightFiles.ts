@@ -37,7 +37,14 @@ export type JobView = {
   label: string;
   state: "uploading" | "converting" | "done" | "failed" | "canceled";
   attempt: number;
-  files: { role: Role; name: string; size: number; done: boolean }[];
+  files: {
+    role: Role;
+    name: string;
+    size: number;
+    done: boolean;
+    /** What was read of the file when the upload started; absent on older uploads. */
+    fingerprint?: string;
+  }[];
   partsDone: Record<number, number[]>;
   steps: Record<
     "check" | "ortho" | "dsm" | "pointcloud" | "mesh" | "publish",
@@ -275,4 +282,46 @@ export function mapSources<T>(
     if (input) map.set(i, files[input.source]);
   });
   return map;
+}
+
+const FINGERPRINT_EDGE = 1024 * 1024;
+
+export async function sha256Hex(data: BufferSource): Promise<string> {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * A cheap fingerprint of a file, to tell on resume that it is still the file the upload began
+ * with: SHA-256 of its first 1 MiB, its last 1 MiB, its size and its modified time. It reads
+ * 2 MiB at most, never the whole file.
+ */
+export async function fileFingerprint(
+  file: Pick<File, "size" | "lastModified" | "slice">,
+): Promise<string> {
+  const first = await file.slice(0, FINGERPRINT_EDGE).arrayBuffer();
+  const last = await file
+    .slice(Math.max(0, file.size - FINGERPRINT_EDGE))
+    .arrayBuffer();
+  const tail = new TextEncoder().encode(`|${file.size}|${file.lastModified}`);
+  const all = new Uint8Array(first.byteLength + last.byteLength + tail.byteLength);
+  all.set(new Uint8Array(first), 0);
+  all.set(new Uint8Array(last), first.byteLength);
+  all.set(tail, first.byteLength + last.byteLength);
+  return sha256Hex(all);
+}
+
+/**
+ * The job's files (by index) that are no longer the ones the upload began with: their
+ * fingerprint now differs from the one the server holds. Files of an upload from before
+ * fingerprints have none and are never listed.
+ */
+export function changedFiles(
+  job: Pick<JobView, "files">,
+  now: Map<number, string>,
+): number[] {
+  return job.files.flatMap((f, i) =>
+    f.fingerprint && now.has(i) && now.get(i) !== f.fingerprint ? [i] : [],
+  );
 }

@@ -15,13 +15,16 @@ import {
 import { Input } from "@/client/components/ui/input";
 import { Spinner } from "@/client/components/ui/spinner";
 import {
+  changedFiles,
   classifyExports,
+  fileFingerprint,
   formatGB,
   formatSize,
   mapSources,
   PART_SIZE,
   partBytes,
   planResume,
+  sha256Hex,
   type Classified,
   type JobView,
   type Role,
@@ -32,6 +35,8 @@ import { isoOf, longDate } from "@/client/lib/dates";
  * Manage page: flights. Pick a photogrammetry export folder (or its files); the browser finds the
  * orthomosaic, DSM, point cloud and mesh, uploads them in 50 MiB parts that can resume after a
  * stop, then asks the converter to build the web version (src/server/flights.ts). Admin only.
+ * A resumed upload only continues with the very same files: each file's fingerprint is read
+ * again and compared (a changed file is started over), and every part goes up with its hash.
  * With `only` (a day, "YYYYMMDD") the section is that day's alone: its flight, its uploads,
  * and every upload is filed under it.
  */
@@ -99,13 +104,20 @@ const jobNoun = (job: Pick<JobView, "files"> | undefined) =>
 const shortDate = (dir: string) =>
   `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}`;
 
-async function api<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+async function api<T>(
+  url: string,
+  method = "GET",
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
       method,
       cache: "no-store",
-      headers: body ? { "content-type": "application/json" } : undefined,
+      headers: body
+        ? { "content-type": "application/json", ...headers }
+        : headers,
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -124,10 +136,27 @@ const retryable = (e: unknown) =>
   (e.status === undefined ||
     e.status >= 500 ||
     e.status === 408 ||
+    // A part that didn't arrive as it was sent (its hash differs): send it again.
+    e.status === 422 ||
     e.status === 429);
 
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "That didn't work.";
+
+/** Each file's fingerprint as it is on disk now, by the job's file index. */
+async function fingerprints(source: Map<number, File>) {
+  const map = new Map<number, string>();
+  for (const [i, file] of source) {
+    try {
+      map.set(i, await fileFingerprint(file));
+    } catch {
+      throw new Error(
+        `${file.name} can't be read any more. Pick the files again.`,
+      );
+    }
+  }
+  return map;
+}
 
 export function FlightsSection({
   code,
@@ -159,11 +188,18 @@ export function FlightsSection({
     null,
   );
   const [jobErrors, setJobErrors] = useState<Record<string, string>>({});
+  // Files of an unfinished upload that changed on disk since it started.
+  const [changed, setChanged] = useState<{
+    id: string;
+    files: number[];
+    names: string[];
+  } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const folder = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const pickFor = useRef<string | null>(null);
   const sources = useRef<Map<string, Map<number, File>>>(new Map());
+  const prints = useRef<Map<string, Map<number, string>>>(new Map());
   const canceled = useRef(false);
   const xhr = useRef<XMLHttpRequest | null>(null);
   const converting = useRef<Set<string>>(new Set());
@@ -198,12 +234,18 @@ export function FlightsSection({
     return () => clearInterval(t);
   }, [load, busy]);
 
-  function put(url: string, blob: Blob, sent: (n: number) => void) {
+  function put(
+    url: string,
+    blob: Blob,
+    headers: Record<string, string>,
+    sent: (n: number) => void,
+  ) {
     return new Promise<void>((resolve, reject) => {
       const x = new XMLHttpRequest();
       xhr.current = x;
       x.open("PUT", url);
       x.setRequestHeader("content-type", "application/octet-stream");
+      for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
       x.upload.onprogress = (e) => sent(e.loaded);
       x.onload = () =>
         x.status >= 200 && x.status < 300
@@ -237,6 +279,7 @@ export function FlightsSection({
   async function runUpload(job: JobView, plan: Plan) {
     const source = sources.current.get(job.id);
     if (!source) return;
+    const print = prints.current.get(job.id);
     canceled.current = false;
     setError(null);
     setFailed(null);
@@ -259,13 +302,27 @@ export function FlightsSection({
         const meta = job.files[fileIndex];
         const file = source.get(fileIndex);
         if (!file) throw new Error(`${meta.name} isn't picked.`);
+        const fingerprint = print?.get(fileIndex);
+        const same: Record<string, string> = fingerprint
+          ? { "x-file-fingerprint": fingerprint }
+          : {};
         for (const n of parts) {
           const from = (n - 1) * PART_SIZE;
           const blob = file.slice(from, from + partBytes(meta.size, n));
+          // The server checks the part it received against this hash.
+          let hash: string;
+          try {
+            hash = await sha256Hex(await blob.arrayBuffer());
+          } catch {
+            throw new Error(
+              `${meta.name} can't be read any more. Pick the files again.`,
+            );
+          }
           await withRetry(() =>
             put(
               `${base}/jobs/${job.id}/files/${fileIndex}/parts/${n}`,
               blob,
+              { ...same, "x-part-sha256": hash },
               (sent) => setProgress({ sent: before + sent, total }),
             ),
           );
@@ -276,15 +333,19 @@ export function FlightsSection({
           api<JobView>(
             `${base}/jobs/${job.id}/files/${fileIndex}/complete`,
             "POST",
+            undefined,
+            same,
           ),
         );
       }
       if (canceled.current) throw new Canceled();
       await api<JobView>(`${base}/jobs/${job.id}/start`, "POST");
       sources.current.delete(job.id);
+      prints.current.delete(job.id);
     } catch (e) {
       if (e instanceof Canceled) {
         sources.current.delete(job.id);
+        prints.current.delete(job.id);
         await api(`${base}/jobs/${job.id}`, "DELETE").catch(() => {});
       } else {
         setFailed({ id: job.id, message: message(e) });
@@ -292,6 +353,24 @@ export function FlightsSection({
     }
     setActive(null);
     await load();
+  }
+
+  /**
+   * Reads the picked files' fingerprints again. True when they are still the files the upload
+   * began with; otherwise the changed ones are listed for the person to start over.
+   */
+  async function sameFiles(job: JobView): Promise<boolean> {
+    const source = sources.current.get(job.id);
+    if (!source) return false;
+    const now = await fingerprints(source);
+    prints.current.set(job.id, now);
+    const files = changedFiles(job, now);
+    setChanged(
+      files.length
+        ? { id: job.id, files, names: files.map((i) => job.files[i].name) }
+        : null,
+    );
+    return files.length === 0;
   }
 
   /** After a failed part: look at what the server has, send the rest. */
@@ -304,9 +383,31 @@ export function FlightsSection({
         await load();
         return;
       }
+      if (!(await sameFiles(job))) return;
       await runUpload(job, plan.todo);
     } catch (e) {
       setFailed({ id, message: message(e) });
+    }
+  }
+
+  /** Throws away what is uploaded of the changed files and sends them again from the start. */
+  async function startChangedOver() {
+    const c = changed;
+    if (!c) return;
+    setChanged(null);
+    setJobErrors((m) => ({ ...m, [c.id]: "" }));
+    try {
+      for (const i of c.files)
+        await api(`${base}/jobs/${c.id}/files/${i}/restart`, "POST", {
+          fingerprint: prints.current.get(c.id)?.get(i),
+        });
+      const job = await api<JobView>(`${base}/jobs/${c.id}`);
+      const plan = planResume(job, job.files);
+      if (job.state === "uploading" && plan.ok) await runUpload(job, plan.todo);
+      else await load();
+    } catch (e) {
+      setJobErrors((m) => ({ ...m, [c.id]: message(e) }));
+      setFailed((f) => (f?.id === c.id ? { id: c.id, message: message(e) } : f));
     }
   }
 
@@ -349,7 +450,10 @@ export function FlightsSection({
     if (!plan.ok) return refuse(plan.error);
     setJobErrors((m) => ({ ...m, [target]: "" }));
     sources.current.set(job.id, mapSources(job.files, p.found.inputs, p.files));
-    void runUpload(job, plan.todo);
+    void sameFiles(job).then(
+      (same) => (same ? runUpload(job, plan.todo) : undefined),
+      (e) => refuse(message(e)),
+    );
   }
 
   function pick(kind: "folder" | "files", job: string | null) {
@@ -369,20 +473,26 @@ export function FlightsSection({
     setConfirmReplace(false);
     setError(null);
     try {
+      const inputs = picked.found.inputs;
+      const now = await fingerprints(
+        new Map(inputs.map((f) => [f.index, picked.files[f.source]])),
+      );
       const job = await api<JobView>(`${base}/jobs`, "POST", {
         dir,
         label: label.trim(),
         replace: !!existing && !meshOnly,
-        files: picked.found.inputs.map(({ role, name, size }) => ({
+        files: inputs.map(({ role, name, size, index }) => ({
           role,
           name,
           size,
+          fingerprint: now.get(index),
         })),
       });
       sources.current.set(
         job.id,
         mapSources(job.files, picked.found.inputs, picked.files),
       );
+      prints.current.set(job.id, now);
       setPicked(null);
       const plan = planResume(job, job.files);
       if (plan.ok) await runUpload(job, plan.todo);
@@ -492,6 +602,13 @@ export function FlightsSection({
             {!failed && ". Keep this page open until it finishes."}
           </p>
           {failed && <p className="text-destructive">{failed.message}</p>}
+          {changed && changed.id === mine && (
+            <ChangedFiles
+              names={changed.names}
+              disabled={busy}
+              onStartOver={() => void startChangedOver()}
+            />
+          )}
           <div className="flex gap-2">
             {failed ? (
               <Button
@@ -536,6 +653,13 @@ export function FlightsSection({
           </p>
           {jobErrors[j.id] && (
             <p className="text-destructive">{jobErrors[j.id]}</p>
+          )}
+          {changed?.id === j.id && (
+            <ChangedFiles
+              names={changed.names}
+              disabled={busy}
+              onStartOver={() => void startChangedOver()}
+            />
           )}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -787,6 +911,33 @@ export function FlightsSection({
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+/** Files of an unfinished upload that are no longer the ones it began with. */
+function ChangedFiles({
+  names,
+  disabled,
+  onStartOver,
+}: {
+  names: string[];
+  disabled: boolean;
+  onStartOver: () => void;
+}) {
+  const one = names.length === 1;
+  return (
+    <div className="space-y-2">
+      <p className="text-destructive">
+        {names.join(", ")} {one ? "has" : "have"} changed since this upload
+        started, so {one ? "it" : "they"} can&apos;t be continued where{" "}
+        {one ? "it" : "they"} stopped. Start {one ? "that file" : "those files"}{" "}
+        over to upload {one ? "it" : "them"} again from the beginning, or pick
+        the original files.
+      </p>
+      <Button size="sm" disabled={disabled} onClick={onStartOver}>
+        Start {one ? "that file" : "those files"} over
+      </Button>
+    </div>
   );
 }
 

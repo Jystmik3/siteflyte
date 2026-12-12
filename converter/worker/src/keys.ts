@@ -7,6 +7,29 @@ export function jobPrefixes(site: string, jobId: string, dir: string): string[] 
   return [`sites/${site}/jobs/${jobId}/`, `sites/${site}/${dir}/`];
 }
 
+/**
+ * A published file of a flight on `site` that a job of that site may read but not write or
+ * delete: flight.json, a pack's index or one of its chunks. The converter compares a new
+ * flight's heights with the previous flight's elevation model. Null for anything else: other
+ * jobs' uploads, site.json and other sites stay out of reach (audit E-03).
+ */
+export function readableKey(site: string, key: string): string | null {
+  const folder = `sites/${site}/`;
+  if (!/^[a-z0-9]{4}$/.test(site) || !key.startsWith(folder)) return null;
+  return READABLE.test(key.slice(folder.length)) ? key : null;
+}
+
+const READABLE = /^\d{8}\/(flight\.json|[a-z0-9]{1,8}\.(json|\d{3}))$/;
+
+/** The flight folders (YYYYMMDD) among an R2 listing's delimited prefixes under `sites/<site>/`. */
+export function flightDirs(site: string, delimitedPrefixes: string[]): string[] {
+  const folder = `sites/${site}/`;
+  return delimitedPrefixes
+    .filter((p) => p.startsWith(folder) && p.endsWith("/"))
+    .map((p) => p.slice(folder.length, -1))
+    .filter((d) => /^\d{8}$/.test(d));
+}
+
 const PREFIX = /^sites\/[a-z0-9]+\/(jobs\/[a-z0-9]{26}|\d{8})\/$/;
 
 /**

@@ -6,6 +6,7 @@ A file's system becomes the claim's Horizontal / Vertical (shared contracts):
 A horizontal system that is exactly an EPSG one is sent as that EPSG definition (WKT2, as
 `gdalsrsinfo -o wkt2` prints it), so the same system always gives the same text.
 """
+import array
 import json
 import subprocess
 from dataclasses import dataclass
@@ -24,7 +25,13 @@ WKT2 = ["FORMAT=WKT2_2019", "MULTILINE=YES"]
 
 
 class UnsupportedUnit(ValueError):
-    pass
+    """A linear unit other than meters, feet or US survey feet, or one that can't be read.
+    `unit`: its name as the file gives it; `heights`: it is the unit of the file's heights."""
+
+    def __init__(self, unit, heights=False):
+        super().__init__(f"unsupported unit: {unit}")
+        self.unit = unit
+        self.heights = heights
 
 
 @dataclass
@@ -51,18 +58,18 @@ def _horizontal_part(srs):
     return h
 
 
-def unit_of_factor(meters):
+def unit_of_factor(meters, name=""):
     for unit, factor in (("ftUS", US_FOOT), ("ft", FOOT), ("m", 1.0)):
         if abs(meters - factor) < 1e-7:
             return unit
-    raise UnsupportedUnit(f"unit of {meters} m")
+    raise UnsupportedUnit(name or f"{meters:g} m to the unit")
 
 
 def unit_of(srs):
     """The horizontal linear unit: "ftUS", "ft" or "m". srs: an osr.SpatialReference or WKT."""
     if isinstance(srs, str):
         srs = _srs(srs)
-    return unit_of_factor(srs.GetLinearUnits())
+    return unit_of_factor(srs.GetLinearUnits(), srs.GetLinearUnitsName() or "")
 
 
 def epsg_match(srs):
@@ -92,7 +99,9 @@ def horizontal_of(srs):
 
 
 def vertical_of(srs):
-    """The claim's Vertical for a compound system, None if the system has no heights' datum."""
+    """The claim's Vertical for a compound system, None if the system has no heights' datum.
+    UnsupportedUnit when the heights' unit isn't meters, feet or US survey feet or can't be
+    read: a unit is never guessed from the horizontal one."""
     if not srs.IsCompound() and not srs.IsVertical():
         return None
     name = srs.GetAttrValue("VERT_CS") or ""
@@ -100,9 +109,12 @@ def vertical_of(srs):
     auth = srs.GetAuthorityName("VERT_CS")
     datum = f"{auth}:{code}" if auth == "EPSG" and code else (name or "none")
     try:
-        unit = unit_of_factor(srs.GetTargetLinearUnits("VERT_CS"))
-    except UnsupportedUnit:
-        unit = None
+        meters = srs.GetTargetLinearUnits("VERT_CS")
+        unit = unit_of_factor(meters, srs.GetAttrValue("VERT_CS|UNIT") or "")
+    except UnsupportedUnit as e:
+        raise UnsupportedUnit(e.unit, heights=True) from None
+    except RuntimeError:
+        raise UnsupportedUnit("", heights=True) from None
     return {"datum": datum, "name": name, "unit": unit}
 
 
@@ -198,3 +210,19 @@ def min_max(path):
     ds = gdal.Open(path)
     lo, hi = ds.GetRasterBand(1).ComputeRasterMinMax(False)
     return lo, hi
+
+
+def coarse(path, side=128):
+    """Band 1 shrunk to at most `side` pixels a side, for units.sample_offset. GDAL reads a
+    request this small from the file's overviews, which a COG keeps at its start: it works on
+    the head of a display DSM too (convert.fetch_head). A north-up raster; bounds in its own
+    coordinates."""
+    ds = gdal.Open(path)
+    band = ds.GetRasterBand(1)
+    scale = max(1.0, max(ds.RasterXSize, ds.RasterYSize) / side)
+    w, h = max(1, round(ds.RasterXSize / scale)), max(1, round(ds.RasterYSize / scale))
+    values = array.array("f")
+    values.frombytes(band.ReadRaster(0, 0, ds.RasterXSize, ds.RasterYSize, w, h, gdal.GDT_Float32))
+    gt = ds.GetGeoTransform()
+    return {"bounds": [gt[0], gt[3] + gt[5] * ds.RasterYSize, gt[0] + gt[1] * ds.RasterXSize, gt[3]],
+            "width": w, "height": h, "values": values, "nodata": band.GetNoDataValue()}

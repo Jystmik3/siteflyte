@@ -8,6 +8,11 @@
   publish 3D  pack 3d<tag> and flight.json with every layer
   done        raw inputs deleted
 
+A flight with an elevation model says what its heights are in flight.json ("heights": datum,
+unit, factors to feet), and is compared with the site's most recent earlier flight that has
+one: a whole-site shift is recorded, a meters-against-feet mix fails the job, and a shift of
+more than 15 ft where a file names no height datum is flagged (heights.suspect and a warning).
+
 A date that already has a live flight (a replacement, or a retry after this job's own 2D went
 live) is different: nothing of the attempt goes live until all of it is built. Its packs are
 uploaded under their own names, one flight.json is written at the end, and only then are the
@@ -36,8 +41,9 @@ import traceback
 from datetime import date
 
 import gateway as default_gateway
-from packs import build_pack, chunk_name, now_iso
-from units import TO_FT, display_factor, outside_grid, ratio_disagrees, site_grid
+from packs import CHUNK, build_pack, chunk_name, now_iso
+from units import (TO_FT, US_FT_PER_M, display_factor, heights_verdict, outside_grid, ratio_disagrees, sample_offset,
+                   site_grid)
 
 WORK = os.environ.get("WORK_DIR", "/work")
 OBJ2TILES = os.environ.get("OBJ2TILES", "/opt/obj2tiles/Obj2Tiles")
@@ -92,6 +98,19 @@ NO_FLIGHT_FOR_MESH = "There's no flight on this date to add the 3D mesh to. Uplo
 MESH_ONLY_FAILED = ("The 3D mesh couldn't be built. Check that the folder holds the .obj file, its textures "
                     "and offset.xyz, then retry.")
 NO_CLOUD_SYSTEM = "The point cloud had no coordinate system, so it was given the site's."
+UNIT_MIX = ("This flight's heights look like they are in a different unit than the site's earlier flights "
+            "(meters against feet). Export the elevation model again with its heights in the same unit as "
+            "the earlier flights, then upload the flight again.")
+SUSPECT_HEIGHTS = ("This flight's heights differ from the previous flight ({previous}) by about {feet} ft across "
+                   "the whole site. That usually means a different height datum (ellipsoid versus NAVD88). Volumes "
+                   "and date comparisons against earlier flights may be wrong until this is checked.")
+NO_COMPARE = "This flight's heights couldn't be compared with the previous flight's."
+# How much of an earlier flight's display DSM is fetched to compare heights: its overviews sit
+# at the start of the file. How many earlier flights are looked at for one with a DSM.
+PREVIOUS_HEAD = 32 * 1024 * 1024
+PREVIOUS_TRIES = 8
+# A flight published before flight.json carried dsmDisplayFt: the viewer's own default.
+LEGACY_DISPLAY_FT = US_FT_PER_M
 ROLE_NAMES = {"ortho": "orthomosaic", "dsm": "elevation model (DSM)", "pointcloud": "point cloud"}
 
 GDAL_CACHE = ["--config", "GDAL_CACHEMAX", "4096"]
@@ -154,6 +173,117 @@ def flight_vertical(found):
         raise JobFailed(f"The elevation model and the point cloud have different height systems "
                         f"({names[0]} and {names[1]}). Export them again in one system.")
     return verticals[0]
+
+
+def unit_message(role, unit="", heights=False):
+    """The job's message for a file in a unit SiteFlyte doesn't take, naming the unit."""
+    named = f" ({unit})" if unit else ""
+    if heights:
+        return (f"The {ROLE_NAMES[role]}'s heights are in a unit SiteFlyte doesn't take{named}. "
+                "Export it again with heights in meters, feet or US survey feet.")
+    return (f"The {ROLE_NAMES[role]} uses a unit other than meters, feet or US survey feet{named}. "
+            "Export it again in a system that uses one of those.")
+
+
+def flight_heights(vertical, horizontal_unit):
+    """flight.json's `heights` for a DSM: what its heights are in. `tagged`: the file named a
+    height datum; without one its values are taken to be in its horizontal unit."""
+    datum = (vertical or {}).get("datum") or "none"
+    unit = (vertical or {}).get("unit") or horizontal_unit
+    return {"datum": datum, "tagged": datum != "none", "unit": unit, "toFt": TO_FT[unit],
+            "displayFt": display_factor((vertical or {}).get("unit"), horizontal_unit)}
+
+
+def earlier_flights(dirs, dir):
+    """The flight folders before `dir`, the most recent first."""
+    return sorted((d for d in dirs if isinstance(d, str) and re.fullmatch(r"\d{8}", d) and d < dir), reverse=True)
+
+
+def fetch_head(gw, prefix, index, span, target, head=PREVIOUS_HEAD):
+    """Writes the first `head` bytes of one file of a pack to `target`, as long as the whole
+    file (the rest reads as zeros): only the chunks that hold those bytes are downloaded."""
+    offset, length = int(span[0]), int(span[1])
+    chunk = int(index.get("chunkSize") or CHUNK)
+    if offset < 0 or length <= 0 or chunk <= 0:
+        raise ValueError("bad pack index")
+    end = offset + min(length, head)
+    part = target + ".part"
+    with open(target, "wb") as out:
+        for i in range(offset // chunk, (end - 1) // chunk + 1):
+            gw.get(f"{prefix}/{chunk_name(index['pack'], i)}", part)
+            with open(part, "rb") as f:
+                f.seek(max(offset, i * chunk) - i * chunk)
+                out.write(f.read(min(end, (i + 1) * chunk) - max(offset, i * chunk)))
+            os.remove(part)
+        out.truncate(length)
+    return target
+
+
+def previous_dsm(gw, site, dir, target):
+    """The site's most recent earlier flight with an elevation model: (its folder, its
+    flight.json, the head of its display DSM at `target`), or None if there is none."""
+    for d in earlier_flights(gw.list_flights(site), dir)[:PREVIOUS_TRIES]:
+        prefix = f"sites/{site}/{d}"
+        entry = gw.get_json(f"{prefix}/flight.json")
+        if not isinstance(entry, dict) or "dsm" not in (entry.get("layers") or []):
+            continue
+        for pack in entry.get("packs") or []:
+            if not isinstance(pack, str) or not PACK_NAME.match(pack):
+                continue
+            index = gw.get_json(f"{prefix}/{pack}.json")
+            span = (index.get("files") or {}).get("dsm.cog.tif") if isinstance(index, dict) else None
+            if span:
+                return d, entry, fetch_head(gw, prefix, {**index, "pack": pack}, span, target)
+    return None
+
+
+def _display_ft(entry):
+    """The factor from an earlier flight's display DSM to feet, as the viewer takes it."""
+    for value in ((entry.get("heights") or {}).get("displayFt"), entry.get("dsmDisplayFt")):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return value
+    return LEGACY_DISPLAY_FT
+
+
+def compare_with_previous(display, factor, tagged, find_previous, coarse, warn):
+    """This flight's heights against the previous flight's: the extra keys of flight.json's
+    `heights` (offsetFromPreviousFt, previousDir, suspect). JobFailed for a unit mix-up.
+
+    display, factor: this flight's display DSM and its factor to feet; find_previous:
+    previous_dsm with its arguments; coarse: crsinfo.coarse. Both display DSMs are EPSG:3857.
+    A previous DSM that can't be found or read is a warning and offsetFromPreviousFt None,
+    never a failed job.
+    """
+    try:
+        found = find_previous()
+    except Exception:
+        traceback.print_exc()
+        warn(NO_COMPARE)
+        return {"offsetFromPreviousFt": None}
+    if not found:
+        return {}
+    d, entry, path = found
+    compared = None
+    try:
+        compared = sample_offset({**coarse(display), "toFt": factor}, {**coarse(path), "toFt": _display_ft(entry)})
+    except Exception:
+        traceback.print_exc()
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    if compared is None:
+        warn(NO_COMPARE)
+        return {"offsetFromPreviousFt": None, "previousDir": d}
+    out = {"offsetFromPreviousFt": round(compared["offsetFt"], 1), "previousDir": d}
+    verdict = heights_verdict(compared, tagged, bool((entry.get("heights") or {}).get("tagged")))
+    if verdict == "unit":
+        raise JobFailed(UNIT_MIX)
+    if verdict == "suspect":
+        out["suspect"] = True
+        day = date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+        warn(SUSPECT_HEIGHTS.format(previous=f"{MONTHS[day.month - 1]} {day.day}, {day.year}",
+                                    feet=f"{abs(compared['offsetFt']):,.0f}"))
+    return out
 
 
 def mesh_only_entry(current, offset, name):
@@ -471,7 +601,8 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         layers, extra = ["ortho"], {}
         if "dsm" in local:
             st.step("dsm", "running")
-            extra.update(dsm(local["dsm"], out, reply, found["dsm"], st))
+            extra.update(dsm(local["dsm"], out, reply, found["dsm"], st,
+                             lambda: previous_dsm(gw, site, dir_, os.path.join(work, "previous-dsm.tif"))))
             os.remove(local["dsm"])
             layers.append("dsm")
             st.step("dsm", "done")
@@ -705,9 +836,8 @@ def check(gw, job, local):
     for role, path in local.items():
         try:
             found[role] = crsinfo.detect(path)
-        except crsinfo.UnsupportedUnit:
-            raise JobFailed(f"The {ROLE_NAMES[role]} uses a unit other than meters, feet or US survey feet. "
-                            "Export it again in a system that uses one of those.")
+        except crsinfo.UnsupportedUnit as e:
+            raise JobFailed(unit_message(role, getattr(e, "unit", ""), getattr(e, "heights", False)))
     for role, path in local.items():
         size_check(role, crsinfo.size_of(path))
     for role, d in found.items():
@@ -761,8 +891,10 @@ def check(gw, job, local):
     return reply, found
 
 
-def dsm(path, out, reply, found, st):
-    """The analysis DSM (native) and the display DSM (site grid); returns dsmRangeFt, dsmDisplayFt."""
+def dsm(path, out, reply, found, st, find_previous=None):
+    """The analysis DSM (native) and the display DSM (site grid); returns dsmRangeFt,
+    dsmDisplayFt and heights. find_previous: previous_dsm with its arguments, to compare this
+    flight's heights with the previous flight's (compare_with_previous)."""
     import crsinfo
 
     native = os.path.join(out, "dsm_native.cog.tif")
@@ -776,13 +908,18 @@ def dsm(path, out, reply, found, st):
     if outside_grid(footprint, grid):
         st.warn(OUTSIDE_GRID)
     v_unit = (found.vertical or {}).get("unit")
-    to_ft = TO_FT[v_unit or found.horizontal["unit"]]
+    if found.vertical and not v_unit:  # crsinfo fails on a unit it can't take; never guess one here
+        raise JobFailed(unit_message("dsm", heights=True))
+    heights = flight_heights(found.vertical, found.horizontal["unit"])
+    to_ft, factor = heights["toFt"], heights["displayFt"]
     lo, hi = crsinfo.min_max(native)
     _, display_hi = crsinfo.min_max(display)
-    factor = display_factor(v_unit, found.horizontal["unit"])
     if ratio_disagrees(hi * to_ft, display_hi or 0, factor):
         st.warn(DISPLAY_CHECK)
-    return {"dsmRangeFt": [round(lo * to_ft, 2), round(hi * to_ft, 2)], "dsmDisplayFt": factor}
+    if find_previous:
+        heights.update(compare_with_previous(display, factor, heights["tagged"], find_previous, crsinfo.coarse,
+                                             st.warn))
+    return {"dsmRangeFt": [round(lo * to_ft, 2), round(hi * to_ft, 2)], "dsmDisplayFt": factor, "heights": heights}
 
 
 # --local: the tileset keeps the mesh's own coordinates (identity matrix). Without it

@@ -1,6 +1,7 @@
 """The container's only ways out, both through the converter Worker:
   http://r2/<key>      GET, PUT, DELETE on the portal bucket (the Worker scopes it to this job's
-                       folder and its flight's folder)
+                       folder and its flight's folder; the site's other flights can be listed
+                       and their published files read, nothing more)
   http://portal/claim  POST, signed by the Worker and forwarded to the portal
 No keys or secrets live in the container. Every call is tried 5 times, waiting 2, 4, 8, 16 s.
 """
@@ -82,6 +83,11 @@ def get_json(key):
         return json.loads(get(key))
     except NotFound:
         return None
+
+
+def list_flights(site):
+    """The site's flight folders (YYYYMMDD names), as the Worker lists them."""
+    return json.loads(get(f"sites/{site}/"))
 
 
 def put(key, path_or_bytes, content_type="application/octet-stream"):

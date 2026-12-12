@@ -7,7 +7,8 @@
  *
  * The container has no internet. Its only ways out are two names this Worker answers:
  *   http://r2/<key>      R2Gateway: GET, PUT, DELETE on the portal bucket, inside the job's own
- *                        folder and its flight's folder (keys.ts jobPrefixes)
+ *                        folder and its flight's folder (keys.ts jobPrefixes); GET only for
+ *                        the list of the site's flights and their published files (readableKey)
  *   http://portal/claim  PortalGateway: signed here and forwarded to the portal
  * so no key or secret ever enters the container.
  */
@@ -23,7 +24,7 @@ import {
   TOOK_TOO_LONG,
   type JobRequest,
 } from "./job";
-import { jobPrefixes, scopeKey } from "./keys";
+import { flightDirs, jobPrefixes, readableKey, scopeKey } from "./keys";
 import { sign, verify } from "./signing";
 
 interface Env {
@@ -63,8 +64,15 @@ const RETRY_START_MS = 30 * 1000;
 const text = (body: string, status: number) =>
   new Response(body, { status, headers: { "content-type": "text/plain" } });
 
-/** http://r2/<key> for the container, scoped to `props.prefixes` (jobPrefixes: its job and flight). */
-export class R2Gateway extends WorkerEntrypoint<Env, { prefixes: string[] }> {
+/** The most flight folders one listing returns (a site has a few hundred at most). */
+const MAX_FLIGHT_DIRS = 5000;
+
+/**
+ * http://r2/<key> for the container, scoped to `props.prefixes` (jobPrefixes: its job and flight).
+ * Read only, it also gets the list of `props.site`'s flight folders (GET sites/<site>/) and
+ * their published files (readableKey): a new flight's heights are compared with the previous one's.
+ */
+export class R2Gateway extends WorkerEntrypoint<Env, { prefixes: string[]; site: string }> {
   async fetch(req: Request): Promise<Response> {
     let raw: string;
     try {
@@ -72,9 +80,22 @@ export class R2Gateway extends WorkerEntrypoint<Env, { prefixes: string[] }> {
     } catch {
       return text("Bad key", 400);
     }
-    const key = scopeKey(this.ctx.props.prefixes, raw);
-    if (!key) return text("Forbidden", 403);
+    const { prefixes, site } = this.ctx.props;
     const bucket = this.env.BUCKET;
+    if (req.method === "GET" && raw === `sites/${site}/`) {
+      const dirs: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await bucket.list({ prefix: raw, delimiter: "/", cursor });
+        dirs.push(...flightDirs(site, page.delimitedPrefixes));
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor && dirs.length < MAX_FLIGHT_DIRS);
+      return Response.json(dirs);
+    }
+    const key =
+      scopeKey(prefixes, raw) ??
+      (req.method === "GET" ? readableKey(site, raw) : null);
+    if (!key) return text("Forbidden", 403);
 
     if (req.method === "GET") {
       const obj = await bucket.get(key);
@@ -281,7 +302,12 @@ export class Job extends DurableObject<Env> {
         const ways = [
           c.interceptOutboundHttp(
             "r2",
-            exports.R2Gateway({ props: { prefixes: jobPrefixes(job.site, job.jobId, job.dir) } }),
+            exports.R2Gateway({
+              props: {
+                prefixes: jobPrefixes(job.site, job.jobId, job.dir),
+                site: job.site,
+              },
+            }),
           ),
           c.interceptOutboundHttp("portal", exports.PortalGateway({
               props: { site: job.site, jobId: job.jobId, attempt: job.attempt },

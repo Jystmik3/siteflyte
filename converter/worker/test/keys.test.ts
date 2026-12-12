@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jobPrefixes, scopeKey } from "../src/keys";
+import { flightDirs, jobPrefixes, readableKey, scopeKey } from "../src/keys";
 
 const JOB = "a".repeat(26);
 const OTHER_JOB = "b".repeat(26);
@@ -49,5 +49,51 @@ describe("scopeKey", () => {
     expect(scopeKey(["sites/demo/"], "sites/demo/20261117/x")).toBeNull();
     expect(scopeKey(["sites/"], "sites/demo/20261117/x")).toBeNull();
     expect(scopeKey(["sites/demo/jobs/short/"], "sites/demo/jobs/short/x")).toBeNull();
+  });
+});
+
+describe("readableKey", () => {
+  it("lets a job read the published files of its site's other flights", () => {
+    for (const key of [
+      "sites/demo/20261101/flight.json",
+      "sites/demo/20261101/2dab1231.json",
+      "sites/demo/20261101/2dab1231.000",
+      "sites/demo/20261101/3d.017",
+    ])
+      expect(readableKey("demo", key)).toBe(key);
+  });
+
+  it("refuses uploads, site files, other sites and anything deeper", () => {
+    for (const key of [
+      `sites/demo/jobs/${OTHER_JOB}/in/ortho/ortho.tif`,
+      `sites/demo/jobs/${OTHER_JOB}/status.json`,
+      "sites/demo/site.json",
+      "sites/demo/20261101/",
+      "sites/demo/20261101/annotations.json",
+      "sites/demo/20261101/ortho.cog.tif",
+      "sites/demo/20261101/a/flight.json",
+      "sites/demo/20261101/../site.json",
+      "sites/demo/2026110/flight.json",
+      "sites/dem2/20261101/flight.json",
+      "sites/demo2/20261101/flight.json",
+      "other/20261101/flight.json",
+    ])
+      expect(readableKey("demo", key)).toBeNull();
+    expect(readableKey("", "sites//20261101/flight.json")).toBeNull();
+    expect(readableKey("de/o", "sites/de/o/20261101/flight.json")).toBeNull();
+  });
+});
+
+describe("flightDirs", () => {
+  it("keeps the flight folders of a listing", () => {
+    expect(
+      flightDirs("demo", [
+        "sites/demo/20261101/",
+        "sites/demo/jobs/",
+        "sites/demo/20261117/",
+        "sites/demo/2026/",
+        "sites/dem2/20261118/",
+      ]),
+    ).toEqual(["20261101", "20261117"]);
   });
 });

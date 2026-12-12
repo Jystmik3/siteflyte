@@ -333,6 +333,49 @@ class NewFlightTest(RunCase):
         self.assertEqual(writes[1]["packs"], ["2dabc121"])
 
 
+class HeightsInFlightJsonTest(RunCase):
+    HEIGHTS = {"datum": "none", "tagged": False, "unit": "ftUS", "toFt": 1, "displayFt": 1,
+               "offsetFromPreviousFt": -55.0, "previousDir": "20261101", "suspect": True}
+
+    def test_the_dsm_steps_heights_reach_every_flight_json_write(self):
+        def dsm(path, out, reply, found, st, find_previous):
+            self.assertTrue(callable(find_previous))
+            return {**fake_dsm(path, out), "heights": dict(self.HEIGHTS)}
+        gw = Bucket()
+        with mock.patch.object(convert, "dsm", dsm):
+            self.run_job(gw)
+        written = gw.flight()
+        self.assertEqual(written["heights"], self.HEIGHTS)
+        self.assertEqual((written["dsmRangeFt"], written["dsmDisplayFt"]), ([5270.0, 5310.0], 1))  # kept
+
+    def test_a_unit_mix_up_fails_before_anything_is_uploaded(self):
+        def dsm(*a):
+            raise convert.JobFailed(convert.UNIT_MIX)
+        gw = Bucket()
+        with mock.patch.object(convert, "dsm", dsm):
+            status = self.run_job(gw)
+        self.assertEqual((status["state"], status["message"]), ("failed", convert.UNIT_MIX))
+        self.assertEqual(status["steps"]["dsm"], "failed")
+        self.assertEqual(gw.flight_objects(), [])
+
+    def test_a_point_cloud_with_no_system_gets_the_sites_and_a_warning(self):
+        def check(gw, the_job, local):
+            reply, found = fake_check(gw, the_job, local)
+            found["pointcloud"].horizontal = None
+            return reply, found
+        given = []
+
+        def copc(source, target, temp, a_srs=None):
+            given.append(a_srs)
+            fake_copc(source, target, temp)
+        gw = Bucket()
+        with mock.patch.object(convert, "check", check), mock.patch.object(convert, "cloud_to_copc", copc):
+            status = self.run_job(gw)
+        self.assertEqual(status["state"], "done")
+        self.assertEqual(status["warnings"], [convert.NO_CLOUD_SYSTEM])
+        self.assertEqual(given, [H["wkt"]])
+
+
 class ReplacementTest(RunCase):
     """A flight is live on the date: nothing of the new one shows until all of it is built."""
 

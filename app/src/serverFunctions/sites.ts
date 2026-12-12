@@ -110,6 +110,9 @@ export const getSite = createServerFn()
         date: String(f.date),
         label: String(f.label ?? ""),
         layers: (f.layers as string[]) ?? [],
+        // Live in 2D while the 3D converts, or after the 3D failed (the converter writes these).
+        partial: f.partial === true,
+        failed3d: f.failed3d === true,
       })),
       // The site's coordinate system, for the owner's "Reset coordinate system".
       crs: site.crsCode

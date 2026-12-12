@@ -30,6 +30,19 @@ import {
   type Role,
 } from "@/client/lib/flightFiles";
 import { isoOf, longDate } from "@/client/lib/dates";
+import {
+  createPoller,
+  flightsSignature,
+  hasActiveJob,
+  jobsSignature,
+  mergeJobs,
+  startingTooLong,
+  type Mode,
+  type PolledJob,
+  type Poller,
+  type Summary,
+  type Tick,
+} from "@/client/lib/jobPolling";
 
 /*
  * Manage page: flights. Pick a photogrammetry export folder (or its files); the browser finds the
@@ -41,12 +54,20 @@ import { isoOf, longDate } from "@/client/lib/dates";
  * and every upload is filed under it.
  */
 
-type Flight = { dir: string; date: string; label: string; layers: string[] };
+type Flight = {
+  dir: string;
+  date: string;
+  label: string;
+  layers: string[];
+  /** Live in 2D while its 3D is still converting (written by the converter). */
+  partial?: boolean;
+  /** Live in 2D; its 3D failed. */
+  failed3d?: boolean;
+};
 type Picked = { files: File[]; found: Classified };
 type Plan = { fileIndex: number; parts: number[] }[];
 
 const RETRIES = 3;
-const POLL_MS = 10_000;
 const ROLE_NAME: Record<Role, string> = {
   ortho: "Orthomosaic",
   dsm: "Elevation model (DSM)",
@@ -170,7 +191,7 @@ export function FlightsSection({
   const router = useRouter();
   const flights = only ? allFlights.filter((f) => f.dir === only) : allFlights;
   const base = `/data/${code.toLowerCase()}/flights`;
-  const [jobs, setJobs] = useState<JobView[] | null>(null);
+  const [jobs, setJobs] = useState<PolledJob[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [date, setDate] = useState("");
@@ -202,37 +223,85 @@ export function FlightsSection({
   const prints = useRef<Map<string, Map<number, string>>>(new Map());
   const canceled = useRef(false);
   const xhr = useRef<XMLHttpRequest | null>(null);
-  const converting = useRef<Set<string>>(new Set());
+  // What the last answers said: the jobs, their signatures and the summary marker.
+  const seen = useRef<{
+    jobs: PolledJob[] | null;
+    sig: string | null;
+    flights: string | null;
+    marker: string | null;
+  }>({ jobs: null, sig: null, flights: null, marker: null });
+  const mineRef = useRef<string | null>(null);
+  const poller = useRef<Poller | null>(null);
   const busy = active !== null;
+  mineRef.current = active?.id ?? failed?.id ?? null;
 
-  const load = useCallback(async () => {
+  /** The job list (and the summary marker); the flight list too when a job changed what's live. */
+  const load = useCallback(async (): Promise<Tick> => {
     try {
-      const all = (await api<{ jobs: JobView[] }>(`${base}/jobs`)).jobs;
-      const list = only ? all.filter((j) => j.dir === only) : all;
+      const [all, summary] = await Promise.all([
+        api<{ jobs: PolledJob[] }>(`${base}/jobs`).then((r) => r.jobs),
+        api<Summary>(`${base}/jobs/summary`),
+      ]);
+      const s = seen.current;
+      const list = mergeJobs(
+        s.jobs,
+        only ? all.filter((j) => j.dir === only) : all,
+      );
+      const sig = jobsSignature(list);
+      const flights = flightsSignature(list);
+      const changed = s.sig !== null && sig !== s.sig;
+      // A job started, finished or went away here or elsewhere, or a flight was deleted or
+      // restored: the flight list may have changed.
+      const reload =
+        (s.flights !== null && flights !== s.flights) ||
+        (s.marker !== null && summary.marker !== s.marker);
+      seen.current = { jobs: list, sig, flights, marker: summary.marker };
       setJobs(list);
-      // A conversion that just finished: the flight list on this page has changed.
-      const now = new Set(
-        list.filter((j) => j.state === "converting").map((j) => j.id),
-      );
-      const finished = [...converting.current].some(
-        (id) => list.find((j) => j.id === id)?.state === "done",
-      );
-      converting.current = now;
-      if (finished) await router.invalidate();
+      if (reload) await router.invalidate();
+      return {
+        active: hasActiveJob(list, mineRef.current, Date.now()),
+        changed,
+      };
     } catch (e) {
       setError(message(e));
+      throw e;
     }
   }, [base, router, only]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-  // Conversion steps change while the page is open; look every 10 seconds.
+  /** One poll: the list while something runs; otherwise only the summary, and the list if it moved. */
+  const check = useCallback(
+    async (mode: Mode): Promise<Tick> => {
+      const marker = seen.current.marker;
+      if (mode === "active" || marker === null) return load();
+      const s = await api<Summary>(`${base}/jobs/summary`);
+      if (s.marker !== marker || (!only && s.active > 0)) return load();
+      return { active: false, changed: false };
+    },
+    [base, load, only],
+  );
+
+  // Polls while this page isn't uploading itself (src/client/lib/jobPolling.ts has the schedule).
   useEffect(() => {
     if (busy) return;
-    const t = setInterval(() => void load(), POLL_MS);
-    return () => clearInterval(t);
-  }, [load, busy]);
+    const p = createPoller({ tick: check, hidden: () => document.hidden });
+    poller.current = p;
+    const onVisibility = () => p.visibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      p.stop();
+      if (poller.current === p) poller.current = null;
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [check, busy]);
+
+  /** Looks again now (after an action here), through the poller so requests don't overlap. */
+  const refresh = () =>
+    poller.current
+      ? poller.current.poke()
+      : load().then(
+          () => {},
+          () => {},
+        );
 
   function put(
     url: string,
@@ -351,8 +420,8 @@ export function FlightsSection({
         setFailed({ id: job.id, message: message(e) });
       }
     }
+    // The poller starts again, and looks at once, when this page is no longer busy.
     setActive(null);
-    await load();
   }
 
   /**
@@ -380,7 +449,7 @@ export function FlightsSection({
       const plan = planResume(job, job.files);
       if (job.state !== "uploading" || !plan.ok) {
         setFailed(null);
-        await load();
+        await refresh();
         return;
       }
       if (!(await sameFiles(job))) return;
@@ -404,7 +473,7 @@ export function FlightsSection({
       const job = await api<JobView>(`${base}/jobs/${c.id}`);
       const plan = planResume(job, job.files);
       if (job.state === "uploading" && plan.ok) await runUpload(job, plan.todo);
-      else await load();
+      else await refresh();
     } catch (e) {
       setJobErrors((m) => ({ ...m, [c.id]: message(e) }));
       setFailed((f) => (f?.id === c.id ? { id: c.id, message: message(e) } : f));
@@ -509,8 +578,8 @@ export function FlightsSection({
     } catch (e) {
       setJobErrors((m) => ({ ...m, [id]: message(e) }));
     }
+    await refresh();
     setWorking(null);
-    await load();
   }
 
   async function deleteFlight() {
@@ -567,6 +636,14 @@ export function FlightsSection({
                 {" "}
                 · {f.layers.join(", ")}
               </span>
+              {f.failed3d ? (
+                <span className="text-destructive">
+                  {" "}
+                  · 3D failed — upload again to retry
+                </span>
+              ) : f.partial ? (
+                <span className="text-muted-foreground"> · 3D still converting</span>
+              ) : null}
             </div>
             <Button
               size="icon-xs"
@@ -695,6 +772,7 @@ export function FlightsSection({
         <JobCard
           key={j.id}
           job={j}
+          flight={allFlights.find((f) => f.dir === j.dir)}
           error={jobErrors[j.id]}
           working={working === j.id}
           onRetry={() =>
@@ -945,22 +1023,33 @@ function ChangedFiles({
 
 function JobCard({
   job,
+  flight,
   error,
   working,
   onRetry,
   onDismiss,
 }: {
-  job: JobView;
+  job: PolledJob;
+  flight?: Flight;
   error?: string;
   working: boolean;
   onRetry: () => void;
   onDismiss: () => void;
 }) {
+  // A finished job in the list carries no live layers (the converter's status isn't read
+  // again): the flight on its date tells.
+  const live3d =
+    job.live.length > 0
+      ? job.live.includes("3d")
+      : !!flight &&
+        !flight.partial &&
+        !flight.failed3d &&
+        flight.layers.some((l) => l === "pointcloud" || l === "mesh");
   const state =
     job.state === "converting"
       ? "Converting"
       : job.state === "done"
-        ? job.live.includes("3d")
+        ? live3d
           ? "Live"
           : "Live in 2D"
         : "Failed";
@@ -977,7 +1066,16 @@ function JobCard({
         </span>
       </p>
       {job.state === "converting" && !job.steps && (
-        <p className="text-xs text-muted-foreground">Starting…</p>
+        <p className="text-xs text-muted-foreground">
+          Starting…
+          {startingTooLong(job, Date.now()) && (
+            <>
+              <br />
+              Still waiting for the converter to answer. This can take up to
+              20 minutes before it is marked failed.
+            </>
+          )}
+        </p>
       )}
       {job.steps && job.state !== "done" && (
         <ul className="space-y-0.5 text-xs">

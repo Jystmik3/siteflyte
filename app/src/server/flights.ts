@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { startConversion } from "./converter";
@@ -159,6 +159,8 @@ export type JobView = {
   minutes: number | null;
   /** A failed job whose uploaded files were removed (after 30 days): it can't be retried. */
   inputsGone: boolean;
+  /** When a part of the upload last arrived (UTC, "2026-12-10 23:05:00"), or null. */
+  activityAt: string | null;
 };
 
 // ---------- limits
@@ -401,6 +403,7 @@ export function jobView(
     finishedAt,
     minutes,
     inputsGone: row.inputsPurgedAt !== null,
+    activityAt: row.activityAt,
   };
 }
 
@@ -587,6 +590,11 @@ export async function handleFlights(
   }
   if (rest[0] !== "jobs") return text("Not found", 404);
 
+  if (rest.length === 2 && rest[1] === "summary") {
+    if (method !== "GET") return text("Method not allowed", 405);
+    return json(await jobsSummary(db, site, Date.now()));
+  }
+
   if (rest.length === 1) {
     if (method === "GET") return listJobs(env, db, site);
     if (method === "POST") return createJob(request, env, db, site, access.by);
@@ -704,9 +712,12 @@ export async function refreshView(
   db: Db,
   row: JobRow,
   parts?: { fileIndex: number; partNumber: number }[],
+  /** "converting": read status.json only for a running conversion (the list; settled rows keep what was saved). */
+  read: "all" | "converting" = "all",
 ): Promise<JobView> {
   const status =
-    row.attempt > 0 && row.state !== "uploading"
+    row.attempt > 0 &&
+    (read === "all" ? row.state !== "uploading" : row.state === "converting")
       ? await readStatus(env, row)
       : null;
   const ownParts =
@@ -772,10 +783,51 @@ async function listJobs(env: Env, db: Db, site: string): Promise<Response> {
         db,
         r,
         parts.filter((p) => p.jobId === r.id),
+        "converting",
       ),
     ),
   );
   return json({ jobs });
+}
+
+// An upload counts as in progress while its parts keep arriving (someone's page is sending them).
+const UPLOAD_ACTIVE_MS = 5 * 60_000;
+export type JobsSummary = { active: number; marker: string };
+
+/**
+ * GET /flights/jobs/summary: what an idle Manage page asks once a minute. D1 only, no R2 reads:
+ * how many jobs are converting or receiving parts, and a marker that changes whenever a job is
+ * added, started, retried, finished or canceled, or a flight is deleted or restored.
+ */
+export async function jobsSummary(
+  db: Db,
+  site: string,
+  now: number,
+): Promise<JobsSummary> {
+  const j = schema.flightJobs;
+  const t = schema.deletedFlights;
+  const recent = dbTime(new Date(now - UPLOAD_ACTIVE_MS));
+  const n = (where: ReturnType<typeof sql>) =>
+    sql`coalesce(sum(case when ${where} then 1 else 0 end), 0)`;
+  const [[jobs], [trash]] = await Promise.all([
+    db
+      .select({
+        active: sql<number>`${n(sql`${j.state} = 'converting' or (${j.state} = 'uploading' and ${j.activityAt} >= ${recent})`)}`,
+        marker: sql<string>`count(*) || ':' || ${n(sql`${j.state} = 'uploading'`)} || ':' || ${n(sql`${j.state} = 'converting'`)} || ':' || ${n(sql`${j.state} = 'done'`)} || ':' || ${n(sql`${j.state} = 'failed'`)} || ':' || coalesce(sum(${j.attempt}), 0) || ':' || coalesce(max(${j.createdAt}), '') || ':' || coalesce(max(${j.startedAt}), '') || ':' || coalesce(max(${j.finishedAt}), '')`,
+      })
+      .from(j)
+      .where(eq(j.siteCode, site)),
+    db
+      .select({
+        marker: sql<string>`count(*) || ':' || coalesce(max(${t.deletedAt}), '') || ':' || coalesce(max(${t.restoredAt}), '')`,
+      })
+      .from(t)
+      .where(eq(t.siteCode, site)),
+  ]);
+  return {
+    active: Number(jobs?.active ?? 0),
+    marker: `${jobs?.marker ?? ""}/${trash?.marker ?? ""}`,
+  };
 }
 
 function formatDir(dir: string) {

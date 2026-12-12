@@ -10,6 +10,8 @@ worker-configuration.d.ts
 
 # a copy's own config (real ids and domain): wrangler.<name>.jsonc
 wrangler.*.jsonc
+# how far its last update got (scripts/copy-update.mjs): wrangler.<name>.update.json
+wrangler.*.update.json
 
 # local secrets, never committed
 .dev.vars*

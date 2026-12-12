@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLAIM_PATH, converterReplyError, handleConverterClaim } from "./converter";
+import { CONVERTER_PROTOCOL } from "./version";
 import { sign } from "./signing";
 import { flightsHarness } from "./testFlights";
 
@@ -237,7 +238,7 @@ describe("starting a conversion", () => {
     const { start, row } = await ready();
     vi.stubGlobal("fetch", async () => new Response("no", { status: 503 }));
     await start();
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", async () => Response.json({ started: "started", protocol: CONVERTER_PROTOCOL }, { status: 202 }));
     expect((await start("retry")).status).toBe(200);
     expect((await row(JOB))!).toMatchObject({ state: "converting", attempt: 2 });
   });
@@ -245,7 +246,7 @@ describe("starting a conversion", () => {
   it("never starts on a closed site", async () => {
     const { start, db, row } = await ready();
     await db.prepare(`UPDATE sites SET closed_at = '2026-12-10 23:05:00' WHERE code = 'DEMO'`).run();
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", async () => Response.json({ started: "started", protocol: CONVERTER_PROTOCOL }, { status: 202 }));
     expect((await start()).status).toBe(409);
     expect((await row(JOB))!.state).toBe("uploading");
   });

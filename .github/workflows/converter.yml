@@ -23,6 +23,10 @@ on:
         description: "R2 bucket the app uses (leave empty for siteflyte-files)"
         required: false
         type: string
+      revision:
+        description: "The commit expected (set by pnpm copy:update; leave empty by hand)"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -70,6 +74,16 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: converter/worker/package-lock.json
+      # copy:update asks for the commit it checked out: the branch on GitHub must be at it, or
+      # the converter would be another build than the app it is checked against afterwards.
+      - name: Check the commit
+        env:
+          EXPECTED: ${{ inputs.revision }}
+        run: |
+          if [ -n "$EXPECTED" ] && [ "$EXPECTED" != "$GITHUB_SHA" ]; then
+            echo "::error::GitHub's $GITHUB_REF_NAME is at $GITHUB_SHA, but the update expected $EXPECTED. Push your commits (or pull), then run the update again."
+            exit 1
+          fi
       - run: npm ci
       - run: npx wrangler --version
       - name: Fill in this copy's names
@@ -80,10 +94,11 @@ jobs:
         run: node scripts/deploy-config.mjs
       # A first deploy can upload the Worker and then fail to apply the container's settings;
       # Wrangler says to run the same command again, so one retry is built in.
+      # SITEFLYTE_REVISION is what GET /version answers (src/version.ts).
       - name: Deploy
         run: |
-          npx wrangler deploy -c wrangler.deploy.jsonc || {
+          npx wrangler deploy -c wrangler.deploy.jsonc --var "SITEFLYTE_REVISION:$GITHUB_SHA" || {
             echo "The deploy did not finish. Trying once more in 30 seconds."
             sleep 30
-            npx wrangler deploy -c wrangler.deploy.jsonc
+            npx wrangler deploy -c wrangler.deploy.jsonc --var "SITEFLYTE_REVISION:$GITHUB_SHA"
           }

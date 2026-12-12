@@ -3,7 +3,10 @@
  *
  *   POST /jobs   signed by the portal (signing.ts, key CONVERTER_KEY) with a JobRequest.
  *                Answers 202 at once; Durable Object `Job` named `<jobId>-<attempt>` runs it
- *                in its own container (converter/container). Anything else is 404.
+ *                in its own container (converter/container). A job from a portal on another
+ *                protocol (version.ts) is refused with 409 and this converter's protocol.
+ *   GET /version  open: this build's git revision and protocol, nothing else.
+ *                Anything else is 404.
  *
  * The container has no internet. Its only ways out are two names this Worker answers:
  *   http://r2/<key>      R2Gateway: GET, PUT, DELETE on the portal bucket, inside the job's own
@@ -26,12 +29,14 @@ import {
 } from "./job";
 import { flightDirs, jobPrefixes, readableKey, scopeKey } from "./keys";
 import { sign, verify } from "./signing";
+import { PROTOCOL_HEADER, protocolRefusal, version } from "./version";
 
 interface Env {
   BUCKET: R2Bucket;
   JOBS: DurableObjectNamespace<Job>;
   PORTAL_URL: string;
   CONVERTER_KEY?: string;
+  SITEFLYTE_REVISION?: string;
 }
 
 declare global {
@@ -422,6 +427,8 @@ function runs(reply: string, job: JobRequest): boolean {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/version")
+      return Response.json(version(env), { headers: { "cache-control": "no-store" } });
     if (req.method !== "POST" || url.pathname !== "/jobs")
       return text("Not found", 404);
     const body = await readBoundedText(req, MAX_JOB_BYTES);
@@ -434,6 +441,8 @@ export default {
       sig: req.headers.get("x-wdd-sig"),
     });
     if (!signed) return text("Unauthorized", 401);
+    const refused = protocolRefusal(req.headers.get(PROTOCOL_HEADER), env);
+    if (refused) return refused;
     let job: JobRequest | null = null;
     try {
       job = parseJob(JSON.parse(body));
@@ -441,6 +450,6 @@ export default {
     if (!job) return text("Not a job", 400);
     const name = `${job.jobId}-${job.attempt}`;
     const started = await env.JOBS.getByName(name).start(job);
-    return Response.json({ job: name, started }, { status: 202 });
+    return Response.json({ job: name, started, ...version(env) }, { status: 202 });
   },
 } satisfies ExportedHandler<Env>;

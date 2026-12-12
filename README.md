@@ -158,14 +158,60 @@ you promise it to a client.
 
 ```sh
 cd app
-pnpm copy:update acme        # git pull, build, migrate, redeploy
+pnpm copy:update acme        # git pull, build, migrate, redeploy, check
 pnpm copy:update --all       # every copy that has a config file here
 ```
 
 The update pulls from your own repository, so bring the newest SiteFlyte code into it
-first (on a fork: "Sync fork" on GitHub). Migrations only ever add to the database. The
-converter is rebuilt by itself when the update brought changes to `converter/` (or add
-`--converter`); it keeps its key.
+first (on a fork: "Sync fork" on GitHub), and push any commits of your own: GitHub builds
+the converter from what is on GitHub. Migrations only ever add to the database. The
+converter keeps its key.
+
+What an update does, for each copy:
+
+1. Builds and type checks the app. If that fails it stops, and the database is not touched.
+2. Deploys the converter, when it needs it: its code changed since the version it is
+   running, it is on another protocol (below), it is too old to say, an earlier update did
+   not finish deploying it, or you added `--converter`. When the protocol is unchanged it
+   goes first, since the running app works with the new converter.
+3. Applies the database migrations, then deploys the app.
+4. When the protocol changes, deploys the converter right after the app. Conversions
+   started in the few minutes between the two fail with a message; retry them afterwards.
+5. Checks the result: the copy's `/health` and the converter's `/version` must name the
+   commit just deployed and the same protocol, and the database's newest migration must be
+   the newest one here. If not, the update fails and says what differs.
+
+The protocol is the version of what the app and the converter say to each other (a number
+in `app/src/server/version.ts` and `converter/worker/src/version.ts`). A converter on
+another protocol refuses new conversions, and the job says which side to update, so a
+half-finished update can't convert flights the wrong way.
+
+`--no-converter` leaves the converter alone. It warns when the converter should have been
+deployed, and says so louder when the protocols differ (conversions then fail until you
+update with `--converter`). The converter stays owed: the next update without the flag
+deploys it.
+
+`https://<copy>/health` answers `{ ok, revision, protocol, migrations }` and
+`https://<converter>/version` answers `{ revision, protocol }`; neither needs a sign-in or
+says anything about sites or people.
+
+**If an update fails,** fix what it names and run the same command again. It keeps
+`app/wrangler.<name>.update.json` (git-ignored) with how far it got, and picks up from there:
+a build that failed is built again, an app already deployed is not deployed twice, and a
+converter deploy that failed or was skipped is tried again even when the pull brings nothing
+new. Common causes:
+
+- *The build or type check failed:* nothing was deployed. Usually local changes; undo them
+  or fix them.
+- *The converter workflow failed:* open the run link it printed (the repository's Actions
+  tab). "Push your commits" means the branch on GitHub is not at your commit: push, then run
+  the update again.
+- *The check failed:* the message lists what answered differently. A wrong revision right
+  after a deploy is usually Cloudflare still switching over; run the update again.
+
+Copies made before December 2026 answer `/health` with only `{ ok: true }` and have a
+converter with no `/version`: their first update deploys the app and then the converter,
+whatever changed.
 
 To check a copy from the outside, as a stranger's browser sees it (no sign-in needed):
 
@@ -213,8 +259,9 @@ added, so run the count for a month before you reopen anything that was closed i
 
 ### By hand
 
-`pnpm deploy:copy wrangler.<name>.jsonc` applies migrations, builds and deploys one copy
-from its config file. To write that file yourself, copy `app/wrangler.jsonc`, create the
+`pnpm deploy:copy wrangler.<name>.jsonc` builds, type checks, applies migrations and deploys
+one copy from its config file (`--only build`, `--only migrate` or `--only deploy` for one
+step). It does not touch or check the converter: `pnpm copy:update` does. To write that file yourself, copy `app/wrangler.jsonc`, create the
 database and bucket (`wrangler d1 create`, `wrangler r2 bucket create`), put their names
 and the database id in it, add your address as a `routes` entry with
 `"custom_domain": true`, and leave `workers_dev` and `preview_urls` false (the command

@@ -14,6 +14,7 @@ import { readBoundedText } from "./http";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import { sign, verify } from "./signing";
+import { CONVERTER_PROTOCOL, PROTOCOL_HEADER, protocolProblem } from "./version";
 
 /*
  * The cloud converter (a Worker plus container, in converter/) and its two signed
@@ -158,6 +159,7 @@ export async function startConversion(
           "content-type": "application/json",
           "x-wdd-time": String(time),
           "x-wdd-sig": await sign(key, time, "POST", "/jobs", body),
+          [PROTOCOL_HEADER]: String(CONVERTER_PROTOCOL),
         },
         body,
         signal: AbortSignal.timeout(30_000),
@@ -170,7 +172,10 @@ export async function startConversion(
       });
       return row;
     }
-    await res.body?.cancel();
+    // A converter on another version (src/server/version.ts): refused, or taken by one too old
+    // to say. Taken that way, its claims now answer 409, so it publishes nothing.
+    const problem = protocolProblem(res.status, (await res.text()).slice(0, 4096));
+    if (problem) return fail(problem);
     // It answered and refused: nothing is running.
     if (!res.ok) return fail(converterReplyError(res.status));
   } catch {

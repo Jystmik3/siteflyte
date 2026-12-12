@@ -7,9 +7,11 @@ import { gate } from "./server/gate";
 import { withSecurityHeaders } from "./server/headers";
 import { currentUser, isLocalHost } from "./server/session";
 import { runSweep } from "./server/sweep";
+import { handleHealth } from "./server/version";
 
 // Every request the asset server doesn't answer comes here. What is open without signing in:
-//   /health                       an uptime check; says nothing about the copy
+//   /health                       an uptime check: the build (commit, converter protocol,
+//                                 newest migration); says nothing about sites or people
 //   POST /converter/claim         the flight converter, checked by its signature (CONVERTER_KEY)
 //   /s/<token>, /s/<token>/...    share links, checked by their token on every request
 //   POST /auth/code, /auth/verify asking for a sign-in code and entering it (src/server/authRoutes.ts)
@@ -37,7 +39,7 @@ export default {
 async function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
-  if (pathname === "/health") return Response.json({ ok: true });
+  if (pathname === "/health") return handleHealth(env);
   // Plain http is only for a local development address: the session cookie needs HTTPS.
   if (url.protocol === "http:" && !isLocalHost(url.hostname)) {
     url.protocol = "https:";

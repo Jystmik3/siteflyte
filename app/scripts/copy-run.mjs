@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { converterAddress, repoFromRemote, withRetries } from "./copy-lib.mjs";
+import { parseHealth, parseVersion } from "./update-lib.mjs";
 
 export const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const repoDir = join(appDir, "..");
@@ -46,6 +47,21 @@ export function sh(command, { cwd = appDir, show = false, input, must } = {}) {
 }
 
 export const wrangler = (args, opts) => sh(`pnpm exec wrangler ${args}`, opts);
+
+/**
+ * The revision a deploy from here is: the checked-out commit, with "+changes" when tracked
+ * files differ from it (such a build is not exactly any commit). Sent to the app at deploy
+ * time and answered by its /health.
+ */
+export function gitRevision() {
+  const head = sh("git rev-parse HEAD", { cwd: repoDir });
+  if (!head.ok)
+    stop("This is not a git checkout: `git rev-parse HEAD` failed.");
+  const dirty = sh("git status --porcelain --untracked-files=no", {
+    cwd: repoDir,
+  });
+  return `${head.out.trim()}${dirty.ok && dirty.out.trim() ? "+changes" : ""}`;
+}
 
 /** Stops unless Wrangler is signed in to Cloudflare. */
 export function needCloudflare() {
@@ -161,14 +177,20 @@ export function currentBranch() {
  */
 export async function startConverter(
   gh,
-  { portalUrl, converter, bucket, ref },
+  { portalUrl, converter, bucket, ref, revision },
 ) {
   const since = Date.now() - 15_000;
   await gh.api("/actions/workflows/converter.yml/dispatches", {
     method: "POST",
     body: JSON.stringify({
       ref,
-      inputs: { portal_url: portalUrl, name: converter, bucket },
+      // The workflow stops if GitHub's `ref` is not at this commit (not pushed, or moved on).
+      inputs: {
+        portal_url: portalUrl,
+        name: converter,
+        bucket,
+        ...(revision ? { revision } : {}),
+      },
     }),
   });
   let run = null;
@@ -244,12 +266,67 @@ export function buildViewer({ fresh = false } = {}) {
     });
 }
 
-/** Applies migrations, builds and deploys one copy (scripts/deploy-copy.mjs). */
-export function deployApp(config) {
-  sh(`node scripts/deploy-copy.mjs ${config}`, {
-    show: true,
-    must: "The app was not deployed.",
-  });
+/**
+ * One stage of deploying one copy (scripts/deploy-copy.mjs): "build" (build and type check),
+ * "migrate" (apply database migrations) or "deploy". Without a stage, all three in that order.
+ * Stops the command on a failure with `must` (a message; null to return false instead).
+ */
+export function deployApp(
+  config,
+  stage,
+  { must = "The app was not deployed." } = {},
+) {
+  return sh(
+    `node scripts/deploy-copy.mjs ${config}${stage ? ` --only ${stage}` : ""}`,
+    {
+      show: true,
+      must,
+    },
+  ).ok;
+}
+
+/**
+ * The copy's /health (update-lib.mjs parseHealth), asked up to `tries` times 10 s apart
+ * until `until` holds for it (default: it answers ok). Returns the last answer.
+ */
+export async function readHealth(domain, tries = 1, until = (h) => h.ok) {
+  let last = { ok: false, problem: "no answer" };
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(10_000);
+    try {
+      const res = await fetch(`https://${domain}/health`, {
+        redirect: "manual",
+        headers: { "cache-control": "no-cache" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      last = parseHealth(res.status, await res.text());
+      if (until(last)) return last;
+    } catch (e) {
+      last = {
+        ok: false,
+        problem: `no answer (${e?.cause?.message ?? e?.message ?? e})`,
+      };
+    }
+  }
+  return last;
+}
+
+/** The converter's GET /version { revision, protocol }, or null (older converter, or no answer). */
+export async function readConverterVersion(converterUrl, tries = 1) {
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(10_000);
+    try {
+      const res = await fetch(new URL("/version", converterUrl), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      });
+      const v = parseVersion(res.status, await res.text());
+      if (v) return v;
+    } catch {
+      /* not answering */
+    }
+  }
+  return null;
 }
 
 /** True once https://<domain>/health answers; a new address can take a few minutes. */

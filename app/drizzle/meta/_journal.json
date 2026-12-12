@@ -113,6 +113,13 @@
       "when": 1797093300651,
       "tag": "0015_job_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797093991893,
+      "tag": "0016_site_events",
+      "breakpoints": true
     }
   ]
 }

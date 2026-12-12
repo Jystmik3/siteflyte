@@ -1,6 +1,19 @@
 // The site count for billing (scripts/copy-sites.mjs): the month's edges and who counts.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { copyReport, countSites, currentMonth, dbInstant, monthRange, rowsFromWrangler } from "../../scripts/sites-lib.mjs";
+import {
+  compareSnapshots,
+  copyReport,
+  countSites,
+  currentMonth,
+  dbInstant,
+  keepSnapshot,
+  monthRange,
+  rowsFromWrangler,
+  snapshotOf,
+} from "../../scripts/sites-lib.mjs";
 
 describe("monthRange", () => {
   it("runs from midnight on the 1st to midnight on the next 1st, Mountain time", () => {
@@ -69,6 +82,144 @@ describe("countSites", () => {
 
   it("counts a site whose dates cannot be read rather than dropping it", () => {
     expect(codes(countSites([{ code: "ODD1", name: "x", created_at: "garbage", closed_at: null }], dec).active)).toEqual(["ODD1"]);
+  });
+});
+
+describe("countSites from the history of closing and reopening", () => {
+  // Added in January; closed Sep 5; reopened Dec 3; closed again Dec 20.
+  const site: { code: string; name: string; created_at: string; closed_at: string | null } = { code: "DEMO", name: "Demo", created_at: "2026-01-10 12:00:00", closed_at: "2026-12-20 18:00:00" };
+  const history = [
+    { site_code: "DEMO", kind: "created", at: "2026-01-10 12:00:00" },
+    { site_code: "DEMO", kind: "closed", at: "2026-09-05 18:00:00" },
+    { site_code: "DEMO", kind: "reopened", at: "2026-12-03 18:00:00" },
+    { site_code: "DEMO", kind: "closed", at: "2026-12-20 18:00:00" },
+  ];
+  const billed = (month: string, events: typeof history | null = history, row = site) =>
+    countSites([row], monthRange(month), events).active.length === 1;
+
+  it("bills September and December, not October or November", () => {
+    expect(billed("2026-08")).toBe(true);
+    expect(billed("2026-09")).toBe(true);
+    expect(billed("2026-10")).toBe(false);
+    expect(billed("2026-11")).toBe(false);
+    expect(billed("2026-12")).toBe(true);
+    expect(billed("2027-01")).toBe(false);
+    expect(countSites([site], monthRange("2025-12"), history).later).toHaveLength(1);
+  });
+
+  it("gives the same answer for a past month while the site is open again", () => {
+    // As the database stood on Dec 10: reopened, so closed_at is empty.
+    const open = { ...site, closed_at: null };
+    const sofar = history.slice(0, 3);
+    expect(billed("2026-10", sofar, open)).toBe(false);
+    expect(billed("2026-11", sofar, open)).toBe(false);
+    expect(billed("2026-09", sofar, open)).toBe(true);
+    // Without the history (a copy on older code) the closure is forgotten: the old behavior.
+    expect(billed("2026-10", null, open)).toBe(true);
+  });
+
+  it("says in the report when a closed site was opened again", () => {
+    const sep = monthRange("2026-09");
+    expect(copyReport("acme", countSites([site], sep, history), { price: 25, end: sep.end })[1]).toBe(
+      "    active  DEMO  Demo  (added 2026-01-10, closed 2026-09-05: reopened 2026-12-03)",
+    );
+    const oct = monthRange("2026-10");
+    expect(copyReport("acme", countSites([site], oct, history), { price: 25, end: oct.end })).toEqual([
+      "acme: 0 active sites = $0.00",
+      "    closed  DEMO  Demo  (closed 2026-09-05, not counted; reopened 2026-12-03)",
+    ]);
+    const dec = monthRange("2026-12");
+    expect(copyReport("acme", countSites([site], dec, history), { price: 25, end: dec.end })[1]).toBe(
+      "    active  DEMO  Demo  (added 2026-01-10, closed 2026-12-20: last month it counts)",
+    );
+  });
+
+  it("keeps the month edges of the simple rule", () => {
+    const dec = monthRange("2026-12");
+    const one = (closed: string) =>
+      countSites([{ code: "EDGE", name: "", created_at: "2026-10-01 12:00:00", closed_at: closed }], dec, [
+        { site_code: "EDGE", kind: "created", at: "2026-10-01 12:00:00" },
+        { site_code: "EDGE", kind: "closed", at: closed },
+      ]);
+    expect(one("2026-12-01 06:30:00").closed).toHaveLength(1); // Nov 30, 11:30 PM Mountain
+    expect(one("2026-12-01 07:30:00").active).toHaveLength(1); // Dec 1, 12:30 AM Mountain
+  });
+
+  it("counts a site that has no history rows from its created_at, and ignores a repeated event", () => {
+    const dec = monthRange("2026-12");
+    const row = { code: "HAND", name: "", created_at: "2026-10-01 12:00:00", closed_at: null };
+    expect(countSites([row], dec, []).active).toHaveLength(1);
+    expect(countSites([{ ...row, created_at: "2027-02-01 12:00:00" }], dec, []).later).toHaveLength(1);
+    const twice = [
+      { site_code: "HAND", kind: "closed", at: "2026-10-05 12:00:00" },
+      { site_code: "HAND", kind: "closed", at: "2026-10-05 12:00:00" },
+      { site_code: "HAND", kind: "reopened", at: "2026-12-10 12:00:00" },
+    ];
+    expect(countSites([row], monthRange("2026-11"), twice).closed).toHaveLength(1);
+    expect(countSites([row], dec, twice).active).toHaveLength(1);
+  });
+});
+
+describe("snapshots of a month's count", () => {
+  const nov = monthRange("2026-11");
+  const rows = [
+    { code: "AAAA", name: "First", created_at: "2026-10-01 12:00:00", closed_at: null },
+    { code: "BBBB", name: "Second", created_at: "2026-10-01 12:00:00", closed_at: null },
+  ];
+  const events = [
+    { site_code: "AAAA", kind: "created", at: "2026-10-01 12:00:00" },
+    { site_code: "BBBB", kind: "created", at: "2026-10-01 12:00:00" },
+    { site_code: "BBBB", kind: "closed", at: "2026-10-20 12:00:00" },
+  ];
+  const snap = (ev: typeof events | null, price = 25) =>
+    snapshotOf("acme", countSites(rows, nov, ev), { month: "2026-11", price, takenAt: new Date("2026-12-01T15:00:00Z"), history: Boolean(ev) });
+
+  it("holds the month, the sites and the amount", () => {
+    expect(snap(events)).toMatchObject({
+      copy: "acme",
+      month: "2026-11",
+      timeZone: "America/Denver",
+      price: 25,
+      takenAt: "2026-12-01T15:00:00.000Z",
+      fromHistory: true,
+      activeSites: 1,
+      amount: 25,
+      active: [{ code: "AAAA", name: "First", added: "2026-10-01T12:00:00.000Z", closed: null }],
+      closed: [{ code: "BBBB", closed: "2026-10-20T12:00:00.000Z" }],
+      later: [],
+    });
+  });
+
+  it("is written once; a second run compares and never replaces it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "siteflyte-snap-"));
+    try {
+      const out = join(dir, "billing"); // made if it is not there
+      const first = keepSnapshot(out, snap(events));
+      expect(first.written).toBe(true);
+      expect(first.file).toBe(join(out, "sites-acme-2026-11.json"));
+      const onFile = readFileSync(first.file, "utf8");
+      expect(JSON.parse(onFile).activeSites).toBe(1);
+
+      const again = keepSnapshot(out, snap(events));
+      expect(again).toMatchObject({ written: false, same: true, lines: [] });
+
+      // The count now differs (here: the history is gone, so BBBB counts again).
+      const changed = keepSnapshot(out, snap(null));
+      expect(changed).toMatchObject({ written: false, same: false, lines: ["BBBB is counted now and was not in the snapshot"] });
+      expect(readFileSync(first.file, "utf8")).toBe(onFile);
+
+      writeFileSync(first.file, "not json");
+      expect(keepSnapshot(out, snap(events))).toMatchObject({ written: false, same: false });
+      expect(readFileSync(first.file, "utf8")).toBe("not json");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("names every difference", () => {
+    const { same, lines } = compareSnapshots(snap(null, 30), snap(events));
+    expect(same).toBe(false);
+    expect(lines).toEqual(["BBBB was in the snapshot and is not counted now", "the price was $30.00 and is $25.00 now"]);
   });
 });
 

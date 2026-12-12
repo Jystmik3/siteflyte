@@ -4,11 +4,11 @@ import { env } from "cloudflare:workers";
 import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { shareLinks, sites } from "@/db/schema";
+import { shareLinks, siteEvents, sites } from "@/db/schema";
 import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights } from "@/server/data";
 import type { AppUser } from "@/server/session";
-import { setSiteClosed } from "@/server/siteClosed";
+import { dbTime, setSiteClosed } from "@/server/siteClosed";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
 import { canResetCrs, resetSiteCrs } from "@/server/siteCrs";
 import { siteLocation } from "@/server/siteLocation";
@@ -77,12 +77,19 @@ export const createSite = createServerFn({ method: "POST" })
       where: eq(sites.code, code),
     });
     if (existing) throw new Error(`${code} already exists.`);
-    await db.insert(sites).values({
-      code,
-      name: data.name,
-      client: data.client || null,
-      createdBy: user.email,
-    });
+    // The site and its "created" event go in together: the count of sites for a month is
+    // worked out from site_events (scripts/sites-lib.mjs).
+    const at = dbTime(new Date());
+    await db.batch([
+      db.insert(sites).values({
+        code,
+        name: data.name,
+        client: data.client || null,
+        createdBy: user.email,
+        createdAt: at,
+      }),
+      db.insert(siteEvents).values({ siteCode: code, kind: "created", at, by: user.email }),
+    ]);
     return { code };
   });
 
@@ -149,8 +156,8 @@ export const getSite = createServerFn()
 export const closeSite = createServerFn({ method: "POST" })
   .middleware([ensureOwnerMiddleware])
   .validator(codeInput.extend({ closed: z.boolean() }))
-  .handler(async ({ data }) => {
-    return { closedAt: await setSiteClosed(env.DB, data.code, data.closed) };
+  .handler(async ({ data, context: { user } }) => {
+    return { closedAt: await setSiteClosed(env.DB, data.code, data.closed, new Date(), user.email) };
   });
 
 /**

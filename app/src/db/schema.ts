@@ -61,6 +61,24 @@ export const sites = sqliteTable("sites", {
   closedAt: text("closed_at"),
 });
 
+// Every time a site was added, closed or reopened, in order. `sites.closed_at` is only the
+// site's state now; the count of sites for a past month (scripts/copy-sites.mjs) is worked out
+// from these rows, so reopening a site never changes what an earlier month counted. Each row is
+// written in the same batch as the change it records (src/server/siteClosed.ts).
+// `at` is UTC in the database's own form ("2026-12-10 23:05:00"); `by` is who did it ("" when
+// that is not known: rows filled in for sites that existed before this table).
+export const siteEvents = sqliteTable(
+  "site_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    siteCode: text("site_code").notNull(),
+    kind: text("kind", { enum: ["created", "closed", "reopened"] }).notNull(),
+    at: text("at").notNull(),
+    by: text("by").notNull().default(""),
+  },
+  (t) => [index("site_events_site_code").on(t.siteCode, t.at)],
+);
+
 // No longer read (kept so no data is lost): named client access. Clients use share links.
 export const siteMembers = sqliteTable(
   "site_members",

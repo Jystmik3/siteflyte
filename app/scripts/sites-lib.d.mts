@@ -1,9 +1,36 @@
 export type SiteRow = { code: string; name?: string | null; created_at?: string | null; closed_at?: string | null };
-export type CountedSite = { code: string; name: string; created: Date | null; closedAt: Date | null };
+export type SiteEventRow = { site_code: string; kind: string; at: string };
+export type CountedSite = { code: string; name: string; created: Date | null; closedAt: Date | null; reopenedAt?: Date | null };
 export type Counted = { active: CountedSite[]; closed: CountedSite[]; later: CountedSite[] };
+export type SnapshotSite = { code: string; name: string; added: string | null; closed: string | null };
+export type Snapshot = {
+  copy: string;
+  month: string;
+  timeZone: string;
+  price: number;
+  takenAt: string;
+  fromHistory: boolean;
+  activeSites: number;
+  amount: number;
+  active: SnapshotSite[];
+  closed: SnapshotSite[];
+  later: SnapshotSite[];
+};
 export function monthRange(month: unknown, timeZone?: string): { month: string; start: Date; end: Date };
 export function currentMonth(now?: Date, timeZone?: string): string;
 export function dbInstant(text: unknown): Date | null;
-export function countSites(rows: SiteRow[], range: { start: Date; end: Date }): Counted;
+export function openSpans(row: SiteRow, events?: { kind: string; at: string }[] | null): { created: Date | null; spans: [Date, Date | null][] };
+export function countSites(rows: SiteRow[], range: { start: Date; end: Date }, events?: SiteEventRow[] | null): Counted;
+export function snapshotOf(
+  name: string,
+  counted: Counted,
+  options: { month: string; timeZone?: string; price: number; takenAt?: Date; history?: boolean },
+): Snapshot;
+export function snapshotFile(name: string, month: string): string;
+export function compareSnapshots(before: Partial<Snapshot> | null | undefined, now: Snapshot): { same: boolean; lines: string[] };
+export function keepSnapshot(
+  dir: string,
+  snap: Snapshot,
+): { file: string; written: true } | { file: string; written: false; before: Partial<Snapshot> | null; same: boolean; lines: string[] };
 export function rowsFromWrangler(text: string): Record<string, unknown>[];
 export function copyReport(name: string, counted: Counted, options: { price: number; timeZone?: string; note?: string; end?: Date | null }): string[];

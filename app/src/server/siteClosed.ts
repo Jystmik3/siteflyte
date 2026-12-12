@@ -3,8 +3,9 @@
 // can be added, changed or deleted until the owner reopens it. Markups still work.
 //
 // `sites.closed_at` holds when it was closed (UTC, "2026-12-10 23:05:00", the same form as
-// created_at) and is null while the site is open. Whoever runs a copy for someone else counts
-// open sites from it (scripts/copy-sites.mjs).
+// created_at) and is null while the site is open. That is the site's state now. Every close
+// and reopen is also kept in site_events, and whoever runs a copy for someone else counts a
+// month's sites from that history (scripts/copy-sites.mjs).
 //
 // A site can't be closed while a flight for it is uploading or converting: the owner waits for
 // it or cancels it first. Should a conversion slip past that, the converter's claim is refused
@@ -46,12 +47,17 @@ const BUSY = `SELECT dir, state FROM flight_jobs WHERE site_code = ? AND state I
  * Closes or reopens a site and returns its new closed time (null = open). Closing a site that
  * is already closed keeps the first time. Throws if there is no such site, and when closing a
  * site that has a flight uploading or converting.
+ *
+ * Each change also adds a row to site_events, in the same batch and under the same condition,
+ * so the history can never disagree with closed_at. The count of sites for a month is worked
+ * out from that history (scripts/sites-lib.mjs), not from closed_at.
  */
 export async function setSiteClosed(
   db: D1Database,
   code: string,
   closed: boolean,
   now: Date = new Date(),
+  by = "",
 ): Promise<string | null> {
   const key = code.toUpperCase();
   const site = await db
@@ -60,25 +66,39 @@ export async function setSiteClosed(
     .first<{ closed_at: string | null }>();
   if (!site) throw new Error("That site no longer exists.");
   if (closed && site.closed_at) return site.closed_at;
-  const value = closed ? dbTime(now) : null;
+  const at = dbTime(now);
   if (!closed) {
-    await db.prepare(`UPDATE sites SET closed_at = ? WHERE code = ?`).bind(value, key).run();
-    return value;
+    if (!site.closed_at) return null;
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO site_events (site_code, kind, at, by)
+             SELECT code, 'reopened', ?, ? FROM sites WHERE code = ? AND closed_at IS NOT NULL`,
+        )
+        .bind(at, by, key),
+      db.prepare(`UPDATE sites SET closed_at = NULL WHERE code = ?`).bind(key),
+    ]);
+    return null;
   }
   const busy = async () =>
     (await db.prepare(BUSY).bind(key).all<{ dir: string; state: string }>()).results;
   const jobs = await busy();
   if (jobs.length) throw new Error(busyMessage(jobs));
-  // Checked again in the UPDATE itself, so an upload that starts right now can't slip in.
-  const done = await db
-    .prepare(
-      `UPDATE sites SET closed_at = ? WHERE code = ? AND NOT EXISTS
-         (SELECT 1 FROM flight_jobs WHERE site_code = ? AND state IN ('uploading', 'converting')) RETURNING code`,
-    )
-    .bind(value, key, key)
-    .first();
-  if (!done) throw new Error(busyMessage(await busy()));
-  return value;
+  // Checked again in the statements themselves, so an upload that starts right now can't slip
+  // in, and a second close at the same moment adds no second event.
+  const open = `code = ? AND closed_at IS NULL AND NOT EXISTS
+         (SELECT 1 FROM flight_jobs WHERE site_code = ? AND state IN ('uploading', 'converting'))`;
+  const [, updated] = await db.batch<{ closed_at: string }>([
+    db
+      .prepare(`INSERT INTO site_events (site_code, kind, at, by) SELECT code, 'closed', ?, ? FROM sites WHERE ${open}`)
+      .bind(at, by, key, key),
+    db.prepare(`UPDATE sites SET closed_at = ? WHERE ${open} RETURNING closed_at`).bind(at, key, key),
+  ]);
+  if (updated.results.length) return at;
+  const still = await busy();
+  if (still.length) throw new Error(busyMessage(still));
+  // Someone else closed it in the same moment: theirs is the time.
+  return (await closedAtOf(db, key)) ?? at;
 }
 
 /** The parts of a site's data that are frozen while it is closed. */

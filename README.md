@@ -248,14 +248,25 @@ If you host copies for other people and bill by the site, this counts them:
 cd app
 pnpm copy:sites acme                   # this month
 pnpm copy:sites --all --month 2026-12  # every copy, one month
+pnpm copy:sites --all --month 2026-11 --snapshot --out ../../billing   # and keep the result on file
 ```
 
 A site is active in a month if it existed and was open at any moment of that month, so a
 site closed during the month still counts for it and stops counting the month after.
 `--tz` sets the time zone the months begin and end in (default `America/Denver`), and
 `--price` the dollars per site (default 25). The command only reads the databases.
-Reopening a site forgets that it was closed: it then counts for every month since it was
-added, so run the count for a month before you reopen anything that was closed in it.
+
+Every time a site is added, closed or reopened is kept, and a month is counted from that
+history. So the count for a past month is the same whenever you run it: a site closed in
+September and reopened in December is not counted for October or November, and you can
+reopen a site without running anything first. (A copy that has not been updated since
+12 December 2026 has no history yet. It is counted the old way, from the latest closing
+alone, and the command says so; update the copy.)
+
+`--snapshot --out <folder>` also writes each copy's result for the month to
+`<folder>/sites-<name>-<month>.json`: the record of what you billed. A snapshot that is
+already there is never replaced. Run it again for the same month and the command prints
+the count on file and the count now, and says whether they differ.
 
 ### By hand
 

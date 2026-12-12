@@ -167,6 +167,19 @@ first (on a fork: "Sync fork" on GitHub). Migrations only ever add to the databa
 converter is rebuilt by itself when the update brought changes to `converter/` (or add
 `--converter`); it keeps its key.
 
+To check a copy from the outside, as a stranger's browser sees it (no sign-in needed):
+
+```sh
+cd app
+node scripts/smoke.mjs https://portal.example.com
+```
+
+It checks that `/health` answers, that the home page sends a signed-out visitor to the
+sign-in page, that pages carry the security headers, that a made-up share link answers 404
+and is kept out of search engines and caches, and that a flight file is refused without a
+session. It only reads, and exits non-zero with a list of what failed. Run it on a staging
+copy after an update, before updating the copies your clients use.
+
 Once a day the app cleans up after itself (flights deleted more than 30 days ago, abandoned
 uploads, files nothing uses any more). A Cron Trigger starts that, and it is set in each
 copy's own config file, which an update does not change. Add this block once to every
@@ -505,6 +518,13 @@ cd converter/container/tests && python -m unittest test_packs test_publish test_
 
 The other container tests need GDAL and PDAL and run inside the converter's Docker image;
 the `converter` workflow runs them on GitHub.
+
+On GitHub, the `checks` workflow (`.github/workflows/checks.yml`) runs the same checks on
+every push and pull request: `app` (tests and type check), `viewer` (tests, build and the
+bundle budgets), `converter-worker` and `converter-python`. A newer push cancels the run it
+replaces. To keep a broken change out of `main`, the repository owner turns these four on as
+required status checks in the `main` ruleset (Settings, Rules, Rulesets); that is a GitHub
+setting and nothing in the repository can switch it on.
 
 ## Getting help
 

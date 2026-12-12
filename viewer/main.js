@@ -31,6 +31,7 @@ import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js'
 import { setupPanoramas, closePanorama } from './panoramas.js';
 import { setupOverlays } from './overlays.js';
 import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
+import { threeDLink } from './threed.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -970,6 +971,10 @@ function applyView(v) {
   history.replaceState(null, '', viewHash(v));
   $('flight').textContent = v.compare ? `${v.a.date}  ⇄  ${v.b.date}` : flight.date;
   $('to-3d').href = `./3d.html${location.search}${viewHash(v)}`;
+  // A date whose 3D is still converting (or failed) says so on the link.
+  const link3d = threeDLink(v.compare ? null : flight);
+  $('to-3d').textContent = link3d.text;
+  $('to-3d').title = link3d.title;
   ortho.setSource(makeOrthoSource(flight)); watchTiles(ortho.getSource());
   dsm.setSource(makeDsmSource(flight));
   dsm.updateStyleVariables({ k: dsmFtOf(flight) });

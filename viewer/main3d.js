@@ -13,6 +13,7 @@ import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js'
 import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
 import { setupMeasure3d } from './measure3d.js';
+import { threeDNote } from './threed.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (m) => { $('status').textContent = m; };
@@ -150,7 +151,7 @@ else markLayer('lyr-mesh', 'mesh');
 let framed = false;
 Promise.allSettled(sets.map((s) => s.ready)).then((res) => {
   const lines = res.map((r, i) => (r.status === 'rejected' ? `${label(sets[i])}: failed (${r.reason?.message})` :
-    sets[i].cloud ? `${label(sets[i])}: point cloud ready` : `${label(sets[i])}: no point cloud`));
+    sets[i].cloud ? `${label(sets[i])}: point cloud ready` : `${label(sets[i])}: ${threeDNote(sets[i].f) ?? 'no point cloud'}`));
   status(`${lines.join('\n')}\n${Math.round(performance.now() - t0)} ms`);
   res.forEach((r) => r.status === 'rejected' && console.error(r.reason));
 });
@@ -172,7 +173,8 @@ for (const s of sets) {
     $('info').textContent = `Box ${(size.x * siteDef.hToFt).toFixed(0)} × ${(size.y * siteDef.hToFt).toFixed(0)} × ${(size.z * siteDef.vToFt).toFixed(1)} ft`;
   }).catch(() => {});
 }
-if (!sets.some((s) => s.cloud)) status('No 3D data for this date yet.');
+// A date whose 3D is still converting, or failed, says so rather than looking broken.
+if (!sets.some((s) => s.cloud)) status((!view.compare && threeDNote(view.flight)) || 'No 3D data for this date yet.');
 
 const each = (fn) => sets.forEach((s) => fn(s));
 $('lyr-pc').onchange = (e) => each((s) => { if (s.cloud) { s.cloud.visible = e.target.checked; instance.notifyChange(s.cloud); } });

@@ -701,6 +701,7 @@ function closeDetails() {
   flushDetails();
   flushStyle();
   closeProfile();
+  stopVolume();
   selected = null;
   syncModify();
   showPanel(false);
@@ -840,8 +841,11 @@ $('d-delete').onclick = async () => {
   pendingStyle = null;
   await removeMarkup(f);
 };
+// Escape, closing the details panel or a new run stops a running volume; it shows no error.
+function stopVolume() { if (runner.cancelVolume()) $('result').textContent = 'Volume canceled.'; }
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || $('pano').open) return; // the native dialog handles its own Escape
+  stopVolume();
   if (plans.editing()) { plans.escape(); return; }
   if (!$('vid').hidden) { panos.closeVideo(); return; }
   if (!$('details').hidden && !draw) closeDetails();

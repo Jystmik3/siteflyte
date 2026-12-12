@@ -9,13 +9,13 @@ import { fmt } from './measure.js';
  * corners: [[x, y, ...], ...] in the site CRS. dsms: [{ dsm, label }] (one, or two in compare).
  * Returns { d: ft along the line (horizontal), x, y (site units), z: [[ft per sample] per DSM], cornerD }.
  */
-export async function computeProfile(dsms, corners, crs, { maxSamplesPerSegment = 3000 } = {}) {
+export async function computeProfile(dsms, corners, crs, { maxSamplesPerSegment = 3000, signal } = {}) {
   const d = [], x = [], y = [], z = dsms.map(() => []), cornerD = [0];
   let offset = 0;
   for (let i = 0; i < corners.length - 1; i++) {
     const a = corners[i], b = corners[i + 1];
-    const first = await profileAlong(dsms[0].dsm, a, b, { maxSamples: maxSamplesPerSegment });
-    const rest = await Promise.all(dsms.slice(1).map((s) => profileAlong(s.dsm, a, b, { samples: first.length - 1 })));
+    const first = await profileAlong(dsms[0].dsm, a, b, { maxSamples: maxSamplesPerSegment, signal });
+    const rest = await Promise.all(dsms.slice(1).map((s) => profileAlong(s.dsm, a, b, { samples: first.length - 1, signal })));
     first.forEach((s, j) => {
       if (j === 0 && i > 0) return; // the corner is the last sample of the previous segment
       d.push(offset + s.d * crs.hToFt);

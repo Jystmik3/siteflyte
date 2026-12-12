@@ -54,3 +54,39 @@ test('a failed run says so', async () => {
   await runner.volume({ ring: [[100, 100], [101, 100], [101, 101]], base: 'custom', custom: 0, flights: [{ dir: 'a', date: 'A' }] }, (t) => { last = t; });
   assert.match(last, /^Volume failed: The polygon is outside the DSM\.$/);
 });
+
+test('DSM handles: at most 3, least recently used released, block caches within the total', async () => {
+  const { dsmCache, MAX_DSM_HANDLES, DSM_CACHE_BLOCKS, DSM_CACHE_BYTES } = await import('./measurerun.js');
+  const { DSM_BLOCK_BYTES } = await import('./volume.js');
+  assert.equal(MAX_DSM_HANDLES, 3);
+  assert.ok(DSM_CACHE_BLOCKS * DSM_BLOCK_BYTES * MAX_DSM_HANDLES <= DSM_CACHE_BYTES);
+  const released = [];
+  const opened = [];
+  const c = dsmCache({ open: async (url) => { opened.push(url); return { url }; }, release: (h) => released.push(h.url) });
+  await c.get('a'); await c.get('b'); await c.get('c');
+  await c.get('a'); // a is now the most recent
+  await c.get('d'); // pushes out b
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(released, ['b']);
+  assert.equal(c.size, 3);
+  assert.ok(c.has('a') && c.has('c') && c.has('d'));
+  await c.get('b'); // opened again
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(released, ['b', 'c']);
+  assert.deepEqual(opened, ['a', 'b', 'c', 'd', 'b']);
+});
+
+test('a canceled volume shows no error; a new run cancels the old', async () => {
+  const runner = createMeasureRunner({ crs, flightFile, origin: '', open: async () => fakeDsm(10, 5) });
+  const shown = [];
+  const opts = { ring: square, base: 'custom', custom: 8, flights: [{ dir: 'a', date: 'A' }] };
+  const run = runner.volume(opts, (t) => shown.push(t));
+  assert.equal(runner.cancelVolume(), true);
+  assert.equal(await run, null);
+  assert.ok(!shown.some((t) => /failed/i.test(t)), shown.join(' | '));
+  assert.equal(runner.cancelVolume(), false); // nothing running
+  const first = runner.volume(opts, () => {});
+  const second = runner.volume(opts, (t) => shown.push(t));
+  assert.equal(await first, null);
+  assert.ok(await second);
+});

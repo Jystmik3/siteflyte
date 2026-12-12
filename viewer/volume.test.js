@@ -108,3 +108,92 @@ test('profileAlong: outside the DSM gives NaN, not an error', async () => {
   const p = await profileAlong(slopeDsm(), [100, 100], [110, 100]);
   assert.ok(p.every((s) => Number.isNaN(s.z)));
 });
+
+// A varied fake DSM: deterministic heights with some NoData, `delay` ms per read; counts reads.
+function variedDsm({ w = 60, h = 60, res = 1, ox = 0, oy = 60, seed = 1, delay = 0 } = {}) {
+  let a = seed;
+  const rnd = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+  const data = new Float32Array(w * h).map((_, i) => (rnd() < 0.03 ? NaN : 100 + 10 * rnd() + (i % w) * 0.05));
+  const dsm = { levels: [], ox, oy, zScale: 1, xyScale: 1, nodata: NaN, reads: 0 };
+  const img = { readRasters: async ({ window: [c0, r0, c1, r1], signal }) => {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    signal?.throwIfAborted();
+    dsm.reads++;
+    const out = new Float32Array((c1 - c0) * (r1 - r0));
+    for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) out[(r - r0) * (c1 - c0) + (c - c0)] = data[r * w + c];
+    return [out];
+  } };
+  dsm.levels.push({ index: 0, img, rx: res, ry: res, width: w, height: h });
+  return dsm;
+}
+const poly = [[3.3, 4.1], [40.7, 6.2], [55.1, 30.3], [30.2, 52.8], [8.9, 41.4], [20.5, 25.5]];
+const noMs = ({ ms, ...r }) => r;
+
+test('row strips: a many-strip run gives the same numbers as one window', async () => {
+  for (const base of ['triangulated', 'plane', 'lowest', 'custom']) {
+    const one = await computeVolume(variedDsm(), poly, { base, custom: 104, stripPixels: Infinity });
+    const many = await computeVolume(variedDsm(), poly, { base, custom: 104, stripPixels: 100 });
+    assert.deepEqual(noMs(many), noMs(one), base);
+  }
+  const B = () => variedDsm({ w: 130, h: 130, res: 0.5, ox: -1.3, oy: 61.2, seed: 9 });
+  const one = await computeChange(variedDsm(), B(), poly, { stripPixels: Infinity });
+  const many = await computeChange(variedDsm(), B(), poly, { stripPixels: 100 });
+  assert.deepEqual(noMs(many), noMs(one));
+});
+
+test('compare reads each date once and matches two volumes and a change', async () => {
+  const { computeCompare } = await import('./volume.js');
+  const A = variedDsm(), B = variedDsm({ ox: 0.4, oy: 60.3, seed: 5 });
+  const opts = { maxPixels: 16e6, stripPixels: 300 };
+  const A1 = variedDsm(), B1 = variedDsm({ ox: 0.4, oy: 60.3, seed: 5 });
+  const ra = await computeVolume(A1, poly, opts);
+  const rb = await computeVolume(B1, poly, opts);
+  const ch = await computeChange(variedDsm(), variedDsm({ ox: 0.4, oy: 60.3, seed: 5 }), poly, opts);
+  const c = await computeCompare(A, B, poly, opts);
+  assert.deepEqual(noMs(c.ra), noMs(ra));
+  assert.deepEqual(noMs(c.rb), noMs(rb));
+  assert.deepEqual(noMs(c.ch), noMs(ch));
+  // Each date's strips are read once: as many reads as that date's volume alone (not volume + change).
+  assert.ok(A1.reads > 1);
+  assert.equal(A.reads, A1.reads);
+  assert.equal(B.reads, B1.reads);
+});
+
+test('pixel ceiling: full resolution on a too-large area uses the finest level under it and says so', async () => {
+  const { pickLevel, MAX_READ_PIXELS } = await import('./volume.js');
+  const flat = (rx, w) => ({ index: 0, rx, ry: rx, width: w, height: w, img: { readRasters: async ({ window: [c0, r0, c1, r1] }) => [new Float32Array((c1 - c0) * (r1 - r0)).fill(10)] } });
+  // 10 × 10 ft polygon: 1e8 px at 0.001 ft (over the ceiling), 1.6e7 at 0.0025, 100 at 1 ft.
+  const dsm = { levels: [flat(0.001, 20000), { ...flat(0.0025, 8000), index: 1 }, { ...flat(1, 20), index: 2 }], ox: 0, oy: 20, zScale: 1, xyScale: 1, nodata: NaN };
+  const bb = { minx: 2, miny: 2, maxx: 12, maxy: 12 };
+  assert.equal(MAX_READ_PIXELS, 64e6);
+  assert.deepEqual(pickLevel(dsm, bb, Infinity), { L: dsm.levels[1], capped: true });
+  assert.deepEqual(pickLevel(dsm, bb, 16e6), { L: dsm.levels[1], capped: false }); // quick budget: as before, no note
+  assert.deepEqual(pickLevel(dsm, bb, 4e6), { L: dsm.levels[2], capped: false });
+  const small = { ...dsm, levels: [{ ...flat(1, 20), index: 0 }] };
+  assert.equal(pickLevel(small, bb, Infinity).capped, false); // native level fits: full resolution
+  const big = { ...dsm, levels: [dsm.levels[0], dsm.levels[2]] };
+  const r = await computeVolume(big, square(2, 12), { base: 'custom', custom: 8, maxPixels: Infinity });
+  assert.equal(r.levelIndex, 2);
+  assert.equal(r.capped, true);
+  assert.match(volumeText(r, { date: 'A' }), /Computed at 1\.00 ft pixels: the area is too large for full resolution in the browser\./);
+});
+
+test('abort: a canceled run stops between strips with an AbortError', async () => {
+  const ctl = new AbortController();
+  let calls = 0;
+  const run = computeVolume(variedDsm({ delay: 1 }), poly, { base: 'custom', custom: 104, stripPixels: 100, signal: ctl.signal, onProgress: () => { if (++calls === 2) ctl.abort(); } });
+  await assert.rejects(run, { name: 'AbortError' });
+  assert.equal(calls, 2);
+  const pre = new AbortController(); pre.abort();
+  await assert.rejects(computeChange(variedDsm(), variedDsm(), poly, { signal: pre.signal }), { name: 'AbortError' });
+  const { profileAlong } = await import('./volume.js');
+  await assert.rejects(profileAlong(slopeDsm(), [0.25, 1], [19.25, 19], { signal: pre.signal }), { name: 'AbortError' });
+});
+
+test('progress reaches 100% in order', async () => {
+  const seen = [];
+  await computeVolume(variedDsm(), poly, { base: 'custom', custom: 104, stripPixels: 300, onProgress: (f) => seen.push(f) });
+  assert.ok(seen.length > 1);
+  assert.deepEqual([...seen].sort((x, y) => x - y), seen);
+  assert.equal(seen.at(-1), 1);
+});

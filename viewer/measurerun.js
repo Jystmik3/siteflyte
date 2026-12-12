@@ -1,43 +1,83 @@
 // Measurement runs shared by the 2D map and the 3D view: the open DSMs, volume and compare runs
-// (options, the newest-run-wins counter, result and error text), elevation profile reads, and how a
-// Volume markup is labeled. Rendering and DOM wiring stay in each page. No DOM here.
-import { openDsm, computeVolume, computeChange } from './volume.js';
+// (options, the newest-run-wins counter, cancellation, progress, result and error text), elevation
+// profile reads, and how a Volume markup is labeled. Rendering and DOM wiring stay in each page. No DOM here.
+import { openDsm, releaseDsm, computeVolume, computeCompare, DSM_BLOCK_BYTES } from './volume.js';
 import { fmt, volumeText, compareVolumeText } from './measure.js';
 import { computeProfile } from './profile.js';
 
 // The quick (not "full resolution") pixel budget: about full resolution for stockpile-sized areas.
+// "Full resolution" asks for everything; volume.js holds it to MAX_READ_PIXELS and says so.
 export const QUICK_MAX_PIXELS = 16e6;
+
+// Open DSM handles: at most MAX_DSM_HANDLES (the least recently used is closed and its cached file
+// blocks dropped), and DSM_CACHE_BYTES of cached blocks across all of them (64 MB each).
+export const MAX_DSM_HANDLES = 3;
+export const DSM_CACHE_BYTES = 192 * 1024 * 1024;
+export const DSM_CACHE_BLOCKS = Math.floor(DSM_CACHE_BYTES / MAX_DSM_HANDLES / DSM_BLOCK_BYTES);
 
 // One wording for Volume markups, made in 2D or 3D, new or edited: the cut volume on the map and in
 // the list, the cut/fill/net result as the detail. Always on the triangulated base, on the shown date.
 export const volumeMarkupLabel = (r) => `Volume · ${fmt(r.cutYd3, 1)} yd³ cut`;
 export const volumeMarkupDetail = (r, f, picked) => `${volumeText(r, f)}${picked ? '\nBase heights picked in 3D.' : ''}`;
 
+/** Least-recently-used cache of DSM handles (promises). `release(handle)` runs on the ones pushed out. */
+export function dsmCache({ max = MAX_DSM_HANDLES, open, release = releaseDsm }) {
+  const handles = new Map();
+  return {
+    get(url, opts) {
+      let h = handles.get(url);
+      if (h) handles.delete(url); // re-insert: newest last
+      else h = open(url, opts);
+      handles.set(url, h);
+      while (handles.size > max) {
+        const [old, oh] = handles.entries().next().value;
+        handles.delete(old);
+        oh.then(release, () => {});
+      }
+      return h;
+    },
+    // A failed open is not kept, so the next run tries again.
+    forget(url, h) { if (handles.get(url) === h) handles.delete(url); },
+    get size() { return handles.size; },
+    has: (url) => handles.has(url),
+  };
+}
+
+const isAbort = (e, signal) => signal?.aborted || e?.name === 'AbortError';
+const percent = (f) => `Computing… ${Math.round(100 * f)}%`;
+
 /**
  * @param crs        the site system (crs.js siteCrs): vToFt / hToFt turn the analysis DSM into feet
  * @param flightFile (flight, name) → same-origin path of a flight file
  */
-export function createMeasureRunner({ crs, flightFile, origin = globalThis.location?.origin ?? '', open = openDsm }) {
-  // Analysis DSM: the native-CRS COG (the site's grid, exact pixel area), one open handle per flight.
-  const handles = new Map();
+export function createMeasureRunner({ crs, flightFile, origin = globalThis.location?.origin ?? '', open = openDsm, release = releaseDsm }) {
+  // Analysis DSM: the native-CRS COG (the site's grid, exact pixel area).
+  const cache = dsmCache({ open, release });
   const getDsm = (f) => {
     const url = `${origin}${flightFile(f, 'dsm_native.cog.tif')}`;
-    if (!handles.has(url)) handles.set(url, open(url, { zScale: crs.vToFt, xyScale: crs.hToFt }));
-    return handles.get(url);
+    const h = cache.get(url, { zScale: crs.vToFt, xyScale: crs.hToFt, cacheBlocks: DSM_CACHE_BLOCKS });
+    h.catch(() => cache.forget(url, h));
+    return h;
   };
 
-  let volumeRun = 0, profileRun = 0; // a newer run wins: an older one finishing late is dropped
+  // A newer run wins: starting one (or cancel) aborts the running one, which then shows nothing.
+  let volumeCtl = null, profileCtl = null;
+  const start = (old) => { old?.abort(); return new AbortController(); };
 
   /**
    * Volume on one date, or (two flights) each date's volume plus the surface change between them.
    * `show(text)` gets the progress, result or error text, only while this is the newest run.
-   * Returns the result(s), or null when it failed or a newer run took over.
+   * Returns the result(s), or null when it failed or was canceled.
    */
   async function volume({ ring, vertexZ, base, custom, full, flights }, show) {
-    const run = ++volumeRun;
-    const live = () => run === volumeRun;
+    const ctl = volumeCtl = start(volumeCtl);
+    const { signal } = ctl;
+    const live = () => volumeCtl === ctl && !signal.aborted;
     show('Computing volume…');
-    const opts = { base, custom, maxPixels: full ? Infinity : QUICK_MAX_PIXELS, vertexZ: vertexZ ?? undefined };
+    const opts = {
+      base, custom, maxPixels: full ? Infinity : QUICK_MAX_PIXELS, vertexZ: vertexZ ?? undefined, signal,
+      onProgress: (f) => { if (live()) show(percent(f)); },
+    };
     try {
       if (flights.length === 1) {
         const r = await computeVolume(await getDsm(flights[0]), ring, opts);
@@ -46,19 +86,27 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
         return r;
       }
       // Same polygon on both dates; each date's own surface (and, for vertex bases, its own base).
+      // Each date's window is read once for its volume and the change.
       const [a, b] = flights;
-      const [ra, rb] = await Promise.all([a, b].map(async (f) => computeVolume(await getDsm(f), ring, opts)));
-      const ch = await computeChange(await getDsm(a), await getDsm(b), ring, opts);
+      const [da, db] = await Promise.all([getDsm(a), getDsm(b)]);
+      const { ra, rb, ch } = await computeCompare(da, db, ring, opts);
       if (!live()) return null;
       show(compareVolumeText(ch, ra, rb, a, b));
       return [ra, rb, ch];
     } catch (e) {
+      if (isAbort(e, signal)) return null;
       if (live()) show(`Volume failed: ${e.message}`);
       console.error(e);
       return null;
-    }
+    } finally { if (volumeCtl === ctl) volumeCtl = null; }
   }
-  const cancelVolume = () => { volumeRun++; };
+  /** Stop the running volume, if any (true when one was running). */
+  function cancelVolume() {
+    const was = !!volumeCtl;
+    volumeCtl?.abort();
+    volumeCtl = null;
+    return was;
+  }
 
   /** Label and detail for a Volume markup on flight `f`; vertexZ (ft) when the corners were picked in 3D. */
   async function volumeMarkup(f, ring, vertexZ) {
@@ -68,18 +116,21 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
 
   /** Elevation profile along `corners` on each flight. `show(text)` for progress and errors, `done(prof)` for the result. */
   async function profile({ flights, corners }, { show, done }) {
-    const run = ++profileRun;
+    const ctl = profileCtl = start(profileCtl);
+    const { signal } = ctl;
+    const live = () => profileCtl === ctl && !signal.aborted;
     show('Reading heights along the line…');
     try {
       const dsms = await Promise.all(flights.map(async (f) => ({ dsm: await getDsm(f), label: f.date })));
-      const prof = await computeProfile(dsms, corners, crs);
-      if (run === profileRun) done(prof);
+      const prof = await computeProfile(dsms, corners, crs, { signal });
+      if (live()) done(prof);
     } catch (e) {
-      if (run === profileRun) show(`Profile failed: ${e.message}`);
+      if (isAbort(e, signal)) return;
+      if (live()) show(`Profile failed: ${e.message}`);
       console.error(e);
-    }
+    } finally { if (profileCtl === ctl) profileCtl = null; }
   }
-  const cancelProfile = () => { profileRun++; };
+  const cancelProfile = () => { profileCtl?.abort(); profileCtl = null; };
 
   return { getDsm, volume, cancelVolume, volumeMarkup, profile, cancelProfile };
 }

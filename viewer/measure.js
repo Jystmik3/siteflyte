@@ -58,9 +58,13 @@ function coverageText(result, covered, footprintName) {
   return gaps.length ? `Partial coverage: ${gaps.join('; ')}. Quantities cover valid samples only.\n${area}\n` : `${area}\n`;
 }
 
+// When "full resolution" was asked for an area too large to read at it in the browser.
+const cappedText = (r) => (r.capped ? `Computed at ${fmt(r.resolutionFt, 2)} ft pixels: the area is too large for full resolution in the browser.\n` : '');
+
 /** One volume result (from volume.js computeVolume) for a flight. */
 export const volumeText = (r, f) =>
   `Volume · ${f.date} — ${r.base}\n` +
+  cappedText(r) +
   coverageText(r, r.coveredAreaFt2, 'the DSM footprint') +
   `Cut:  ${fmt(r.cutYd3, 1)} yd³  (${fmt(r.cutFt3, 0)} ft³)\n` +
   `Fill: ${fmt(r.fillYd3, 1)} yd³  (${fmt(r.fillFt3, 0)} ft³)\n` +
@@ -72,6 +76,7 @@ export const volumeText = (r, f) =>
 export function compareVolumeText(ch, ra, rb, a, b) {
   const d = (x) => `${x >= 0 ? '+' : '−'}${fmt(Math.abs(x), 1)}`;
   return `Surface change ${a.short ?? a.date} → ${b.short ?? b.date} (inside the polygon)\n` +
+    cappedText(ch) +
     coverageText(ch, ch.comparedAreaFt2, 'the shared DSM footprint') +
     `Added:   ${fmt(ch.addedYd3, 1)} yd³  (higher on [2])\n` +
     `Removed: ${fmt(ch.removedYd3, 1)} yd³  (lower on [2])\n` +

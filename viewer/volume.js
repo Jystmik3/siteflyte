@@ -14,12 +14,25 @@ import Delaunator from 'delaunator';
 export const US_FT_PER_M = 3937 / 1200;
 const FT3_PER_YD3 = 27;
 
-export async function openDsm(url, { zScale = 1, xyScale = 1 } = {}) {
+// Memory limits for reading in the browser.
+// - MAX_READ_PIXELS: the most pixels one volume or change may cover at its level (256 MB as Float32
+//   if it were read at once). "Full resolution" on a bigger area uses the finest level under it.
+// - STRIP_PIXELS: about this many pixels per row strip (16 MB); strips are stretched to a whole tile
+//   row when that stays under STRIP_MAX_PIXELS (64 MB), so each tile is decoded about once.
+// - COLUMN_CHUNK: wider windows are read this many columns at a time, so one read needs no more of
+//   the file than a handle's block cache holds (see openDsm).
+export const MAX_READ_PIXELS = 64e6;
+export const STRIP_PIXELS = 4e6;
+export const STRIP_MAX_PIXELS = 16e6;
+export const COLUMN_CHUNK = 4096;
+export const DSM_BLOCK_BYTES = 256 * 1024;
+
+export async function openDsm(url, { zScale = 1, xyScale = 1, cacheBlocks = 512 } = {}) {
   // geotiff.js's BlockedSource clears its evicted-block list on every fetch, so a read that needs more
-  // blocks than the cache holds can come back truncated ("buffer error"). Bigger blocks + a bigger
-  // cache keep one volume read inside the cache (256 KB × 512 = up to 128 MB). Bigger blocks also
+  // blocks than the cache holds can come back truncated ("buffer error"). Reads here are strips and
+  // column chunks, small next to the cache (measurerun.js sets its size). Bigger blocks also
   // mean fewer range requests, which matters on R2 (billed per request).
-  const tiff = await fromUrl(url, { blockSize: 256 * 1024, cacheSize: 512 });
+  const tiff = await fromUrl(url, { blockSize: DSM_BLOCK_BYTES, cacheSize: cacheBlocks });
   const count = await tiff.getImageCount();
   const full = await tiff.getImage(0);
   const [ox, oy] = full.getOrigin();
@@ -33,18 +46,26 @@ export async function openDsm(url, { zScale = 1, xyScale = 1 } = {}) {
   return { tiff, levels, ox, oy, zScale, xyScale, nodata: nd ?? NaN };
 }
 
+/** Drop a DSM handle's cached file blocks (when it leaves the handle cache). */
+export function releaseDsm(dsm) {
+  const src = dsm?.tiff?.source;
+  src?.blockCache?.clear?.();
+  src?.evictedBlocks?.clear?.();
+  dsm?.tiff?.close?.()?.catch?.(() => {});
+}
+
 /**
  * DSM heights (ft) at points [[x, y], ...] in the site CRS: the nearest valid pixel within 3 px of the
  * finest level, NaN where there is none. Used to lay 2D markups on the surface in 3D.
  */
-export async function sampleHeights(dsm, pts) {
+export async function sampleHeights(dsm, pts, { signal } = {}) {
   const L = dsm.levels[0];
   return Promise.all(pts.map(async ([x, y]) => {
     const c = Math.floor((x - dsm.ox) / L.rx), r = Math.floor((dsm.oy - y) / L.ry);
     const c0 = Math.max(0, c - 3), r0 = Math.max(0, r - 3);
     const c1 = Math.min(L.width, c + 4), r1 = Math.min(L.height, r + 4);
     if (c1 <= c0 || r1 <= r0) return NaN;
-    const [data] = await L.img.readRasters({ window: [c0, r0, c1, r1], samples: [0] });
+    const [data] = await L.img.readRasters({ window: [c0, r0, c1, r1], samples: [0], signal });
     const w = c1 - c0;
     let best = NaN, bestD = Infinity;
     for (let rr = r0; rr < r1; rr++) for (let cc = c0; cc < c1; cc++) {
@@ -63,7 +84,7 @@ export async function sampleHeights(dsm, pts) {
  * each the nearest valid pixel within 3 px; z in feet (NaN where there is none). `d` is the horizontal
  * distance from a, in the site's horizontal units. Read in chunks so no single window gets large.
  */
-export async function profileAlong(dsm, a, b, { maxSamples = 4000, maxWindowPixels = 2e6, samples } = {}) {
+export async function profileAlong(dsm, a, b, { maxSamples = 4000, maxWindowPixels = 2e6, samples, signal } = {}) {
   const L = dsm.levels[0];
   const dx = b[0] - a[0], dy = b[1] - a[1];
   const len = Math.hypot(dx, dy);
@@ -82,7 +103,8 @@ export async function profileAlong(dsm, a, b, { maxSamples = 4000, maxWindowPixe
     const c0 = Math.max(0, Math.min(...cols) - 3), r0 = Math.max(0, Math.min(...rows) - 3);
     const c1 = Math.min(L.width, Math.max(...cols) + 4), r1 = Math.min(L.height, Math.max(...rows) + 4);
     let data = null;
-    if (c1 > c0 && r1 > r0) [data] = await L.img.readRasters({ window: [c0, r0, c1, r1], samples: [0] });
+    signal?.throwIfAborted();
+    if (c1 > c0 && r1 > r0) [data] = await L.img.readRasters({ window: [c0, r0, c1, r1], samples: [0], signal });
     const w = c1 - c0, h = r1 - r0;
     pts.forEach((p, j) => {
       let z = NaN;
@@ -183,91 +205,296 @@ function makeBase(kind, verts, custom) {
   };
 }
 
+// ---- Reading a polygon's window in row strips.
+// A volume or change is summed row by row in the same order as one whole-window read, so the numbers
+// are the same; only one strip (plus, for a change, the other date's one or two strips) is in memory.
+
+// Pick the finest level that keeps the polygon's box under maxPixels (never over MAX_READ_PIXELS).
+// `capped`: a larger budget was asked for ("full resolution") but the native level is over the ceiling.
+export function pickLevel(dsm, bb, maxPixels) {
+  const cap = Math.min(maxPixels, MAX_READ_PIXELS);
+  const L = dsm.levels.find((l) => ((bb.maxx - bb.minx) / l.rx) * ((bb.maxy - bb.miny) / l.ry) <= cap) ?? dsm.levels.at(-1);
+  return { L, capped: maxPixels > MAX_READ_PIXELS && L !== dsm.levels[0] };
+}
+
+// Pixel window covering the box (+1 px margin for vertex sampling), clipped to the level.
+function windowOf(d, L, bb) {
+  const c0 = Math.max(0, Math.floor((bb.minx - d.ox) / L.rx) - 1);
+  const r0 = Math.max(0, Math.floor((d.oy - bb.maxy) / L.ry) - 1);
+  const c1 = Math.min(L.width, Math.ceil((bb.maxx - d.ox) / L.rx) + 1);
+  const r1 = Math.min(L.height, Math.ceil((d.oy - bb.miny) / L.ry) + 1);
+  return { c0, r0, c1, r1, w: c1 - c0, h: r1 - r0 };
+}
+
+const openRing = (r) => (r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1] ? r.slice(0, -1) : r.slice());
+
+/** Row strips [start, end) of a window (rows relative to it), about `stripPixels` each, cut on tile rows when they are big enough. */
+export function stripsOf(L, W, stripPixels = STRIP_PIXELS) {
+  const th = L.img.getTileHeight?.() ?? 1;
+  let rows = Math.max(1, Math.min(W.r0 + W.h, Math.floor(stripPixels / W.w)));
+  // Whole tile rows when they fit (each tile is then decoded once), up to STRIP_MAX_PIXELS.
+  if (th > 1) rows = rows >= th ? rows - (rows % th) : Math.min(th, Math.max(rows, Math.floor(STRIP_MAX_PIXELS / W.w)));
+  const out = [];
+  for (let s = 0; s < W.h;) {
+    const e = Math.min(W.h, (Math.floor((W.r0 + s) / rows) + 1) * rows - W.r0); // boundaries on absolute rows
+    out.push([s, e]);
+    s = e;
+  }
+  return out;
+}
+
+// One strip's pixels, row-major, `W.w` wide. Wide windows are read in column chunks so no single read
+// needs more of the file than the block cache holds.
+async function readStrip(L, W, s, e, signal) {
+  const read = async (c0, c1) => (await L.img.readRasters({ window: [W.c0 + c0, W.r0 + s, W.c0 + c1, W.r0 + e], samples: [0], signal }))[0];
+  if (W.w <= COLUMN_CHUNK) return read(0, W.w);
+  const out = new Float32Array(W.w * (e - s));
+  for (let c0 = 0; c0 < W.w; c0 += COLUMN_CHUNK) {
+    const c1 = Math.min(W.w, c0 + COLUMN_CHUNK), part = await read(c0, c1), cw = c1 - c0;
+    for (let r = 0; r < e - s; r++) out.set(part.subarray(r * cw, (r + 1) * cw), r * W.w + c0);
+  }
+  return out;
+}
+
+/** Let the page draw and handle input between strips. */
+export const yieldToMain = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
+
+// Cancellation and progress for one run: opts.signal (AbortSignal), opts.onProgress(fraction 0..1).
+function control(opts) {
+  const { signal, onProgress } = opts;
+  return {
+    signal,
+    check: () => signal?.throwIfAborted(),
+    progress: (f) => onProgress?.(f),
+    pause: yieldToMain,
+  };
+}
+
+// Nearest valid height (ft) within 3 px of (x, y), searched as the first version did. Rows held in
+// `strip` are used when they cover the search; otherwise a small read (clipped to the window).
+function sampler(p, strip, signal) {
+  const { dsm, L, W } = p;
+  const isNo = (v) => !Number.isFinite(v) || v === dsm.nodata;
+  return async (x, y) => {
+    const c = Math.floor((x - dsm.ox) / L.rx) - W.c0, r = Math.floor((dsm.oy - y) / L.ry) - W.r0;
+    const lo = Math.max(0, r - 3), hi = Math.min(W.h, r + 4), clo = Math.max(0, c - 3), chi = Math.min(W.w, c + 4);
+    if (hi <= lo || chi <= clo) return NaN;
+    let get;
+    if (strip && strip.start <= lo && strip.end >= hi) get = (cc, rr) => strip.data[(rr - strip.start) * W.w + cc];
+    else {
+      const [d] = await L.img.readRasters({ window: [W.c0 + clo, W.r0 + lo, W.c0 + chi, W.r0 + hi], samples: [0], signal });
+      const ww = chi - clo;
+      get = (cc, rr) => d[(rr - lo) * ww + (cc - clo)];
+    }
+    for (let rad = 0; rad <= 3; rad++) for (let dr = -rad; dr <= rad; dr++) for (let dc = -rad; dc <= rad; dc++) {
+      const cc = c + dc, rr = r + dr; if (cc < clo || rr < lo || cc >= chi || rr >= hi) continue;
+      const v = get(cc, rr); if (!isNo(v)) return v * dsm.zScale;
+    }
+    return NaN;
+  };
+}
+
+// x where each polygon edge crosses the row at y, sorted.
+function crossings(ring, y, xs) {
+  xs.length = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+    if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) xs.push(x1 + ((y - y1) / (y2 - y1)) * (x2 - x1));
+  }
+  xs.sort((a, b) => a - b);
+}
+
+function volumePlan(dsm, ringIn, opts) {
+  const { maxPixels = 4e6, level } = opts;
+  const ring = openRing(ringIn);
+  if (ring.length < 3) throw new Error('A volume needs at least 3 points.');
+  const bb = bboxOf(ring);
+  const { L, capped } = level != null ? { L: dsm.levels[level], capped: false } : pickLevel(dsm, bb, maxPixels);
+  const W = windowOf(dsm, L, bb);
+  if (W.w <= 0 || W.h <= 0) throw new Error('The polygon is outside the DSM.');
+  return { dsm, ring, bb, L, W, capped, opts };
+}
+
+// Cut/fill sums for one date, fed one window row at a time (in order).
+function volumeJob(p) {
+  const { dsm, ring, L, W, opts } = p;
+  const { base = 'triangulated', custom } = opts;
+  const zs = dsm.zScale;
+  const isNo = (v) => !Number.isFinite(v) || v === dsm.nodata;
+  let B = null, verts = null;
+  let cut = 0, fill = 0, n = 0, nNo = 0, zMin = Infinity, zMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+  const xs = [];
+  return {
+    async init(sample) {
+      // Vertex heights: sampled from the DSM, unless the caller supplies them (e.g. 3D vertices from Pix4D).
+      verts = await Promise.all(ring.map(async ([x, y, z], i) => [x, y, Number.isFinite(opts.vertexZ?.[i]) ? opts.vertexZ[i] : Number.isFinite(z) && opts.useRingZ ? z : await sample(x, y)]));
+      const valid = verts.filter((v) => Number.isFinite(v[2]));
+      if (base !== 'custom' && valid.length < 3) throw new Error('Too few polygon vertices fall on the DSM.');
+      if (valid.length !== verts.length) { const avg = valid.reduce((s, v) => s + v[2], 0) / valid.length; verts.forEach((v) => { if (!Number.isFinite(v[2])) v[2] = avg; }); }
+      B = makeBase(base, verts, custom);
+    },
+    // Scanline fill: a pixel counts when its centre is inside the polygon. data[off + c] = pixel (c, r).
+    row(r, data, off) {
+      const y = dsm.oy - (W.r0 + r + 0.5) * L.ry;
+      crossings(ring, y, xs);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const cs = Math.max(0, Math.ceil((xs[k] - dsm.ox) / L.rx - 0.5) - W.c0);
+        const ce = Math.min(W.w - 1, Math.floor((xs[k + 1] - dsm.ox) / L.rx - 0.5) - W.c0);
+        for (let c = cs; c <= ce; c++) {
+          n++;
+          const v = data[off + c];
+          if (isNo(v)) { nNo++; continue; }
+          const z = v * zs;
+          const x = dsm.ox + (W.c0 + c + 0.5) * L.rx;
+          const b = B.at(x, y);
+          const d = z - b;
+          if (d > 0) cut += d; else fill -= d;
+          if (z < zMin) zMin = z; if (z > zMax) zMax = z; if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+        }
+      }
+    },
+    result(ms) {
+      if (n === nNo) throw new Error('No valid DSM samples inside the polygon.');
+      const xy = dsm.xyScale ?? 1;
+      const px = L.rx * L.ry * xy ** 2; // ft² per pixel
+      const c = cut * px, f = fill * px;
+      return {
+        base: B.label,
+        cutFt3: c, fillFt3: f, netFt3: c - f,
+        cutYd3: c / FT3_PER_YD3, fillYd3: f / FT3_PER_YD3, netYd3: (c - f) / FT3_PER_YD3,
+        polygonAreaFt2: polygonArea(ring) * xy ** 2, coveredAreaFt2: (n - nNo) * px,
+        outsideFootprint: extendsBeyondRaster(p.bb, dsm, L),
+        pixels: n, nodataPixels: nNo, levelIndex: L.index, resolutionFt: L.rx * xy, capped: p.capped,
+        terrain: [zMin, zMax], baseRange: [bMin, bMax], vertices: verts,
+        ms,
+      };
+    },
+  };
+}
+
+function changePlan(dsmA, dsmB, ringIn, opts) {
+  const { maxPixels = 16e6 } = opts;
+  const ring = openRing(ringIn);
+  if (ring.length < 3) throw new Error('A change area needs at least 3 points.');
+  const bb = bboxOf(ring);
+  const { L: LA, capped } = pickLevel(dsmA, bb, maxPixels);
+  const LB = dsmB.levels.reduce((best, l) => (Math.abs(l.rx - LA.rx) < Math.abs(best.rx - LA.rx) ? l : best));
+  const WA = windowOf(dsmA, LA, bb), WB = windowOf(dsmB, LB, bb);
+  if (WA.w <= 0 || WA.h <= 0 || WB.w <= 0 || WB.h <= 0) throw new Error('The polygon is outside one of the DSMs.');
+  return { dsmA, dsmB, ring, bb, LA, LB, WA, WB, capped, opts };
+}
+
+// Surface change sums, fed one row of date A at a time; `getB(rb)` gives date B's row rb.
+function changeJob(p) {
+  const { dsmA, dsmB, ring, LA, LB, WA, WB, opts } = p;
+  const { minChangeFt = 0 } = opts;
+  const bad = (v, d) => !Number.isFinite(v) || v === d.nodata;
+  let added = 0, removed = 0, n = 0, nNo = 0, outsidePixels = 0, sumD = 0, dMin = Infinity, dMax = -Infinity;
+  const xs = [];
+  return {
+    rowB: (r) => Math.floor((dsmB.oy - (dsmA.oy - (WA.r0 + r + 0.5) * LA.ry)) / LB.ry) - WB.r0, // B's row under A's row r
+    row(r, a, offA, getB) {
+      const y = dsmA.oy - (WA.r0 + r + 0.5) * LA.ry;
+      const rb = Math.floor((dsmB.oy - y) / LB.ry) - WB.r0;
+      const b = rb >= 0 && rb < WB.h ? getB(rb) : null;
+      crossings(ring, y, xs);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const cs = Math.max(0, Math.ceil((xs[k] - dsmA.ox) / LA.rx - 0.5) - WA.c0);
+        const ce = Math.min(WA.w - 1, Math.floor((xs[k + 1] - dsmA.ox) / LA.rx - 0.5) - WA.c0);
+        for (let c = cs; c <= ce; c++) {
+          n++;
+          const x = dsmA.ox + (WA.c0 + c + 0.5) * LA.rx;
+          const cb = Math.floor((x - dsmB.ox) / LB.rx) - WB.c0;
+          if (!b || cb < 0 || cb >= WB.w) { outsidePixels++; continue; }
+          const va = a[offA + c];
+          const vb = b.data[b.off + cb];
+          if (bad(va, dsmA) || bad(vb, dsmB)) { nNo++; continue; }
+          const d = vb * dsmB.zScale - va * dsmA.zScale;
+          sumD += d; if (d < dMin) dMin = d; if (d > dMax) dMax = d;
+          if (Math.abs(d) < minChangeFt) continue;
+          if (d > 0) added += d; else removed -= d;
+        }
+      }
+    },
+    result(ms) {
+      const xy = dsmA.xyScale ?? 1;
+      const px = LA.rx * LA.ry * xy ** 2, valid = n - nNo - outsidePixels;
+      if (!valid) throw new Error('No overlapping valid DSM samples inside the polygon.');
+      const ad = added * px, rm = removed * px;
+      return {
+        addedFt3: ad, removedFt3: rm, netFt3: ad - rm,
+        addedYd3: ad / FT3_PER_YD3, removedYd3: rm / FT3_PER_YD3, netYd3: (ad - rm) / FT3_PER_YD3,
+        polygonAreaFt2: polygonArea(ring) * xy ** 2, comparedAreaFt2: valid * px,
+        meanChangeFt: sumD / valid, changeRange: [dMin, dMax],
+        outsideFootprint: extendsBeyondRaster(p.bb, dsmA, LA) || extendsBeyondRaster(p.bb, dsmB, LB),
+        pixels: n, nodataPixels: nNo, resolutionFt: LA.rx * xy, capped: p.capped,
+        ms,
+      };
+    },
+  };
+}
+
+/**
+ * One pass over side A's window in strips (and side B's, for a change or B's own volume), each strip
+ * read once: A's strips feed `aJobs` (volumes on A) and `change`; B's strips feed `bJobs` and `change`.
+ * A and B are { dsm, L, W }; jobs on one side must use that side's level and window.
+ */
+async function scan({ A, B = null, aJobs = [], bJobs = [], change = null, ctl, stripPixels }) {
+  const t0 = performance.now();
+  let tRead = 0;
+  const timed = async (pr) => { const t = performance.now(); const v = await pr; tRead += performance.now() - t; return v; };
+  const sa = stripsOf(A.L, A.W, stripPixels);
+  const sb = B && (change || bJobs.length) ? stripsOf(B.L, B.W, stripPixels) : [];
+  const total = sa.length + (bJobs.length ? sb.length : 0);
+  let done = 0;
+  const step = async () => { ctl.progress(++done / total); if (done < total) await ctl.pause(); };
+  const held = []; // B strips still needed by the change
+  let nextB = 0;
+  const loadB = async () => {
+    ctl.check();
+    const [s, e] = sb[nextB++];
+    const st = { start: s, end: e, data: await timed(readStrip(B.L, B.W, s, e, ctl.signal)) };
+    if (nextB === 1) for (const j of bJobs) await j.init(sampler({ ...B }, st, ctl.signal));
+    for (const j of bJobs) for (let r = s; r < e; r++) j.row(r, st.data, (r - s) * B.W.w);
+    held.push(st);
+    if (bJobs.length) await step();
+  };
+  const getB = (rb) => {
+    for (const st of held) if (rb >= st.start && rb < st.end) return { data: st.data, off: (rb - st.start) * B.W.w };
+    return null;
+  };
+  for (let i = 0; i < sa.length; i++) {
+    ctl.check();
+    const [s, e] = sa[i];
+    const st = { start: s, end: e, data: await timed(readStrip(A.L, A.W, s, e, ctl.signal)) };
+    if (i === 0) for (const j of aJobs) await j.init(sampler(A, st, ctl.signal));
+    for (const j of aJobs) for (let r = s; r < e; r++) j.row(r, st.data, (r - s) * A.W.w);
+    if (change) {
+      // B rows these A rows fall on (they only move down the window): load up to the last, drop those passed.
+      const lo = change.rowB(s), need = Math.min(change.rowB(e - 1), B.W.h - 1);
+      if (need >= 0) while (nextB < sb.length && (nextB === 0 || sb[nextB - 1][1] <= need)) await loadB();
+      while (held.length && held[0].end <= lo) held.shift();
+      for (let r = s; r < e; r++) change.row(r, st.data, (r - s) * A.W.w, getB);
+    }
+    await step();
+  }
+  held.length = 0;
+  if (bJobs.length) while (nextB < sb.length) { await loadB(); held.length = 0; }
+  return { read: Math.round(tRead), total: Math.round(performance.now() - t0) };
+}
+
 /**
  * @param dsm   result of openDsm
  * @param ring  polygon in site CRS, [[x,y], ...] or [[x,y,z], ...] (open or closed)
  * @param opts  { base: 'triangulated'|'plane'|'lowest'|'highest'|'average'|'custom', custom?: ft, maxPixels?: number,
- *                level?: number, useRingZ?: boolean (take vertex heights from the ring's z), vertexZ?: number[] }
+ *                level?: number, useRingZ?: boolean (take vertex heights from the ring's z), vertexZ?: number[],
+ *                signal?: AbortSignal, onProgress?: (fraction) => void, stripPixels?: number }
  */
 export async function computeVolume(dsm, ringIn, opts = {}) {
-  const { base = 'triangulated', custom, maxPixels = 4e6, level } = opts;
-  const t0 = performance.now();
-  const ring = ringIn.length > 1 && ringIn[0][0] === ringIn.at(-1)[0] && ringIn[0][1] === ringIn.at(-1)[1] ? ringIn.slice(0, -1) : ringIn.slice();
-  if (ring.length < 3) throw new Error('A volume needs at least 3 points.');
-  const bb = bboxOf(ring);
-
-  // Pick the finest level that keeps the window under maxPixels.
-  const L = level != null ? dsm.levels[level]
-    : dsm.levels.find((l) => ((bb.maxx - bb.minx) / l.rx) * ((bb.maxy - bb.miny) / l.ry) <= maxPixels) ?? dsm.levels.at(-1);
-
-  // Pixel window covering the polygon (+1 px margin for vertex sampling).
-  const c0 = Math.max(0, Math.floor((bb.minx - dsm.ox) / L.rx) - 1);
-  const r0 = Math.max(0, Math.floor((dsm.oy - bb.maxy) / L.ry) - 1);
-  const c1 = Math.min(L.width, Math.ceil((bb.maxx - dsm.ox) / L.rx) + 1);
-  const r1 = Math.min(L.height, Math.ceil((dsm.oy - bb.miny) / L.ry) + 1);
-  if (c1 <= c0 || r1 <= r0) throw new Error('The polygon is outside the DSM.');
-  const w = c1 - c0, h = r1 - r0;
-  const [data] = await L.img.readRasters({ window: [c0, r0, c1, r1], samples: [0] });
-  const tRead = performance.now();
-
-  const zs = dsm.zScale;
-  const isNo = (v) => !Number.isFinite(v) || v === dsm.nodata;
-  const sample = (x, y) => { // nearest valid pixel within 3 px
-    const c = Math.floor((x - dsm.ox) / L.rx) - c0, r = Math.floor((dsm.oy - y) / L.ry) - r0;
-    for (let rad = 0; rad <= 3; rad++) for (let dr = -rad; dr <= rad; dr++) for (let dc = -rad; dc <= rad; dc++) {
-      const cc = c + dc, rr = r + dr; if (cc < 0 || rr < 0 || cc >= w || rr >= h) continue;
-      const v = data[rr * w + cc]; if (!isNo(v)) return v * zs;
-    }
-    return NaN;
-  };
-  // Vertex heights: sampled from the DSM, unless the caller supplies them (e.g. 3D vertices from Pix4D).
-  const verts = ring.map(([x, y, z], i) => [x, y, Number.isFinite(opts.vertexZ?.[i]) ? opts.vertexZ[i] : Number.isFinite(z) && opts.useRingZ ? z : sample(x, y)]);
-  const valid = verts.filter((v) => Number.isFinite(v[2]));
-  if (base !== 'custom' && valid.length < 3) throw new Error('Too few polygon vertices fall on the DSM.');
-  if (valid.length !== verts.length) { const avg = valid.reduce((s, v) => s + v[2], 0) / valid.length; verts.forEach((v) => { if (!Number.isFinite(v[2])) v[2] = avg; }); }
-  const B = makeBase(base, verts, custom);
-
-  // Scanline fill: a pixel counts when its centre is inside the polygon.
-  let cut = 0, fill = 0, n = 0, nNo = 0, zMin = Infinity, zMax = -Infinity, bMin = Infinity, bMax = -Infinity;
-  const xs = [];
-  for (let r = 0; r < h; r++) {
-    const y = dsm.oy - (r0 + r + 0.5) * L.ry;
-    xs.length = 0;
-    for (let i = 0; i < ring.length; i++) {
-      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-      if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) xs.push(x1 + ((y - y1) / (y2 - y1)) * (x2 - x1));
-    }
-    xs.sort((a, b) => a - b);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      const cs = Math.max(0, Math.ceil((xs[k] - dsm.ox) / L.rx - 0.5) - c0);
-      const ce = Math.min(w - 1, Math.floor((xs[k + 1] - dsm.ox) / L.rx - 0.5) - c0);
-      for (let c = cs; c <= ce; c++) {
-        n++;
-        const v = data[r * w + c];
-        if (isNo(v)) { nNo++; continue; }
-        const z = v * zs;
-        const x = dsm.ox + (c0 + c + 0.5) * L.rx;
-        const b = B.at(x, y);
-        const d = z - b;
-        if (d > 0) cut += d; else fill -= d;
-        if (z < zMin) zMin = z; if (z > zMax) zMax = z; if (b < bMin) bMin = b; if (b > bMax) bMax = b;
-      }
-    }
-  }
-  if (n === nNo) throw new Error('No valid DSM samples inside the polygon.');
-  const xy = dsm.xyScale ?? 1;
-  const px = L.rx * L.ry * xy ** 2; // ft² per pixel
-  cut *= px; fill *= px;
-  return {
-    base: B.label,
-    cutFt3: cut, fillFt3: fill, netFt3: cut - fill,
-    cutYd3: cut / FT3_PER_YD3, fillYd3: fill / FT3_PER_YD3, netYd3: (cut - fill) / FT3_PER_YD3,
-    polygonAreaFt2: polygonArea(ring) * xy ** 2, coveredAreaFt2: (n - nNo) * px,
-    outsideFootprint: extendsBeyondRaster(bb, dsm, L),
-    pixels: n, nodataPixels: nNo, levelIndex: L.index, resolutionFt: L.rx * xy,
-    terrain: [zMin, zMax], baseRange: [bMin, bMax], vertices: verts,
-    ms: { read: Math.round(tRead - t0), total: Math.round(performance.now() - t0) },
-  };
+  const p = volumePlan(dsm, ringIn, opts);
+  const job = volumeJob(p);
+  const ms = await scan({ A: p, aJobs: [job], ctl: control(opts), stripPixels: opts.stripPixels });
+  return job.result(ms);
 }
 
 /**
@@ -277,68 +504,27 @@ export async function computeVolume(dsm, ringIn, opts = {}) {
  * Pixels where either DSM has no data are skipped (reported as coverage).
  */
 export async function computeChange(dsmA, dsmB, ringIn, opts = {}) {
-  const { maxPixels = 16e6, minChangeFt = 0 } = opts;
-  const t0 = performance.now();
-  const ring = ringIn.length > 1 && ringIn[0][0] === ringIn.at(-1)[0] && ringIn[0][1] === ringIn.at(-1)[1] ? ringIn.slice(0, -1) : ringIn.slice();
-  if (ring.length < 3) throw new Error('A change area needs at least 3 points.');
-  const bb = bboxOf(ring);
-  const LA = dsmA.levels.find((l) => ((bb.maxx - bb.minx) / l.rx) * ((bb.maxy - bb.miny) / l.ry) <= maxPixels) ?? dsmA.levels.at(-1);
-  const LB = dsmB.levels.reduce((best, l) => (Math.abs(l.rx - LA.rx) < Math.abs(best.rx - LA.rx) ? l : best));
-  const win = (d, L) => {
-    const c0 = Math.max(0, Math.floor((bb.minx - d.ox) / L.rx) - 1);
-    const r0 = Math.max(0, Math.floor((d.oy - bb.maxy) / L.ry) - 1);
-    const c1 = Math.min(L.width, Math.ceil((bb.maxx - d.ox) / L.rx) + 1);
-    const r1 = Math.min(L.height, Math.ceil((d.oy - bb.miny) / L.ry) + 1);
-    return { c0, r0, c1, r1, w: c1 - c0, h: r1 - r0 };
-  };
-  const WA = win(dsmA, LA), WB = win(dsmB, LB);
-  if (WA.w <= 0 || WA.h <= 0 || WB.w <= 0 || WB.h <= 0) throw new Error('The polygon is outside one of the DSMs.');
-  const [[a], [b]] = await Promise.all([
-    LA.img.readRasters({ window: [WA.c0, WA.r0, WA.c1, WA.r1], samples: [0] }),
-    LB.img.readRasters({ window: [WB.c0, WB.r0, WB.c1, WB.r1], samples: [0] }),
-  ]);
-  const tRead = performance.now();
-  const bad = (v, d) => !Number.isFinite(v) || v === d.nodata;
-  let added = 0, removed = 0, n = 0, nNo = 0, outsidePixels = 0, sumD = 0, dMin = Infinity, dMax = -Infinity;
-  const xs = [];
-  for (let r = 0; r < WA.h; r++) {
-    const y = dsmA.oy - (WA.r0 + r + 0.5) * LA.ry;
-    const rb = Math.floor((dsmB.oy - y) / LB.ry) - WB.r0;
-    xs.length = 0;
-    for (let i = 0; i < ring.length; i++) {
-      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-      if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) xs.push(x1 + ((y - y1) / (y2 - y1)) * (x2 - x1));
-    }
-    xs.sort((p, q) => p - q);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      const cs = Math.max(0, Math.ceil((xs[k] - dsmA.ox) / LA.rx - 0.5) - WA.c0);
-      const ce = Math.min(WA.w - 1, Math.floor((xs[k + 1] - dsmA.ox) / LA.rx - 0.5) - WA.c0);
-      for (let c = cs; c <= ce; c++) {
-        n++;
-        const x = dsmA.ox + (WA.c0 + c + 0.5) * LA.rx;
-        const cb = Math.floor((x - dsmB.ox) / LB.rx) - WB.c0;
-        if (rb < 0 || rb >= WB.h || cb < 0 || cb >= WB.w) { outsidePixels++; continue; }
-        const va = a[r * WA.w + c];
-        const vb = b[rb * WB.w + cb];
-        if (bad(va, dsmA) || bad(vb, dsmB)) { nNo++; continue; }
-        const d = vb * dsmB.zScale - va * dsmA.zScale;
-        sumD += d; if (d < dMin) dMin = d; if (d > dMax) dMax = d;
-        if (Math.abs(d) < minChangeFt) continue;
-        if (d > 0) added += d; else removed -= d;
-      }
-    }
+  const p = changePlan(dsmA, dsmB, ringIn, opts);
+  const job = changeJob(p);
+  const ms = await scan({ A: { dsm: dsmA, L: p.LA, W: p.WA }, B: { dsm: dsmB, L: p.LB, W: p.WB }, change: job, ctl: control(opts), stripPixels: opts.stripPixels });
+  return job.result(ms);
+}
+
+/**
+ * Compare: each date's volume and the change between them, the same numbers as computeVolume ×2 and
+ * computeChange, reading each date's window once (when the volumes and the change use the same levels,
+ * as they do when both dates have the same pixel size). Returns { ra, rb, ch }.
+ */
+export async function computeCompare(dsmA, dsmB, ringIn, opts = {}) {
+  const pa = volumePlan(dsmA, ringIn, opts), pb = volumePlan(dsmB, ringIn, opts), pc = changePlan(dsmA, dsmB, ringIn, opts);
+  const ctl = control(opts);
+  if (pa.L !== pc.LA || pb.L !== pc.LB) {
+    const part = (k) => ({ ...opts, onProgress: (f) => ctl.progress((k + f) / 3) });
+    const ra = await computeVolume(dsmA, ringIn, part(0));
+    const rb = await computeVolume(dsmB, ringIn, part(1));
+    return { ra, rb, ch: await computeChange(dsmA, dsmB, ringIn, part(2)) };
   }
-  const xy = dsmA.xyScale ?? 1;
-  const px = LA.rx * LA.ry * xy ** 2, valid = n - nNo - outsidePixels;
-  if (!valid) throw new Error('No overlapping valid DSM samples inside the polygon.');
-  added *= px; removed *= px;
-  return {
-    addedFt3: added, removedFt3: removed, netFt3: added - removed,
-    addedYd3: added / FT3_PER_YD3, removedYd3: removed / FT3_PER_YD3, netYd3: (added - removed) / FT3_PER_YD3,
-    polygonAreaFt2: polygonArea(ring) * xy ** 2, comparedAreaFt2: valid * px,
-    meanChangeFt: sumD / valid, changeRange: [dMin, dMax],
-    outsideFootprint: extendsBeyondRaster(bb, dsmA, LA) || extendsBeyondRaster(bb, dsmB, LB),
-    pixels: n, nodataPixels: nNo, resolutionFt: LA.rx * xy,
-    ms: { read: Math.round(tRead - t0), total: Math.round(performance.now() - t0) },
-  };
+  const ja = volumeJob(pa), jb = volumeJob(pb), jc = changeJob(pc);
+  const ms = await scan({ A: pa, B: pb, aJobs: [ja], bJobs: [jb], change: jc, ctl, stripPixels: opts.stripPixels });
+  return { ra: ja.result(ms), rb: jb.result(ms), ch: jc.result(ms) };
 }

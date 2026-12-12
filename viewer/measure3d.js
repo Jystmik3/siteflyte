@@ -446,7 +446,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'Enter' && draft) finish();
     else if (e.key === 'Backspace' && draft) { draft.pts.pop(); if (draft.pts.length) redrawDraft(); else cancelDraft(); }
-    else if (e.key === 'Escape') { if (draft) { cancelDraft(); result('Canceled.'); } else if (!$('details').hidden) closeDetails(); }
+    else if (e.key === 'Escape') { stopVolume(); if (draft) { cancelDraft(); result('Canceled.'); } else if (!$('details').hidden) closeDetails(); }
   });
   document.querySelectorAll('.tools button[data-tool]').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
 
@@ -592,9 +592,12 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       runVolume();
     } else result(m.detail ?? '');
   }
+  // Escape, closing the details panel or a new run stops a running volume; it shows no error.
+  function stopVolume() { if (runner.cancelVolume()) result('Volume canceled.'); }
   function closeDetails() {
     flushText(); flushStyle();
     closeProfile();
+    stopVolume();
     const prev = selected;
     selected = null;
     showPanel(false);

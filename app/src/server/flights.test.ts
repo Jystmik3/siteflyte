@@ -483,7 +483,7 @@ describe("claimSiteCrs", () => {
       vUnit: "m",
       dsmGrid: "1,2,3,4",
     });
-    expect(reply.horizontal.code).toBe("EPSG:6428");
+    expect(reply.horizontal?.code).toBe("EPSG:6428");
     expect(reply.vertical).toEqual(req.vertical);
   });
 
@@ -497,12 +497,24 @@ describe("claimSiteCrs", () => {
     const otherWkt = {
       ...req,
       horizontal: {
-        ...req.horizontal,
+        ...req.horizontal!,
         code: "EPSG:6428",
         wkt: "PROJCS[other]",
       },
     };
     expect(claimSiteCrs(flat, otherWkt).set).toBeNull();
+  });
+
+  it("sets nothing for a claim that sends no system, and answers with what is stored", () => {
+    const gate = { ...req, horizontal: null, vertical: null, grid: null };
+    expect(claimSiteCrs(empty, gate)).toEqual({
+      set: null,
+      reply: { horizontal: null, vertical: null, grid: null },
+    });
+    const stored = claimSiteCrs(demo, gate);
+    expect(stored.set).toBeNull();
+    expect(stored.reply.horizontal?.code).toBe("EPSG:6428");
+    expect(stored.reply.vertical?.datum).toBe("EPSG:6360");
   });
 
   it("keeps a 'none' datum", () => {

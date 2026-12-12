@@ -11,6 +11,7 @@ import {
   type Vertical,
 } from "./flights";
 import { readBoundedText } from "./http";
+import { dbTime } from "./siteClosed";
 import { sign, verify } from "./signing";
 
 /*
@@ -20,12 +21,21 @@ import { sign, verify } from "./signing";
  *   converter → portal  POST /converter/claim              claims or reads the site's
  *                                                         coordinate system (public route)
  * The converter writes packs, flight.json and status.json straight into the portal's bucket.
+ *
+ * The claim is also the gate: the converter calls it again right before every publish and
+ * before it deletes replaced packs, and treats 409 as "do not publish". So whatever must stop
+ * a running attempt (a retry or a new upload, a closed site, a deleted flight) only has to
+ * make the claim answer 409.
  */
 
 export const CLAIM_PATH = "/converter/claim";
 const NOT_SET_UP = "The converter isn't set up yet.";
 const UNREACHABLE =
   "The converter couldn't be reached. Retry in a few minutes.";
+// Why a claim is refused (plain text, 409). The converter stops the attempt.
+const NOT_RUNNING = "No such conversion running";
+const SITE_CLOSED = "This site is closed.";
+const FLIGHT_DELETED = "This flight was deleted after the conversion started.";
 const KEY_MISMATCH =
   "The converter refused the request: the CONVERTER_KEY set on the portal and on the converter don't match.";
 const MAX_CLAIM_BYTES = 256 * 1024;
@@ -49,8 +59,14 @@ type JobRow = typeof schema.flightJobs.$inferSelect;
 /**
  * Starts the next attempt of a job that is `uploading` (all files in) or `failed`: attempt + 1,
  * state converting, startedAt now, the last attempt's error, end and minutes cleared. Returns
- * the updated row (failed if the converter couldn't be asked), or null if the job changed
- * since it was read (two clicks on Start).
+ * the updated row (failed if the converter refused or isn't set up), or null if the job
+ * changed since it was read (two clicks on Start).
+ *
+ * When the request times out or the connection breaks, nobody knows whether the converter
+ * took the job. The row then stays `converting`: if it did, the job runs and the page follows
+ * its status as usual; if it didn't, no status ever comes and the job fails as stalled after
+ * 20 minutes (flights.ts jobView), like any conversion that stops. Marking it failed at once
+ * would offer Retry while the first attempt may be running.
  */
 export async function startConversion(
   env: Env,
@@ -77,7 +93,8 @@ export async function startConversion(
         eq(jobs.attempt, job.attempt),
         // One conversion or upload per flight date (start and retry check this too).
         sql`NOT EXISTS (SELECT 1 FROM flight_jobs o WHERE o.site_code = ${job.siteCode} AND o.dir = ${job.dir} AND o.id <> ${job.id} AND o.state IN ('uploading', 'converting'))`,
-        // Never for a date whose flight is in the trash (src/server/trash.ts).
+        // Never on a closed site, or for a date whose flight is in the trash (src/server/trash.ts).
+        sql`NOT EXISTS (SELECT 1 FROM sites s WHERE s.code = ${job.siteCode} AND s.closed_at IS NOT NULL)`,
         sql`NOT EXISTS (SELECT 1 FROM deleted_flights d WHERE d.site_code = ${job.siteCode} AND d.dir = ${job.dir} AND d.restored_at IS NULL AND d.purged_at IS NULL)`,
       ),
     )
@@ -130,18 +147,28 @@ export async function startConversion(
     };
     const body = JSON.stringify(request);
     const time = Math.floor(Date.now() / 1000);
-    const res = await fetch(`${converterUrl}/jobs`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-wdd-time": String(time),
-        "x-wdd-sig": await sign(key, time, "POST", "/jobs", body),
-      },
-      body,
-      // A converter that doesn't answer in 30 s counts as unreachable.
-      signal: AbortSignal.timeout(30_000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${converterUrl}/jobs`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-wdd-time": String(time),
+          "x-wdd-sig": await sign(key, time, "POST", "/jobs", body),
+        },
+        body,
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      // No answer: the converter may have the job all the same. See above.
+      console.warn("The converter didn't answer a start request; waiting for its status", {
+        job: row.id,
+        attempt: row.attempt,
+      });
+      return row;
+    }
     await res.body?.cancel();
+    // It answered and refused: nothing is running.
     if (!res.ok) return fail(converterReplyError(res.status));
   } catch {
     return fail(UNREACHABLE);
@@ -173,9 +200,13 @@ async function currentPacks(env: Env, flightKey: string): Promise<string[]> {
 /**
  * POST /converter/claim, public: anyone on the internet can reach it, so nothing happens
  * without a valid signature. Then only a converting job's current attempt may claim, and only
- * for its own site. The first claim sets the site's system (each part only while it is still
- * empty, in the UPDATE itself, so two first flights racing get the same answer); every claim
- * gets the stored system back.
+ * for its own site: 409 when the job is gone, not converting or on another attempt (a retry
+ * or a new upload took its place), when the site is closed, and when the date's flight was
+ * deleted since this attempt started. The first claim sets the site's system (each part only
+ * while it is still empty, in the UPDATE itself, so two first flights racing get the same
+ * answer); every claim gets the stored system back. A claim that sends no system
+ * (`horizontal: null`, as a job with only a mesh does before it publishes) is checked the
+ * same way and writes nothing.
  */
 export async function handleConverterClaim(
   request: Request,
@@ -211,17 +242,28 @@ export async function handleConverterClaim(
     ),
   });
   if (!job || job.state !== "converting" || job.attempt !== claim.attempt)
-    return text("No such conversion running", 409);
+    return text(NOT_RUNNING, 409);
   const site = await db.query.sites.findFirst({
     where: eq(schema.sites.code, code),
   });
   if (!site) return text("No such site", 409);
+  if (site.closedAt) return text(SITE_CLOSED, 409);
+  // The date's flight is in the trash, or went there (and maybe further) since this attempt
+  // started: what this attempt would publish is no longer wanted.
+  const started = dbTime(new Date(job.startedAt ?? 0));
+  const deleted = await env.DB.prepare(
+    `SELECT 1 FROM deleted_flights WHERE site_code = ? AND dir = ? AND restored_at IS NULL
+       AND (purged_at IS NULL OR deleted_at >= ?) LIMIT 1`,
+  )
+    .bind(code, job.dir, started)
+    .first();
+  if (deleted) return text(FLIGHT_DELETED, 409);
 
   // One UPDATE, so the claim is atomic: every CASE reads the row as it was. The horizontal
   // fills only an empty system; heights and grid fill only empty columns, and only when this
   // flight claims the horizontal now or matches the stored one exactly (code and WKT).
-  if (claimSiteCrs(site, claim).set) {
-    const h = claim.horizontal;
+  const h = claim.horizontal;
+  if (h && claimSiteCrs(site, claim).set) {
     const same = sql`(crs_code IS NULL OR (crs_code = ${h.code} AND crs_wkt = ${h.wkt}))`;
     const fillH = (value: string, column: string) =>
       sql`CASE WHEN crs_code IS NULL THEN ${value} ELSE ${sql.raw(column)} END`;
@@ -283,6 +325,18 @@ function parseClaimRequest(v: unknown): ClaimRequest | null {
   if (!Number.isInteger(o.attempt) || (o.attempt as number) < 1) return null;
   if (typeof o.site !== "string" || !/^[a-z0-9]{4}$/.test(o.site)) return null;
 
+  // No system at all: the claim only asks whether the attempt may go on.
+  if (o.horizontal === null) {
+    if (o.vertical !== null || o.grid !== null) return null;
+    return {
+      jobId: o.jobId,
+      attempt: o.attempt as number,
+      site: o.site,
+      horizontal: null,
+      vertical: null,
+      grid: null,
+    };
+  }
   const h = (o.horizontal ?? null) as Record<string, unknown> | null;
   if (!h || typeof h !== "object") return null;
   const code = str(h.code, 1, 40);

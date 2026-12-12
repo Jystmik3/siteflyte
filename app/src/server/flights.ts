@@ -90,12 +90,17 @@ export type ClaimRequest = {
   jobId: string;
   attempt: number;
   site: string;
-  horizontal: Horizontal;
+  /**
+   * Null (with vertical and grid null): only asks whether this attempt may still publish.
+   * A job with only a mesh has no system of its own to send.
+   */
+  horizontal: Horizontal | null;
   vertical: Vertical | null;
   grid: Grid | null;
 };
 export type ClaimReply = {
-  horizontal: Horizontal;
+  /** Null only when the site has no system yet (a claim that sent none). */
+  horizontal: Horizontal | null;
   vertical: Vertical | null;
   grid: Grid | null;
 };
@@ -460,13 +465,16 @@ function parseStatus(v: unknown): JobStatus | null {
 export function siteClaimReply(site: SiteRow): ClaimReply {
   const grid = site.dsmGrid?.split(",").map(Number);
   return {
-    horizontal: {
-      code: site.crsCode ?? "",
-      name: site.crsName ?? "",
-      wkt: site.crsWkt ?? "",
-      proj4: site.crsProj4 ?? "",
-      unit: (site.crsUnit ?? "m") as Unit,
-    },
+    horizontal:
+      site.crsCode === null
+        ? null
+        : {
+            code: site.crsCode,
+            name: site.crsName ?? "",
+            wkt: site.crsWkt ?? "",
+            proj4: site.crsProj4 ?? "",
+            unit: (site.crsUnit ?? "m") as Unit,
+          },
     vertical:
       site.vDatum === null
         ? null
@@ -523,6 +531,8 @@ export function claimSiteCrs(
   > | null;
   reply: ClaimReply;
 } {
+  // No system sent: the claim only asks whether the attempt may go on. Nothing is set.
+  if (!req.horizontal) return { set: null, reply: siteClaimReply(site) };
   const set: NonNullable<ReturnType<typeof claimSiteCrs>["set"]> = {};
   if (site.crsCode === null) {
     const h = req.horizontal;

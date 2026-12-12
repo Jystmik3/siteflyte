@@ -1,0 +1,30 @@
+# Refreshes the converter's conda lock (converter/container/env/conda-linux-64.lock): solves
+# env/pins.txt inside the same base image the Dockerfile uses and uploads the lock as an
+# artifact. It opens no pull request and changes nothing: download the artifact from the run's
+# page, put the file in converter/container/env/, look at the diff and commit it.
+# Run by hand from the Actions tab: "converter lock", "Run workflow".
+name: converter lock
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  refresh-lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Solve the pins in the base image
+        run: |
+          base=$(sed -n 's/^FROM \(condaforge\/miniforge3@sha256:[0-9a-f]\{64\}\)$/\1/p' converter/container/Dockerfile)
+          if [ -z "$base" ]; then
+            echo "::error::The Dockerfile's FROM line is not a digest-pinned miniforge3 image."
+            exit 1
+          fi
+          rm -f converter/container/env/conda-linux-64.lock
+          docker run --rm --platform linux/amd64 -v "$PWD/converter/container/env:/env" "$base" sh /env/lock.sh
+          head -n 3 converter/container/env/conda-linux-64.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conda-linux-64.lock
+          path: converter/container/env/conda-linux-64.lock
+          if-no-files-found: error

@@ -7,7 +7,10 @@ FROM condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92
 # The same GDAL and PDAL as QGIS 3.44.9 ships, so local and cloud conversions match.
 # untwine builds the web point cloud (COPC) on disk; PDAL's own COPC writer needs every point in
 # memory at once, which a large flight does not fit in.
-RUN mamba create -y -n geo -c conda-forge gdal=3.12.3 pdal=2.10.0 untwine=1.5.1 python=3.12 && mamba clean -afy
+# The versions are in env/pins.txt. env/install.sh installs env/conda-linux-64.lock when there is
+# one (every package by URL and checksum, made by env/lock.sh) and otherwise solves the pins.
+COPY env/ /tmp/env/
+RUN sh /tmp/env/install.sh && rm -rf /tmp/env
 ENV PATH=/opt/conda/envs/geo/bin:$PATH \
     GDAL_DATA=/opt/conda/envs/geo/share/gdal \
     PROJ_DATA=/opt/conda/envs/geo/share/proj \
@@ -15,6 +18,10 @@ ENV PATH=/opt/conda/envs/geo/bin:$PATH \
     SITEFLYTE_IMAGE=1
 
 # Obj2Tiles (a .NET build: needs ICU), the same version as the local conversion tools use.
+# Apt versions are not pinned: the base image digest fixes the Ubuntu release and the packages
+# already in it, but `apt-get update` reads today's archive, so these three can move to a newer
+# security update between builds. Pinning them would break the build as soon as the archive
+# drops the old version; the image scan in the converter workflow watches them instead.
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip libicu-dev \
     && rm -rf /var/lib/apt/lists/*
 ARG OBJ2TILES_URL=https://github.com/OpenDroneMap/Obj2Tiles/releases/download/v1.9.0/Obj2Tiles-Linux64.zip

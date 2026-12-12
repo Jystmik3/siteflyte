@@ -1,6 +1,10 @@
 # The cloud flight converter (converter/): tests the Worker and the container on every push
-# and pull request that touches it. Deploys the Worker siteflyte-converter (and builds and pushes its
-# container image) only when run by hand from the Actions tab (workflow_dispatch).
+# and pull request that touches it. Deploys the Worker siteflyte-converter (and pushes its
+# container image) only when run by hand from the Actions tab (workflow_dispatch), or by
+# `pnpm copy:update`.
+# The image is built once per run: the `image` job builds it, runs every container test inside
+# it and scans it; on a deploy it pushes that same image to the account's Cloudflare registry,
+# and `deploy` deploys the Worker with that image, by digest, instead of building it again.
 # A deploy needs two repository secrets, CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and the
 # app's address. Name and bucket are only needed for a second copy (a staging one, say).
 name: converter
@@ -33,6 +37,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # copy:update asks for the commit it checked out: the branch on GitHub must be at it, or
+      # the converter would be another build than the app it is checked against afterwards.
+      - name: Check the commit
+        env:
+          EXPECTED: ${{ inputs.revision }}
+        run: |
+          if [ -n "$EXPECTED" ] && [ "$EXPECTED" != "$GITHUB_SHA" ]; then
+            echo "::error::GitHub's $GITHUB_REF_NAME is at $GITHUB_SHA, but the update expected $EXPECTED. Push your commits (or pull), then run the update again."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -50,15 +64,76 @@ jobs:
           python-version: "3.12"
       - name: Container tests that need no GDAL
         working-directory: converter/container/tests
-        run: python -m unittest -v test_packs test_publish test_units
+        run: python -m unittest -v test_packs test_publish test_units test_status_check
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      # Only the digest (sha256:...): GitHub drops a job output that contains a secret, and the
+      # registry address contains the account id.
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      IMAGE: siteflyte-converter-ci:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build the container image
-        run: docker build -t siteflyte-converter-test converter/container
+        run: docker build -t "$IMAGE" converter/container
       - name: All container tests, inside the image
-        run: docker run --rm siteflyte-converter-test /opt/conda/envs/geo/bin/python -m unittest discover -v -s /app/tests
+        run: docker run --rm "$IMAGE" /opt/conda/envs/geo/bin/python -m unittest discover -v -s /app/tests
+      # Vulnerabilities that have a fixed version to move to: high ones are listed in the log
+      # (a warning, the run goes on); a critical one fails the run, so it is never deployed.
+      - name: Scan the image (high, reported only)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+      - name: Scan the image (critical, fails the run)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: converter/worker/package-lock.json
+      # The tested image, as it is, into the account's registry (wrangler containers push), then
+      # its digest from Docker: the deploy refers to exactly these bytes.
+      - name: Push the tested image to Cloudflare
+        id: push
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: converter/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CONVERTER_NAME: ${{ inputs.name }}
+        run: |
+          npm ci
+          repo="${CONVERTER_NAME:-siteflyte-converter}"
+          docker tag "$IMAGE" "$repo:$GITHUB_SHA"
+          npx wrangler containers push "$repo:$GITHUB_SHA"
+          remote="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$repo"
+          digest=$(docker image inspect "$remote:$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | sed -n "s|^$remote@\(sha256:[0-9a-f]\{64\}\)$|\1|p" | head -n 1)
+          if [ -z "$digest" ]; then
+            echo "::error::The pushed image's digest was not found."
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   deploy:
     if: github.event_name == 'workflow_dispatch'
-    needs: test
+    needs: image
     runs-on: ubuntu-latest
     concurrency: converter-deploy
     defaults:
@@ -74,24 +149,18 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: converter/worker/package-lock.json
-      # copy:update asks for the commit it checked out: the branch on GitHub must be at it, or
-      # the converter would be another build than the app it is checked against afterwards.
-      - name: Check the commit
-        env:
-          EXPECTED: ${{ inputs.revision }}
-        run: |
-          if [ -n "$EXPECTED" ] && [ "$EXPECTED" != "$GITHUB_SHA" ]; then
-            echo "::error::GitHub's $GITHUB_REF_NAME is at $GITHUB_SHA, but the update expected $EXPECTED. Push your commits (or pull), then run the update again."
-            exit 1
-          fi
       - run: npm ci
       - run: npx wrangler --version
-      - name: Fill in this copy's names
+      # CONVERTER_IMAGE: the image the `image` job built, tested, scanned and pushed.
+      - name: Fill in this copy's names and the tested image
         env:
           PORTAL_URL: ${{ inputs.portal_url }}
           CONVERTER_NAME: ${{ inputs.name }}
           CONVERTER_BUCKET: ${{ inputs.bucket }}
-        run: node scripts/deploy-config.mjs
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          export CONVERTER_IMAGE="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/${CONVERTER_NAME:-siteflyte-converter}@$DIGEST"
+          node scripts/deploy-config.mjs
       # A first deploy can upload the Worker and then fail to apply the container's settings;
       # Wrangler says to run the same command again, so one retry is built in.
       # SITEFLYTE_REVISION is what GET /version answers (src/version.ts).

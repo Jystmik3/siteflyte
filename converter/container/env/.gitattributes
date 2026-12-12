@@ -1,0 +1,2 @@
+# Read by sh inside Linux containers: keep LF line endings on every checkout.
+* text eol=lf

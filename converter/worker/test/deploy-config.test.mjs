@@ -30,4 +30,24 @@ describe("deploy config", () => {
     expect(() => deployConfig(base, { portalUrl: "https://p.example.com", name: 'x", "y' })).toThrow(/CONVERTER_NAME/);
     expect(() => deployConfig(base, { portalUrl: "https://p.example.com", bucket: "Files" })).toThrow(/CONVERTER_BUCKET/);
   });
+
+  const image = `registry.cloudflare.com/${"0".repeat(31)}a/siteflyte-converter@sha256:${"e".repeat(64)}`;
+
+  it("deploys a pre-built image instead of the Dockerfile when given one", () => {
+    const out = deployConfig(base, { portalUrl: "https://p.example.com", image });
+    expect(out).toContain(`"base": { "image": "${image}" }`);
+    expect(out).not.toContain("dockerfile");
+    expect(JSON.parse(out.replace(/^\s*\/\/.*$/gm, "")).containers[0].images).toEqual({ base: { image } });
+    expect(deployConfig(base, { portalUrl: "https://p.example.com" })).toContain('"dockerfile": "../container/Dockerfile"');
+  });
+
+  it("refuses an image that is not digest-pinned in the Cloudflare registry", () => {
+    for (const bad of [
+      "registry.cloudflare.com/abc/siteflyte-converter:latest",
+      image.replace("registry.cloudflare.com", "docker.io"),
+      image.replace("@sha256:", ":"),
+      `${image}" }, "x": {`,
+    ])
+      expect(() => deployConfig(base, { portalUrl: "https://p.example.com", image: bad })).toThrow(/CONVERTER_IMAGE/);
+  });
 });

@@ -573,6 +573,32 @@ replaces. To keep a broken change out of `main`, the repository owner turns thes
 required status checks in the `main` ruleset (Settings, Rules, Rulesets); that is a GitHub
 setting and nothing in the repository can switch it on.
 
+### The converter image
+
+The `converter` workflow builds the container image once per run, runs every container
+test inside it and scans it with Trivy: a critical vulnerability that has a fixed version
+fails the run, and high ones are listed in its log. A deploy then pushes that same image to
+the account's Cloudflare registry and deploys the Worker with it, by digest, so what runs is
+exactly what was tested.
+
+The base image is pinned by digest and GDAL, PDAL and untwine by version
+(`converter/container/env/pins.txt`). Everything else conda installs is locked by
+`converter/container/env/conda-linux-64.lock` once that file exists: every package by URL and
+checksum. To make it or refresh it (after changing `pins.txt`, or for security updates), run
+the `converter lock` workflow from the Actions tab and commit the file it uploads, or run
+this from the repository root with Docker:
+
+```sh
+docker run --rm --platform linux/amd64 -v "$PWD/converter/container/env:/env" condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92fdf6fbbb9b34e9a279 sh /env/lock.sh
+```
+
+(Use the digest on the Dockerfile's `FROM` line.) Until a lock is committed, the image is
+built from the pins alone, as before, and the build refuses a lock made from other pins.
+TODO: `python=3.12` is not pinned to a patch release yet; once the first lock is made, put
+the Python version it names (`lock.sh` prints it) into `pins.txt` and refresh the lock. The
+three system packages (`curl`, `unzip`, `libicu-dev`) come from the Ubuntu archive of the
+day of the build and are not pinned; the scan watches them.
+
 ## Getting help
 
 - **Something is broken:** open an issue on GitHub. Say what you did, what you expected

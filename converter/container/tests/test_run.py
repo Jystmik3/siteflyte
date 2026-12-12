@@ -176,7 +176,7 @@ class PublishGateTest(RunCase):
         self.assertEqual(status["state"], "done")
         first_delete = next(i for i, e in enumerate(gw.log) if e[0] == "delete" and e[1].startswith(PREFIX))
         self.assertEqual(gw.log[first_delete - 1][0], "claim")
-        self.assertEqual(gw.log[first_delete - 2][0], "sleep")
+        self.assertEqual(gw.log[first_delete - 2], ("sleep", convert.GRACE_S))
         self.assertGreater(first_delete, max(i for i, e in enumerate(gw.log) if e == ("put", FLIGHT)))
         self.assertEqual(gw.flight_objects(), ["2dabc121.000", "2dabc121.json", "3dabc121.000", "3dabc121.json",
                                                "flight.json"])
@@ -199,7 +199,7 @@ class PublishGateTest(RunCase):
         before = old_flight()
         gw = Bucket(before, refuse=lambda n: RuntimeError("POST claim failed after 5 tries") if n >= 1 else None)
         status = self.run_job(gw, job(previous=["2dold001", "3dold001"]))
-        self.assertEqual((status["state"], status["message"]), ("failed", CANT_CONFIRM))
+        self.assertEqual((status["state"], status["message"]), ("failed", CANT_CONFIRM + convert.KEPT))
         self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
 
     def test_a_refusal_that_isnt_409_also_publishes_nothing(self):
@@ -235,6 +235,206 @@ class PublishGateTest(RunCase):
         self.run_job(gw)
         self.assertEqual(gw.status(), newer)
         self.assertEqual(gw.flight_objects(), [])
+
+
+def fails(*a, **k):
+    raise RuntimeError("untwine was killed")
+
+
+class NewFlightTest(RunCase):
+    """No flight on the date yet: the 2D goes live early, marked partial while the 3D builds."""
+
+    def flight_writes(self, gw):
+        """Every flight.json this run wrote, in order."""
+        writes = []
+        real_put = gw.put
+
+        def put(key, data, content_type=None):
+            real_put(key, data, content_type)
+            if key == FLIGHT:
+                writes.append(json.loads(data))
+        gw.put = put
+        return writes
+
+    def test_2d_goes_live_partial_then_the_complete_flight_replaces_it(self):
+        gw = Bucket()
+        writes = self.flight_writes(gw)
+        status = self.run_job(gw)
+        self.assertEqual((status["state"], status["live"]), ("done", ["2d", "3d"]))
+        self.assertEqual(len(writes), 2)
+        self.assertEqual((writes[0]["packs"], writes[0]["layers"], writes[0].get("partial")),
+                         (["2dabc121"], ["ortho", "dsm"], True))
+        self.assertEqual((writes[1]["packs"], writes[1]["layers"]),
+                         (["2dabc121", "3dabc121"], ["ortho", "dsm", "pointcloud"]))
+        self.assertNotIn("partial", writes[1])
+        self.assertNotIn("failed3d", writes[1])
+        # The 2D was live before the point cloud was even started.
+        self.assertLess(gw.log.index(("put", FLIGHT)), gw.log.index(("put", PREFIX + "3dabc121.000")))
+        self.assertEqual(self.sleeps, [])
+        self.assertFalse([k for op, k in gw.log if op == "delete" and k.startswith(PREFIX)])
+
+    def test_a_flight_without_3d_is_written_once_and_never_partial(self):
+        gw = Bucket()
+        writes = self.flight_writes(gw)
+        status = self.run_job(gw, job(ortho=IN + "ortho/o.tif", dsm=IN + "dsm/d.tif"))
+        self.assertEqual((status["state"], status["live"]), ("done", ["2d"]))
+        self.assertEqual(len(writes), 1)
+        self.assertNotIn("partial", writes[0])
+
+    def test_3d_that_fails_leaves_the_2d_live_and_says_failed3d(self):
+        gw = Bucket()
+        writes = self.flight_writes(gw)
+        with mock.patch.object(convert, "cloud_to_copc", fails):
+            status = self.run_job(gw)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["message"], "The conversion failed at the pointcloud step. Retry it.")
+        self.assertEqual(status["live"], ["2d"])
+        self.assertEqual(len(writes), 2)
+        self.assertNotIn("partial", writes[1])
+        self.assertIs(writes[1]["failed3d"], True)
+        self.assertEqual((writes[1]["packs"], writes[1]["layers"]), (["2dabc121"], ["ortho", "dsm"]))
+        # The 2D pack is still there, and the failed3d write was asked for at the gate.
+        self.assertEqual(gw.flight_objects(), ["2dabc121.000", "2dabc121.json", "flight.json"])
+        last = max(i for i, e in enumerate(gw.log) if e == ("put", FLIGHT))
+        self.assertEqual(gw.log[last - 1][0], "claim")
+        self.assertIn(IN + "pointcloud/c.laz", gw.objects)  # raw files stay for Retry
+
+    def test_a_failed_3d_upload_deletes_only_the_3d_pack(self):
+        gw = Bucket()
+        real_put = gw.put
+
+        def put(key, data, content_type=None):
+            if key == PREFIX + "3dabc121.json":
+                raise RuntimeError("PUT failed after 5 tries")
+            real_put(key, data, content_type)
+        gw.put = put
+        status = self.run_job(gw)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(gw.flight_objects(), ["2dabc121.000", "2dabc121.json", "flight.json"])
+        self.assertIs(gw.flight()["failed3d"], True)
+
+    def test_stopped_while_3d_builds_writes_nothing_more_and_keeps_the_live_2d(self):
+        # check, the 2D write, then refused.
+        gw = Bucket(refuse=lambda n: refused_409() if n >= 2 else None)
+        writes = self.flight_writes(gw)
+        status = self.run_job(gw)
+        self.assertEqual((status["state"], status["message"]), ("failed", STOPPED))
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(gw.flight_objects(), ["2dabc121.000", "2dabc121.json", "flight.json"])
+
+    def test_a_mesh_that_fails_leaves_a_new_flight_live_without_it(self):
+        gw = Bucket()
+        writes = self.flight_writes(gw)
+        with mock.patch.object(convert, "mesh", lambda *a: ([], None)):
+            status = self.run_job(gw, job(ortho=IN + "ortho/o.tif", mesh=[IN + "mesh/mesh.obj", IN + "mesh/offset.xyz"]))
+        self.assertEqual((status["state"], status["warnings"]), ("done", [convert.MESH_FAILED]))
+        self.assertEqual(status["steps"]["mesh"], "failed")
+        self.assertEqual([w.get("partial") for w in writes], [True, None])
+        self.assertEqual(writes[1]["packs"], ["2dabc121"])
+
+
+class ReplacementTest(RunCase):
+    """A flight is live on the date: nothing of the new one shows until all of it is built."""
+
+    PREVIOUS = ["2dold001", "3dold001"]
+
+    def test_one_complete_flight_json_then_the_old_packs_go_after_the_grace(self):
+        gw = Bucket(old_flight())
+        seen = []  # flight.json as the portal would serve it at every step
+        real_put = gw.put
+
+        def put(key, data, content_type=None):
+            real_put(key, data, content_type)
+            if key.startswith(PREFIX):
+                seen.append(gw.flight()["packs"])
+        gw.put = put
+        status = self.run_job(gw, job(previous=self.PREVIOUS))
+        self.assertEqual((status["state"], status["live"]), ("done", ["2d", "3d"]))
+        # Old until the one write, then complete: never a 2D-only flight in between.
+        self.assertEqual({tuple(p) for p in seen}, {tuple(self.PREVIOUS), ("2dabc121", "3dabc121")})
+        self.assertEqual(len([e for e in gw.log if e == ("put", FLIGHT)]), 1)
+        self.assertEqual(gw.log[gw.log.index(("put", FLIGHT)) - 2:gw.log.index(("put", FLIGHT))],
+                         [("put", PREFIX + "3dabc121.json"), ("claim", 2)])
+        written = gw.flight()
+        self.assertEqual(written["layers"], ["ortho", "dsm", "pointcloud"])
+        self.assertNotIn("partial", written)
+        self.assertEqual(self.sleeps, [convert.GRACE_S])
+        self.assertEqual(gw.flight_objects(), ["2dabc121.000", "2dabc121.json", "3dabc121.000", "3dabc121.json",
+                                               "flight.json"])
+
+    def test_the_status_shows_nothing_live_until_the_end(self):
+        gw = Bucket(old_flight())
+        lives = []
+        real_put = gw.put
+
+        def put(key, data, content_type=None):
+            real_put(key, data, content_type)
+            if key == STATUS:
+                lives.append((json.loads(data)["live"], FLIGHT in gw.objects and gw.flight()["packs"]))
+        gw.put = put
+        self.run_job(gw, job(previous=self.PREVIOUS))
+        for live, packs in lives:
+            if packs == self.PREVIOUS:
+                self.assertEqual(live, [])
+
+    def test_a_3d_step_that_fails_leaves_the_old_flight_untouched(self):
+        before = old_flight()
+        gw = Bucket(before)
+        with mock.patch.object(convert, "cloud_to_copc", fails):
+            status = self.run_job(gw, job(previous=self.PREVIOUS))
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["message"], "The conversion failed at the pointcloud step. Retry it."
+                                            " The flight already on this date was left as it was.")
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
+        self.assertNotIn(("put", FLIGHT), gw.log)
+        self.assertEqual(self.sleeps, [])
+        # Only this attempt's own 2D pack was deleted.
+        self.assertEqual({k for op, k in gw.log if op == "delete"}, {PREFIX + "2dabc121.000", PREFIX + "2dabc121.json"})
+
+    def test_a_mesh_that_fails_keeps_the_old_flight_and_its_mesh(self):
+        before = old_flight()
+        gw = Bucket(before)
+        with mock.patch.object(convert, "mesh", lambda *a: ([], None)):
+            status = self.run_job(gw, job(previous=self.PREVIOUS, ortho=IN + "ortho/o.tif",
+                                          mesh=[IN + "mesh/mesh.obj", IN + "mesh/offset.xyz"]))
+        self.assertEqual((status["state"], status["message"]), ("failed", convert.MESH_FAILED_KEPT))
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
+
+    def test_a_failure_in_the_last_upload_deletes_both_of_its_packs_and_nothing_else(self):
+        before = old_flight()
+        gw = Bucket(before)
+        real_put = gw.put
+
+        def put(key, data, content_type=None):
+            if key == PREFIX + "3dabc121.json":
+                raise RuntimeError("PUT failed after 5 tries")
+            real_put(key, data, content_type)
+        gw.put = put
+        status = self.run_job(gw, job(previous=self.PREVIOUS))
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
+
+    def test_a_flight_json_the_job_wasnt_told_about_still_counts_as_live(self):
+        # previousPacks is from when the job was started; the date got a flight since.
+        before = old_flight()
+        gw = Bucket(before)
+        with mock.patch.object(convert, "cloud_to_copc", fails):
+            self.run_job(gw, job())
+        self.assertEqual({k: v for k, v in gw.objects.items() if k.startswith(PREFIX)}, before)
+
+    def test_a_retry_after_failed_3d_replaces_its_own_2d(self):
+        gw = Bucket()
+        with mock.patch.object(convert, "cloud_to_copc", fails):
+            self.run_job(gw)
+        self.assertIs(gw.flight()["failed3d"], True)
+        self.sleeps.clear()
+        status = self.run_job(gw, job(attempt=2, previous=["2dabc121"]))
+        self.assertEqual(status["state"], "done")
+        written = gw.flight()
+        self.assertEqual(written["packs"], ["2dabc122", "3dabc122"])
+        self.assertNotIn("failed3d", written)
+        self.assertEqual(gw.flight_objects(), ["2dabc122.000", "2dabc122.json", "3dabc122.000", "3dabc122.json",
+                                               "flight.json"])
 
 
 class MeshOnlyGateTest(RunCase):

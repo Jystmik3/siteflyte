@@ -2,11 +2,17 @@
 
   check       download the inputs, read their coordinate systems, claim / check the site's
   ortho, dsm  COGs (the same gdal_translate lines as build_flight.bat) and the thumbnail
-  publish 2D  pack 2d<tag> and flight.json (the map goes live)
+  publish 2D  pack 2d<tag> and flight.json (the map goes live), marked "partial" while 3D builds
   pointcloud  COPC
   mesh        3D Tiles (Obj2Tiles); a mesh that fails leaves the flight live without it
   publish 3D  pack 3d<tag> and flight.json with every layer
   done        raw inputs deleted
+
+A date that already has a live flight (a replacement, or a retry after this job's own 2D went
+live) is different: nothing of the attempt goes live until all of it is built. Its packs are
+uploaded under their own names, one flight.json is written at the end, and only then are the
+packs it replaced deleted. If any step fails, the flight that was live stays exactly as it
+was. A new flight whose 3D fails keeps its 2D live, with "failed3d" in place of "partial".
 
 Before every flight.json write, and before any pack the flight used to name is deleted, the
 portal is asked again whether this attempt may still publish (the publish gate). A conversion
@@ -79,6 +85,9 @@ TOO_MANY_RETRIES = "This upload has been retried too many times. Cancel it and u
 DISPLAY_CHECK = "The elevation colors for this flight may be off: its heights didn't convert as expected."
 OUTSIDE_GRID = "Part of this flight's elevation is outside the site's elevation grid and won't show in color."
 MESH_FAILED = "The 3D mesh couldn't be built; the flight is live without it."
+MESH_FAILED_KEPT = ("The 3D mesh couldn't be built, so the flight already on this date was left as it was. "
+                    "Check that the folder holds the .obj file, its textures and offset.xyz, then retry.")
+KEPT = " The flight already on this date was left as it was."
 NO_FLIGHT_FOR_MESH = "There's no flight on this date to add the 3D mesh to. Upload the flight first."
 MESH_ONLY_FAILED = ("The 3D mesh couldn't be built. Check that the folder holds the .obj file, its textures "
                     "and offset.xyz, then retry.")
@@ -219,6 +228,23 @@ def retire(gw, prefix, names, sleep=time.sleep, gate=None):
         delete_pack(gw, prefix, name)
 
 
+def upload_pack(gw, prefix, index, folder):
+    """Chunks first, the index last. Nothing names the pack yet: it isn't live."""
+    name = index["pack"]
+    for i in range(index["chunks"]):
+        gw.put(f"{prefix}/{chunk_name(name, i)}", os.path.join(folder, chunk_name(name, i)))
+    gw.put(f"{prefix}/{name}.json", os.path.join(folder, f"{name}.json"), content_type=JSON)
+
+
+def flight_exists(gw, prefix):
+    """A flight.json is on this date now. One that can't be read counts: it is not this
+    attempt's to write over early."""
+    try:
+        return gw.get_json(f"{prefix}/flight.json") is not None
+    except Exception:
+        return True
+
+
 def publish(gw, site, dir, entry, packs, previous, sleep=time.sleep, gate=None):
     """Uploads packs [(index, folder)], then flight.json; then deletes the `previous` packs it
     no longer names, GRACE_S later (`sleep` is how the wait happens). `gate` (publish_gate) is
@@ -226,10 +252,7 @@ def publish(gw, site, dir, entry, packs, previous, sleep=time.sleep, gate=None):
     named by nothing until then, so a refused attempt has put nothing live."""
     prefix = f"sites/{site}/{dir}"
     for index, folder in packs:
-        name = index["pack"]
-        for i in range(index["chunks"]):
-            gw.put(f"{prefix}/{chunk_name(name, i)}", os.path.join(folder, chunk_name(name, i)))
-        gw.put(f"{prefix}/{name}.json", os.path.join(folder, f"{name}.json"), content_type=JSON)
+        upload_pack(gw, prefix, index, folder)
     if gate:
         gate()
     gw.put(f"{prefix}/flight.json", json.dumps(entry).encode(), content_type=JSON)
@@ -406,14 +429,18 @@ def run(job, gw=default_gateway, sleep=time.sleep):
     src, out, packs_dir = (os.path.join(work, d) for d in ("in", "out", "packs"))
     st = Status(gw, job)
     st.start_heartbeat()
-    # Pack objects uploaded but not yet live {name: chunks}; when the 2D flight.json went up.
-    state = {"uploaded": {}, "flight_2d_at": None}
+    # Pack objects uploaded but not yet live {name: chunks}; the 2D entry (extra, layers) of a
+    # new flight that is live and says "partial".
+    state = {"uploaded": {}, "partial": None}
     gate = None  # the publish gate, once check() has claimed
+    replacing = False
 
     try:
         # Pack tags repeat every 10 attempts: never overwrite (and later delete) a live pack.
         if name2d in previous or name3d in previous:
             raise JobFailed(TOO_MANY_RETRIES)
+        # A flight is live on this date already: this attempt goes live all at once, at the end.
+        replacing = bool(previous) or flight_exists(gw, prefix)
         shutil.rmtree(work, ignore_errors=True)
         for d in (src, out, packs_dir):
             os.makedirs(d)
@@ -449,21 +476,29 @@ def run(job, gw=default_gateway, sleep=time.sleep):
             layers.append("dsm")
             st.step("dsm", "done")
 
-        # 3. publish 2D
-        st.step("publish", "running")
+        # 3. the 2D pack. A new flight goes live with it now, marked partial while its 3D builds.
+        # On a date with a live flight it is only uploaded (nothing names it yet).
         base = base_entry(job)
+        has_3d = "pointcloud" in local or bool(inputs.get("mesh"))
         files = [(n, os.path.join(out, n)) for n in PACK_2D if os.path.exists(os.path.join(out, n))]
         index2d = build_pack(name2d, files, packs_dir, site=site, dir=dir_)
         for _, path in files:  # disk: the pack holds them now
             os.remove(path)
         state["uploaded"][name2d] = index2d["chunks"]
-        publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d]), [(index2d, packs_dir)], [], gate=gate)
-        state["flight_2d_at"] = time.monotonic()
-        del state["uploaded"][name2d]  # live now: kept even if a later step fails
+        if replacing:
+            upload_pack(gw, prefix, index2d, packs_dir)
+        else:
+            st.step("publish", "running")
+            extra2d = {**extra, "partial": True} if has_3d else dict(extra)
+            publish(gw, site, dir_, flight_entry(base, extra2d, layers, [name2d]), [(index2d, packs_dir)], [],
+                    gate=gate)
+            del state["uploaded"][name2d]  # live now: kept even if a later step fails
+            if has_3d:
+                state["partial"] = (dict(extra), list(layers))
+            st.step("publish", "done")
+            st.live(["2d"])
         for i in range(index2d["chunks"]):
             os.remove(os.path.join(packs_dir, chunk_name(name2d, i)))
-        st.step("publish", "done")
-        st.live(["2d"])
 
         # 4. point cloud
         files3d = []
@@ -490,28 +525,32 @@ def run(job, gw=default_gateway, sleep=time.sleep):
                 extra["meshOffset"] = offset
                 layers.append("mesh")
                 st.step("mesh", "done")
+            elif replacing:  # the live flight may have a mesh: don't trade it for none
+                raise JobFailed(MESH_FAILED_KEPT)
             else:
                 st.data["steps"]["mesh"] = "failed"
                 st.warn(MESH_FAILED)
 
-        # 6. publish 3D; then retire the replaced flight's packs, GRACE_S after the 2D flight.json
-        since_2d = state["flight_2d_at"]
-
-        def wait_since_2d(seconds):
-            sleep(max(0.0, seconds - (time.monotonic() - since_2d)))
-
+        # 6. publish: the 3D pack, then the flight.json that names every layer. It is the only
+        # write of a replacement, and the one that drops "partial" from a new flight.
+        packs = [name2d]
+        new3d = []
         if files3d:
-            st.step("publish", "running")
             index3d = build_pack(name3d, files3d, packs_dir, site=site, dir=dir_)
             for _, path in files3d:
                 os.remove(path)
             state["uploaded"][name3d] = index3d["chunks"]
-            publish(gw, site, dir_, flight_entry(base, extra, layers, [name2d, name3d]), [(index3d, packs_dir)], [],
-                    gate=gate)
-            del state["uploaded"][name3d]  # live
+            packs.append(name3d)
+            new3d = [(index3d, packs_dir)]
+        if replacing or has_3d:
+            st.step("publish", "running")
+            publish(gw, site, dir_, flight_entry(base, extra, layers, packs), new3d, [], gate=gate)
+            state["uploaded"].clear()  # live
+            state["partial"] = None
             st.data["steps"]["publish"] = "done"
-            st.live(["2d", "3d"])
-        _quietly(retire, gw, prefix, previous, wait_since_2d, gate)
+        st.live(["2d", "3d"] if files3d else ["2d"])
+        # The replaced flight's packs, GRACE_S after the flight.json that stopped naming them.
+        _quietly(retire, gw, prefix, [p for p in previous if p not in packs], sleep, gate)
 
         # 7. done
         for key in _input_keys(inputs):
@@ -523,8 +562,18 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         else:
             traceback.print_exc()
             message = f"The conversion failed at the {st.current} step. Retry it."
+        if replacing and not isinstance(e, Stopped) and "left as it was" not in message:
+            message += KEPT
+        if state["partial"] and not isinstance(e, Stopped):
+            # Before the status says failed: the portal then ends the job, and the gate with it.
+            extra2d, layers2d = state["partial"]
+            try:
+                _mark_failed_3d(gw, prefix, flight_entry(base, {**extra2d, "failed3d": True}, layers2d, [name2d]),
+                                gate)
+            except Exception:  # stopped meanwhile, or no answer: the 2D stays live as "partial"
+                traceback.print_exc()
         st.finish("failed", message)
-        _clean_up(gw, prefix, state, previous, sleep, None if isinstance(e, Stopped) else gate)
+        _clean_up(gw, prefix, state)
     finally:
         st.stop_heartbeat()
         shutil.rmtree(work, ignore_errors=True)
@@ -540,7 +589,7 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
     src, out, packs_dir = (os.path.join(work, d) for d in ("in", "out", "packs"))
     st = Status(gw, job)
     st.start_heartbeat()
-    state = {"uploaded": {}, "flight_2d_at": None}
+    state = {"uploaded": {}}
 
     def gate():
         # A mesh-only job reads no coordinate system, and the portal's claim needs one: all
@@ -596,25 +645,25 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
             traceback.print_exc()
             message = f"The conversion failed at the {st.current} step. Retry it."
         st.finish("failed", message)
-        _clean_up(gw, prefix, state, [], sleep)
+        _clean_up(gw, prefix, state)
     finally:
         st.stop_heartbeat()
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _clean_up(gw, prefix, state, previous, sleep, gate=None):
-    """Failed: delete this attempt's pack objects that aren't live. If the new 2D went live, the
-    packs it replaced are named nowhere now: retire them too, when the publish gate still
-    allows it (no gate: a stopped attempt, which deletes nothing but its own uploads). Raw
-    files stay for Retry."""
+def _clean_up(gw, prefix, state):
+    """Failed or stopped: delete the pack objects this attempt uploaded that no flight.json
+    names. Nothing else: the packs of the flight that was live are not this attempt's to
+    delete. Raw files stay for Retry."""
     for name, chunks in state["uploaded"].items():
         _quietly(delete_pack, gw, prefix, name, chunks)
-    since = state["flight_2d_at"]
-    if since is not None and gate is not None:
-        try:
-            retire(gw, prefix, previous, lambda s: sleep(max(0.0, s - (time.monotonic() - since))), gate)
-        except Exception:
-            traceback.print_exc()
+
+
+def _mark_failed_3d(gw, prefix, entry, gate):
+    """A new flight whose 3D failed: its live 2D stays, and its flight.json says so
+    ("failed3d" where "partial" was). Asked at the publish gate like every write."""
+    gate()
+    gw.put(f"{prefix}/flight.json", json.dumps(entry).encode(), content_type=JSON)
 
 
 def _quietly(fn, *args):

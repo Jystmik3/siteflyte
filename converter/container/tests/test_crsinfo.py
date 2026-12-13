@@ -70,3 +70,31 @@ class MismatchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TiffOnlyTest(unittest.TestCase):
+    """Uploads are read as GeoTIFF and nothing else, whatever the file is called."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def _raster(self, name, driver):
+        import os
+        from osgeo import gdal
+        path = os.path.join(self.dir.name, name)
+        mem = gdal.GetDriverByName("MEM").Create("", 4, 3, 1, gdal.GDT_Byte)
+        gdal.GetDriverByName(driver).CreateCopy(path, mem)
+        return path
+
+    def test_a_geotiff_opens(self):
+        from crsinfo import size_of
+        self.assertEqual(size_of(self._raster("a.tif", "GTiff")), ("pixels", 4, 3))
+
+    def test_another_format_named_tif_is_refused(self):
+        from crsinfo import detect, min_max, size_of
+        path = self._raster("b.tif", "PNG")
+        for read in (size_of, detect, min_max):
+            with self.assertRaises(RuntimeError):
+                read(path)

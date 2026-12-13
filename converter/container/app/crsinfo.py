@@ -145,12 +145,23 @@ def _srs_of(metadata):
     return srs.get("compoundwkt") or srs.get("wkt") or ""
 
 
+# Uploaded rasters are opened as GeoTIFF and nothing else. Left to itself GDAL tries every reader
+# in the image (HDF5, Parquet, PostgreSQL, TileDB...) on a file, whatever its name says, so a
+# crafted upload could reach code the converter never needs. A COG is read by the GTiff reader.
+TIFF_ONLY = ["GTiff"]
+
+
+def open_tif(path):
+    """The raster at `path`, read as GeoTIFF only; raises if it is anything else."""
+    return gdal.OpenEx(path, gdal.OF_RASTER, allowed_drivers=TIFF_ONLY)
+
+
 def size_of(path):
     """("pixels", width, height) for a raster, ("points", count) for a point cloud: read from the
     header only, before any conversion (audit E-04)."""
     if path.lower().endswith(".laz"):
         return ("points", int(_laz_metadata(path).get("count") or 0))
-    ds = gdal.Open(path)
+    ds = open_tif(path)
     return ("pixels", ds.RasterXSize, ds.RasterYSize)
 
 
@@ -160,7 +171,7 @@ def detect(path):
     if lower.endswith(".laz"):
         return _from_wkt(path, laz_wkt(path))
     if lower.endswith((".tif", ".tiff")):
-        ds = gdal.Open(path)
+        ds = open_tif(path)
         srs = ds.GetSpatialRef()
         return _from_wkt(path, srs.ExportToWkt(["FORMAT=WKT2_2019"]) if srs else "")
     raise ValueError(f"not a raster or point cloud: {path}")
@@ -192,7 +203,7 @@ def describe_mismatch(found, site, kind):
 
 def footprint_3857(path):
     """A raster's bounds in EPSG:3857: [minx, miny, maxx, maxy]."""
-    ds = gdal.Open(path)
+    ds = open_tif(path)
     gt = ds.GetGeoTransform()
     xs = (gt[0], gt[0] + gt[1] * ds.RasterXSize + gt[2] * ds.RasterYSize)
     ys = (gt[3], gt[3] + gt[4] * ds.RasterXSize + gt[5] * ds.RasterYSize)
@@ -207,7 +218,7 @@ def footprint_3857(path):
 
 def min_max(path):
     """Exact min and max of band 1 (nodata ignored)."""
-    ds = gdal.Open(path)
+    ds = open_tif(path)
     lo, hi = ds.GetRasterBand(1).ComputeRasterMinMax(False)
     return lo, hi
 
@@ -217,7 +228,7 @@ def coarse(path, side=128):
     request this small from the file's overviews, which a COG keeps at its start: it works on
     the head of a display DSM too (convert.fetch_head). A north-up raster; bounds in its own
     coordinates."""
-    ds = gdal.Open(path)
+    ds = open_tif(path)
     band = ds.GetRasterBand(1)
     scale = max(1.0, max(ds.RasterXSize, ds.RasterYSize) / side)
     w, h = max(1, round(ds.RasterXSize / scale)), max(1, round(ds.RasterYSize / scale))

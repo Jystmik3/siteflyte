@@ -114,6 +114,8 @@ LEGACY_DISPLAY_FT = US_FT_PER_M
 ROLE_NAMES = {"ortho": "orthomosaic", "dsm": "elevation model (DSM)", "pointcloud": "point cloud"}
 
 GDAL_CACHE = ["--config", "GDAL_CACHEMAX", "4096"]
+# gdal_translate reads its input as GeoTIFF only (see crsinfo.open_tif for why).
+TIFF_IN = ["-if", "GTiff"]
 ORTHO_COG = ["-of", "COG", "-co", "TILING_SCHEME=GoogleMapsCompatible", "-co", "COMPRESS=WEBP", "-co", "QUALITY=85",
              "-co", "RESAMPLING=BILINEAR", "-co", "OVERVIEW_RESAMPLING=AVERAGE", "-co", "NUM_THREADS=ALL_CPUS",
              "-co", "BIGTIFF=IF_SAFER", "-co", "ADD_ALPHA=YES"]
@@ -595,8 +597,8 @@ def run(job, gw=default_gateway, sleep=time.sleep):
 
         # 2. ortho, dsm
         st.step("ortho", "running")
-        sh(["gdal_translate", "-q", *ORTHO_COG, *GDAL_CACHE, local["ortho"], os.path.join(out, "ortho.cog.tif")])
-        sh(["gdal_translate", "-q", "-of", "JPEG", "-outsize", "512", "0", "-b", "1", "-b", "2", "-b", "3",
+        sh(["gdal_translate", "-q", *TIFF_IN, *ORTHO_COG, *GDAL_CACHE, local["ortho"], os.path.join(out, "ortho.cog.tif")])
+        sh(["gdal_translate", "-q", *TIFF_IN, "-of", "JPEG", "-outsize", "512", "0", "-b", "1", "-b", "2", "-b", "3",
             os.path.join(out, "ortho.cog.tif"), os.path.join(out, "thumb.jpg")])
         os.remove(local["ortho"])
         st.step("ortho", "done")
@@ -905,8 +907,8 @@ def dsm(path, out, reply, found, st, find_previous=None):
     footprint = crsinfo.footprint_3857(path)
     # The site's grid; this flight's own if the site has none (its system wasn't stored exactly).
     grid = reply.get("grid") or site_grid(footprint)
-    sh(["gdal_translate", "-q", *DSM_NATIVE_COG, *GDAL_CACHE, path, native])
-    sh(["gdal_translate", "-q", *DSM_DISPLAY_COG, "-co", "EXTENT=" + ",".join(repr(float(v)) for v in grid),
+    sh(["gdal_translate", "-q", *TIFF_IN, *DSM_NATIVE_COG, *GDAL_CACHE, path, native])
+    sh(["gdal_translate", "-q", *TIFF_IN, *DSM_DISPLAY_COG, "-co", "EXTENT=" + ",".join(repr(float(v)) for v in grid),
         *GDAL_CACHE, path, display])
     if outside_grid(footprint, grid):
         st.warn(OUTSIDE_GRID)

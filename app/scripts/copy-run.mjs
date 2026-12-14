@@ -5,7 +5,12 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { converterAddress, repoFromRemote, withRetries } from "./copy-lib.mjs";
+import {
+  converterAddress,
+  repoFromRemote,
+  sendOnce,
+  withRetries,
+} from "./copy-lib.mjs";
 import { parseHealth, parseVersion } from "./update-lib.mjs";
 
 export const appDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -13,6 +18,12 @@ export const repoDir = join(appDir, "..");
 export const viewerDir = join(repoDir, "viewer");
 
 export class Stop extends Error {}
+/** A request that changes something did not get an answer from GitHub (it may still have got through). */
+class Unreached extends Error {
+  constructor(cause) {
+    super(cause?.cause?.message ?? cause?.message ?? String(cause), { cause });
+  }
+}
 export const stop = (message) => {
   throw new Stop(message);
 };
@@ -106,7 +117,7 @@ export function github() {
       "No GitHub sign-in found. Install the GitHub CLI and run `gh auth login`, or set GITHUB_TOKEN to a token that may run workflows on this repository.",
     );
   const base = `https://api.github.com/repos/${repo.owner}/${repo.repo}`;
-  const api = async (path, init = {}) => {
+  const api = async (path, { unreachedThrows, ...init } = {}) => {
     const send = async () => {
       const res = await fetch(`${base}${path}`, {
         ...init,
@@ -127,12 +138,15 @@ export function github() {
     // A read is asked again when the connection drops or GitHub is briefly unavailable: the
     // wait for the converter build makes one every 20 s for up to 45 minutes, and one dropped
     // connection used to end the whole command. A request that changes something (starting
-    // the workflow) is sent once, since a repeat could start it twice.
+    // the workflow) is sent once here, since a repeat could start it twice; with
+    // `unreachedThrows` the dropped connection is thrown as Unreached so the caller can check
+    // whether it got through before sending it again (startConverter does).
     const read = !init.method || init.method === "GET";
     let res;
     try {
       res = await (read ? withRetries(send) : send());
     } catch (e) {
+      if (!read && unreachedThrows) throw new Unreached(e);
       stop(
         `GitHub couldn't be reached for ${init.method ?? "GET"} ${path}${read ? " after 5 tries" : ""} (${e?.cause?.message ?? e?.message ?? e}). Check the connection, then look at the repository's Actions tab before running this again.`,
       );
@@ -180,29 +194,65 @@ export async function startConverter(
   { portalUrl, converter, bucket, ref, revision },
 ) {
   const since = Date.now() - 15_000;
-  await gh.api("/actions/workflows/converter.yml/dispatches", {
-    method: "POST",
-    body: JSON.stringify({
-      ref,
-      // The workflow stops if GitHub's `ref` is not at this commit (not pushed, or moved on).
-      inputs: {
-        portal_url: portalUrl,
-        name: converter,
-        bucket,
-        ...(revision ? { revision } : {}),
+  const listRuns = async () =>
+    (
+      await (
+        await gh.api(
+          "/actions/workflows/converter.yml/runs?event=workflow_dispatch&per_page=20",
+        )
+      ).json()
+    ).workflow_runs ?? [];
+  const findRun = async () =>
+    (await listRuns()).find((r) => Date.parse(r.created_at) >= since) ?? null;
+  // Runs that existed before the first send. After a dropped start request, only a run not in
+  // this list counts as ours (no clock comparison), and GitHub is watched for about 30 s before
+  // anything is sent again, since a new run can take several seconds to be listed.
+  const before = new Set((await listRuns()).map((r) => r.id));
+  const newRun = async () => {
+    for (let i = 0; i < 6; i++) {
+      await sleep(5_000);
+      const run = (await listRuns()).find((r) => !before.has(r.id));
+      if (run) return run;
+    }
+    return null;
+  };
+  const dispatch = () =>
+    gh.api("/actions/workflows/converter.yml/dispatches", {
+      method: "POST",
+      unreachedThrows: true,
+      body: JSON.stringify({
+        ref,
+        // The workflow stops if GitHub's `ref` is not at this commit (not pushed, or moved on).
+        inputs: {
+          portal_url: portalUrl,
+          name: converter,
+          bucket,
+          ...(revision ? { revision } : {}),
+        },
+      }),
+    });
+  // A dropped connection on the start request used to end the command (twice on Dec 13).
+  // It is sent again only after GitHub shows no new run for about 30 s.
+  let run;
+  try {
+    run = await sendOnce(dispatch, newRun, {
+      again: (e) => e instanceof Unreached,
+      wait: (ms) => {
+        note(
+          "GitHub didn't answer the start request; watching for about 30 s to see whether it got through before sending it again.",
+        );
+        return sleep(ms);
       },
-    }),
-  });
-  let run = null;
+    });
+  } catch (e) {
+    if (!(e instanceof Unreached)) throw e;
+    stop(
+      `GitHub couldn't be reached to start the converter workflow after 4 tries (${e.message}). Check the connection, then look at the repository's Actions tab before running this again.`,
+    );
+  }
   for (let i = 0; i < 30 && !run; i++) {
     await sleep(4_000);
-    const res = await gh.api(
-      "/actions/workflows/converter.yml/runs?event=workflow_dispatch&per_page=10",
-    );
-    run =
-      ((await res.json()).workflow_runs ?? []).find(
-        (r) => Date.parse(r.created_at) >= since,
-      ) ?? null;
+    run = await findRun();
   }
   if (!run)
     stop(

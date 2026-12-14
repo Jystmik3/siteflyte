@@ -232,7 +232,11 @@ export function parseArgs(argv, { values = [], flags = [] }) {
  */
 export async function withRetries(
   once,
-  { tries = 5, again = () => true, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+  {
+    tries = 5,
+    again = () => true,
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+  } = {},
 ) {
   for (let n = 1; ; n++) {
     try {
@@ -240,6 +244,36 @@ export async function withRetries(
     } catch (e) {
       if (n >= tries || !again(e)) throw e;
       await wait(1000 * 2 ** n);
+    }
+  }
+}
+
+/**
+ * Sends a request that starts something (such as a GitHub workflow run) where a repeat could
+ * start it twice. When `send` fails in a way `again(error)` says may pass, `started()` is asked
+ * whether the first try got through anyway; only when it says no is the request sent again, up
+ * to `tries` sends in all, waiting 2 s, 4 s, 8 s... between them. Returns what `started()`
+ * found when a failed send had in fact got through, or null when a send succeeded.
+ */
+export async function sendOnce(
+  send,
+  started,
+  {
+    tries = 4,
+    again = () => true,
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+  } = {},
+) {
+  for (let n = 1; ; n++) {
+    try {
+      await send();
+      return null;
+    } catch (e) {
+      if (!again(e)) throw e;
+      await wait(1000 * 2 ** n);
+      const found = await started();
+      if (found) return found;
+      if (n >= tries) throw e;
     }
   }
 }

@@ -16,6 +16,7 @@ import {
   repoFromRemote,
   setVar,
   stripJsonc,
+  sendOnce,
   withRetries,
 } from "../../scripts/copy-lib.mjs";
 
@@ -214,7 +215,10 @@ describe("withRetries", () => {
   it("gives up after the last try with the last failure", async () => {
     let calls = 0;
     await expect(
-      withRetries(async () => (calls++, drop()), { tries: 5, wait: async () => {} }),
+      withRetries(async () => (calls++, drop()), {
+        tries: 5,
+        wait: async () => {},
+      }),
     ).rejects.toThrow("fetch failed");
     expect(calls).toBe(5);
   });
@@ -228,5 +232,71 @@ describe("withRetries", () => {
       }),
     ).rejects.toThrow();
     expect(calls).toBe(1);
+  });
+});
+
+describe("sendOnce", () => {
+  const drop = () => {
+    throw new TypeError("fetch failed");
+  };
+  const noWait = { wait: async () => {} };
+
+  it("sends once when the first send is answered", async () => {
+    let sends = 0;
+    let checks = 0;
+    const found = await sendOnce(
+      async () => void sends++,
+      async () => (checks++, null),
+      noWait,
+    );
+    expect(found).toBeNull();
+    expect([sends, checks]).toEqual([1, 0]);
+  });
+
+  it("doesn't send again when the dropped send got through", async () => {
+    let sends = 0;
+    const found = await sendOnce(
+      async () => (sends++, drop()),
+      async () => ({ id: 7 }),
+      noWait,
+    );
+    expect(found).toEqual({ id: 7 });
+    expect(sends).toBe(1);
+  });
+
+  it("sends again only after seeing nothing started", async () => {
+    const log: string[] = [];
+    let sends = 0;
+    const found = await sendOnce(
+      async () => (log.push("send"), ++sends < 2 ? drop() : undefined),
+      async () => (log.push("check"), null),
+      noWait,
+    );
+    expect(found).toBeNull();
+    expect(log).toEqual(["send", "check", "send"]);
+  });
+
+  it("gives up after the last try with the last failure", async () => {
+    let sends = 0;
+    await expect(
+      sendOnce(
+        async () => (sends++, drop()),
+        async () => null,
+        { tries: 4, ...noWait },
+      ),
+    ).rejects.toThrow("fetch failed");
+    expect(sends).toBe(4);
+  });
+
+  it("doesn't retry a failure that won't pass", async () => {
+    let sends = 0;
+    await expect(
+      sendOnce(
+        async () => (sends++, drop()),
+        async () => null,
+        { again: () => false, ...noWait },
+      ),
+    ).rejects.toThrow("fetch failed");
+    expect(sends).toBe(1);
   });
 });

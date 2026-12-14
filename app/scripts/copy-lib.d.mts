@@ -55,3 +55,12 @@ export function withRetries<T>(
     wait?: (ms: number) => Promise<unknown>;
   },
 ): Promise<T>;
+export function sendOnce<T>(
+  send: () => Promise<unknown>,
+  started: () => Promise<T | null>,
+  opts?: {
+    tries?: number;
+    again?: (error: unknown) => boolean;
+    wait?: (ms: number) => Promise<unknown>;
+  },
+): Promise<T | null>;

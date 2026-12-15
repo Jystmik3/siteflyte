@@ -325,13 +325,16 @@ async function openPanorama(p, dataBase, seq = openSeq) {
       }
     : { panorama: `${files}/phone.jpg` };
   showBox(p);
-  // The image's center faces `yaw` (the drone's heading when it was taken). Turning the sphere by
-  // that much makes the viewer's yaw a compass heading, so the compass points true north.
+  // The image's center faces `yaw` (the drone's heading when it was taken). Photo Sphere Viewer's
+  // `pan` turns the sphere the opposite way to its own yaw (a pan of +a puts the image center at
+  // viewer yaw -a), so the sphere is turned by -yaw: the image center then sits at viewer yaw
+  // `yaw`, the viewer's yaw is a compass heading, and north is north. With +yaw a 90° heading
+  // came out about 180° off (HHES, 2026-12-14); headings near 0° hid it.
   const yaw = (p.yaw ?? 0) * Math.PI / 180;
   viewer = new Viewer({
     container: document.getElementById('pano-view'),
     ...tiled,
-    sphereCorrection: { pan: yaw },
+    sphereCorrection: { pan: -yaw },
     defaultYaw: yaw,
     defaultPitch: -0.35, // a little below the horizon, toward the site
     defaultZoomLvl: 20,

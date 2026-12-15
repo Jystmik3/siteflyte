@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { threeDState, threeDNote, threeDLink, THREE_D_CONVERTING, THREE_D_FAILED } from './threed.js';
+import { threeDState, threeDNote, threeDLink, THREE_D_CONVERTING, THREE_D_FAILED, detailLevel, detailThreshold } from './threed.js';
 
 const flight = { dir: '20261117', date: '2026-11-17', layers: ['ortho', 'dsm'] };
 
@@ -27,4 +27,12 @@ test('a flight whose 3D failed says so, even if it is also marked partial', () =
 
 test('only true counts as a flag', () => {
   assert.equal(threeDState({ ...flight, partial: 'yes', failed3d: 1 }), null);
+});
+
+test('point cloud detail is normal unless high was chosen', () => {
+  assert.equal(detailLevel('high'), 'high');
+  for (const v of [null, undefined, '', 'normal', 'HIGH', 'ultra', '0.1']) assert.equal(detailLevel(v), 'normal');
+  assert.equal(detailThreshold('normal'), 1);
+  assert.equal(detailThreshold('high'), 0.5);
+  assert.equal(detailThreshold('anything else'), 1);
 });

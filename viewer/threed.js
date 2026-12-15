@@ -26,3 +26,18 @@ export function threeDLink(f) {
   if (s === 'failed') return { text: '3D (none)', title: THREE_D_FAILED };
   return { text: '3D', title: '' };
 }
+
+// Point cloud detail. Giro3D loads a finer part of the cloud once its screen error passes
+// `subdivisionThreshold` (default 1); lower loads finer parts sooner: more points on screen,
+// more downloading and more memory. Giro3D warns that below 1 can crash a weak device, so
+// "normal" stays the default and "high" is the viewer's own choice, kept on that browser.
+export const DETAIL_KEY = 'siteflyte.3d.detail';
+export const DETAIL = { normal: 1, high: 0.5 };
+
+/** The detail level a stored value names: 'high' or 'normal' (anything else). */
+export function detailLevel(stored) {
+  return stored === 'high' ? 'high' : 'normal';
+}
+
+/** Giro3D's subdivisionThreshold for a detail level. */
+export const detailThreshold = (level) => DETAIL[detailLevel(level)];

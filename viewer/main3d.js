@@ -13,7 +13,7 @@ import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js'
 import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
 import { setupMeasure3d } from './measure3d.js';
-import { threeDNote } from './threed.js';
+import { threeDNote, DETAIL_KEY, detailLevel, detailThreshold } from './threed.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (m) => { $('status').textContent = m; };
@@ -102,6 +102,8 @@ instance.addEventListener('before-render', () => {
 const DECODERS = decoderPaths(location.href);
 setLazPerfPath(DECODERS.lazPerf);
 const t0 = performance.now();
+let detail = 'normal';
+try { detail = detailLevel(localStorage.getItem(DETAIL_KEY)); } catch {}
 const sets = flights.map((f, i) => {
   const set = { f, cloud: null, mesh: null, box: null };
   if (has(f, 'pointcloud')) {
@@ -109,6 +111,9 @@ const sets = flights.map((f, i) => {
     set.cloud.pointSize = 2;
     set.cloud.clippingPlanes = clipFor(i);
     set.ready = instance.add(set.cloud).then(() => {
+      // Only once added: Giro3D's setter tells the instance, which a new cloud doesn't have yet.
+      set.added = true;
+      set.cloud.subdivisionThreshold = detailThreshold(detail);
       const attrs = set.cloud.getSupportedAttributes().map((a) => a.name);
       const color = attrs.find((n) => /^colou?r$/i.test(n));
       if (color) { set.cloud.setColoringMode('attribute'); set.cloud.setActiveAttribute(color); }
@@ -179,6 +184,17 @@ if (!sets.some((s) => s.cloud)) status((!view.compare && threeDNote(view.flight)
 const each = (fn) => sets.forEach((s) => fn(s));
 $('lyr-pc').onchange = (e) => each((s) => { if (s.cloud) { s.cloud.visible = e.target.checked; instance.notifyChange(s.cloud); } });
 $('lyr-mesh').onchange = (e) => each((s) => { if (s.mesh) { s.mesh.visible = e.target.checked; instance.notifyChange(s.mesh); } });
+const showDetail = () => document.querySelectorAll('#pt-detail button').forEach((b) => b.classList.toggle('on', b.dataset.detail === detail));
+showDetail();
+document.querySelectorAll('#pt-detail button').forEach((b) => {
+  b.onclick = () => {
+    detail = detailLevel(b.dataset.detail);
+    try { localStorage.setItem(DETAIL_KEY, detail); } catch {}
+    showDetail();
+    // A cloud still being added takes the new level when it is (set.ready above).
+    each((s) => { if (s.cloud && s.added) s.cloud.subdivisionThreshold = detailThreshold(detail); });
+  };
+});
 $('pt-size').oninput = (e) => each((s) => { if (s.cloud) { s.cloud.pointSize = Number(e.target.value); instance.notifyChange(s.cloud); } });
 
 setInterval(() => {

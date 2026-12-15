@@ -193,7 +193,7 @@ body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
 .profile-stats .profile-caution { border-left-color:#ffcc00; color:#ffcc00; }
 
 /* Public share links (site.json markups: "none"): the map alone, no measuring or markups. */
-body.no-measure #measure-title, body.no-measure .tools, body.no-measure #vol-opts, body.no-measure #measure-hint,
+body.no-measure #measure-title, body.no-measure .tools:not(#pt-detail), body.no-measure #vol-opts, body.no-measure #measure-hint,
 body.no-measure #measure-list, body.no-measure #result, body.no-measure #details, body.no-measure #details-handle { display:none !important; }
 
 /* A flight replaced while the page is open (site.js watchFlightUpdates): one banner, not blocking. */

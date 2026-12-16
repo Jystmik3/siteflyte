@@ -46,6 +46,34 @@ A copy is four things in your Cloudflare account, all made by one command: the a
 Worker at your own address), a D1 database, an R2 bucket, and a flight converter (a second
 Worker that runs a container).
 
+### Setting up Cloudflare (once)
+
+Skip this if you already have a Cloudflare account with your domain in it and the Workers
+Paid plan. Cloudflare changes its dashboard often, so the steps say what to do rather than
+which button to press.
+
+1. **Make a Cloudflare account** at [cloudflare.com](https://www.cloudflare.com) and
+   confirm the email it sends. Turn on two-factor sign-in (My Profile, Authentication):
+   this account will hold your clients' flight data.
+2. **Put your domain in the account.**
+   - Bought from Cloudflare: it is there already.
+   - Bought elsewhere (GoDaddy, Namecheap, Squarespace and so on): add it as a site in
+     Cloudflare, choose the Free plan for the domain, and Cloudflare gives you two
+     nameservers. At the company you bought the domain from, replace its nameservers with
+     those two. Cloudflare emails you when the domain is active, usually within an hour,
+     sometimes up to a day. Your current website and email keep working if Cloudflare
+     copied all the existing DNS records; compare them against the old ones before you
+     switch.
+3. **Move to the Workers Paid plan**, $5 a month (Workers & Pages, Plans). This adds a
+   payment card to the account.
+4. **Turn on R2** (R2 Object Storage in the dashboard). It asks you to confirm the card
+   even on the paid plan. Storage is billed by use; there is no monthly R2 charge.
+
+**For "We set it up for you":** do steps 1 to 4, then invite us to the account instead of
+sending a password. In Manage Account, Members, invite the email we give you with a role
+that can edit Workers, D1, R2 and DNS (Administrator is simplest). After the hand-over,
+remove that member yourself; nothing in the copy depends on it.
+
 ### Before you start
 
 On your computer: Node 22 or newer, pnpm, and git. **You do not need Docker:** the
@@ -398,8 +426,13 @@ not answer, for a few seconds on a small copy, so pick a quiet hour.
 Windows (Task Scheduler, every day at 2:30 AM, as the signed-in user):
 
 ```
-schtasks /Create /TN "SiteFlyte backup" /SC DAILY /ST 02:30 /TR "cmd /c cd /d C:\path\to\siteflyte\app && pnpm copy:backup --all --to \\nas\backups\siteflyte >> \\nas\backups\siteflyte\backup.log 2>&1"
+schtasks /Create /TN "SiteFlyte backup" /SC DAILY /ST 02:30 /TR "cmd /c cd /d C:\path\to\siteflyte\app && node scripts\copy-backup.mjs --all --to \\nas\backups\siteflyte >> \\nas\backups\siteflyte\backup.log 2>&1"
 ```
+
+Run the script with `node`, not `pnpm copy:backup`, when the folder is a network path
+(`\\nas\...`): on Windows pnpm doubles the backslashes it passes on, and `\\\\nas` then
+means a folder on the C: drive. A drive letter (`Y:\backups`) works either way. Weekly is
+enough if you fly less often: `/SC WEEKLY /D SUN /ST 20:00`.
 
 Linux or Mac (cron; keep the three variables in a file only you can read, `chmod 600`):
 

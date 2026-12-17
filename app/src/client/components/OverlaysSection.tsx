@@ -36,7 +36,8 @@ type Overlay = {
   ready: boolean;
 };
 
-export function OverlaysSection({ code }: { code: string }) {
+/** closed: the site is closed, so plans can be seen and downloaded but not added, placed, renamed or deleted. */
+export function OverlaysSection({ code, closed = false }: { code: string; closed?: boolean }) {
   const base = `/data/${code.toLowerCase()}/overlays`;
   const viewer = (id: string) =>
     `/viewer/map?data=${encodeURIComponent(`/data/${code.toLowerCase()}`)}&place=${id}`;
@@ -184,6 +185,7 @@ export function OverlaysSection({ code }: { code: string }) {
         Plan sheets laid over the map on every date, with an opacity slider for everyone. Upload
         the plan as a PDF (pick the sheet from a set), PNG or JPG; a white background is made
         clear. After the upload, line it up on the map by matching points or by dragging.
+        {closed && " This site is closed, so no plan can be added, placed, renamed or deleted until an owner reopens it."}
       </Text>
       {error && <p className="text-destructive">{error}</p>}
       {notice && <p className="text-muted-foreground">{notice}</p>}
@@ -196,6 +198,7 @@ export function OverlaysSection({ code }: { code: string }) {
             <div className="min-w-0 flex-1 space-y-1">
               <Input
                 defaultValue={o.name}
+                disabled={closed}
                 placeholder="Name, e.g. C201-204 Grading"
                 maxLength={80}
                 aria-label="Plan name"
@@ -213,7 +216,7 @@ export function OverlaysSection({ code }: { code: string }) {
                 {` · ${o.width} × ${o.height} px`}
               </p>
             </div>
-            {o.ready && (
+            {o.ready && !closed && (
               <a
                 href={viewer(o.id)}
                 target="_blank"
@@ -231,12 +234,16 @@ export function OverlaysSection({ code }: { code: string }) {
             >
               <Download className="size-4" />
             </a>
-            <Button size="icon-xs" variant="ghost" aria-label={`Delete ${o.name || "plan"}`} onClick={() => void remove(o)}>
-              <Trash2 />
-            </Button>
+            {!closed && (
+              <Button size="icon-xs" variant="ghost" aria-label={`Delete ${o.name || "plan"}`} onClick={() => void remove(o)}>
+                <Trash2 />
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      {!closed && (
+      <>
       <input
         ref={input}
         type="file"
@@ -298,6 +305,8 @@ export function OverlaysSection({ code }: { code: string }) {
         </label>
         {busy && <span className="text-muted-foreground">{busy}</span>}
       </div>
+      </>
+      )}
     </section>
   );
 }

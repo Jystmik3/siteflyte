@@ -48,7 +48,18 @@ const FT_PER_M = 3.28084;
 const PART = 50 * 1024 * 1024;
 const minutes = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
-export function PanoramasSection({ code, flights, only }: { code: string; flights: Flight[]; only?: string }) {
+export function PanoramasSection({
+  code,
+  flights,
+  only,
+  closed = false,
+}: {
+  code: string;
+  flights: Flight[];
+  only?: string;
+  /** The site is closed: items can be seen and downloaded, not added, renamed, moved or deleted. */
+  closed?: boolean;
+}) {
   const base = `/data/${code.toLowerCase()}/panoramas`;
   const [panos, setPanos] = useState<Panorama[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -271,7 +282,9 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
         Drone photos and stitched 360° panoramas (JPG, straight from the drone), and drone videos.
         Each one is pinned on the map where it was taken; photos show which way the camera faced,
         and a video shows its flight path. Everyone who can open the site sees them.
-        {only && ` Everything added here is filed under ${longDate(only)}, whatever day the camera recorded.`}
+        {closed
+          ? " This site is closed, so nothing can be added, renamed, moved or deleted until an owner reopens it."
+          : only && ` Everything added here is filed under ${longDate(only)}, whatever day the camera recorded.`}
       </Text>
       {error && <p className="text-destructive">{error}</p>}
       <ul className="divide-y divide-border rounded-lg border border-border">
@@ -292,6 +305,7 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
             <div className="min-w-0 flex-1 space-y-1">
               <Input
                 defaultValue={p.name}
+                disabled={closed}
                 placeholder={p.kind === "photo" ? "Name, e.g. North elevation" : "Name, e.g. North parking lot"}
                 maxLength={80}
                 aria-label={p.kind === "photo" ? "Photo name" : "Panorama name"}
@@ -309,6 +323,7 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
                 <select
                   value={p.flightDir}
                   aria-label={only ? "Move to another date" : "Flight date"}
+                  disabled={closed}
                   className="rounded border border-border bg-card"
                   onChange={(e) => void patch(p.id, { flightDir: e.target.value })}
                 >
@@ -330,12 +345,16 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
                 <Download className="size-4" />
               </a>
             )}
-            <Button size="icon-xs" variant="ghost" aria-label={`Delete ${p.name || "panorama"}`} onClick={() => void remove(p)}>
-              <Trash2 />
-            </Button>
+            {!closed && (
+              <Button size="icon-xs" variant="ghost" aria-label={`Delete ${p.name || "panorama"}`} onClick={() => void remove(p)}>
+                <Trash2 />
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      {!closed && (
+      <>
       <input
         ref={input}
         type="file"
@@ -404,6 +423,8 @@ export function PanoramasSection({ code, flights, only }: { code: string; flight
             </p>
           )}
         </div>
+      )}
+      </>
       )}
     </section>
   );

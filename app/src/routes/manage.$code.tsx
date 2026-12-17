@@ -29,7 +29,7 @@ import { CopyButton } from "@/client/components/CopyButton";
 import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
 import { PageHeader } from "@/client/components/PageHeader";
-import { longDate } from "@/client/lib/dates";
+import { localDate, longDate } from "@/client/lib/dates";
 import {
   closeSite,
   createShare,
@@ -42,18 +42,6 @@ import {
   setShareEnabled,
 } from "@/serverFunctions/sites";
 
-// Times are stored in UTC. Show the date in one fixed zone (a per-copy setting later), rather than the
-// browser's zone so the server render and the browser agree: "2026-11-19".
-const denverDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Denver",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-function localDate(s: string) {
-  const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.replace(" ", "T")}Z`);
-  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : denverDate.format(d);
-}
 
 export const Route = createFileRoute("/manage/$code")({
   loader: ({ params }) => getSite({ data: { code: params.code } }),
@@ -100,7 +88,11 @@ function SitePage() {
     >
       <PageHeader
         title={`Manage ${site.name}`}
-        description="Open a date to upload its flight, photos and videos. Share links, plans and the logo are for the whole site."
+        description={
+          site.closedAt
+            ? "This site is closed and read-only. Open a date to see what is on it. Share links work as before."
+            : "Open a date to upload its flight, photos and videos. Share links, plans and the logo are for the whole site."
+        }
         actions={
           <>
             <Button
@@ -193,14 +185,15 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
         />
       )}
 
-      <DatesSection code={code} flights={data.flights} />
+      <DatesSection code={code} flights={data.flights} closed={!!data.site.closedAt} />
 
       {data.trash.length + data.deletedItems.length > 0 && (
         <Block
           title="Recently deleted"
           description={
             "A deleted flight, photo, panorama, video, plan or markup can be restored for 30 days; after that it is removed for good. Until a deleted flight is restored or removed, no new flight can be uploaded for its date." +
-            (data.owner ? "" : " An owner can restore these.")
+            (data.owner ? "" : " An owner can restore these.") +
+            (data.site.closedAt ? " While the site is closed, only markups can be restored." : "")
           }
         >
           {data.deletedItems.length > 0 && (
@@ -223,7 +216,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                         : `${t.daysLeft} ${t.daysLeft === 1 ? "day" : "days"} left`)
                     }
                     endContent={
-                      data.owner ? (
+                      data.owner && (!data.site.closedAt || t.source === "markup") ? (
                         <Button
                           label="Restore"
                           size="sm"
@@ -258,7 +251,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                       : `${t.daysLeft} ${t.daysLeft === 1 ? "day" : "days"} left`)
                   }
                   endContent={
-                    data.owner ? (
+                    data.owner && !data.site.closedAt ? (
                       <HStack gap={2} vAlign="center">
                         <Button
                           label="Restore"
@@ -434,9 +427,9 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
         </Card>
       </Block>
 
-      <OverlaysSection code={code} />
+      <OverlaysSection code={code} closed={!!data.site.closedAt} />
 
-      <ClientLogoSection code={code} />
+      <ClientLogoSection code={code} closed={!!data.site.closedAt} />
 
       {data.owner && data.crs?.canReset && (
         <Block

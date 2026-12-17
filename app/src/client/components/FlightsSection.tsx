@@ -183,10 +183,13 @@ export function FlightsSection({
   code,
   flights: allFlights,
   only,
+  closed = false,
 }: {
   code: string;
   flights: Flight[];
   only?: string;
+  /** The site is closed: nothing can be uploaded, replaced or deleted, so no control for it shows. */
+  closed?: boolean;
 }) {
   const router = useRouter();
   const flights = only ? allFlights.filter((f) => f.dir === only) : allFlights;
@@ -608,6 +611,12 @@ export function FlightsSection({
   return (
     <section className="space-y-3">
       <Heading level={2}>{only ? "Flight data" : "Flights"}</Heading>
+      {closed ? (
+        <Text type="supporting" color="secondary">
+          This site is closed, so no flight can be uploaded, replaced or
+          deleted until an owner reopens it.
+        </Text>
+      ) : (
       <Text type="supporting" color="secondary">
         Upload the export folder from your photogrammetry software. The
         orthomosaic, elevation model (DSM), point cloud and 3D mesh are found by
@@ -619,6 +628,7 @@ export function FlightsSection({
         To add or replace only the 3D mesh of a flight, pick the mesh folder by
         itself.
       </Text>
+      )}
       {error && <p className="text-destructive">{error}</p>}
 
       <ul className="divide-y divide-border rounded-lg border border-border">
@@ -645,14 +655,16 @@ export function FlightsSection({
                 <span className="text-muted-foreground"> · 3D still converting</span>
               ) : null}
             </div>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={`Delete the ${shortDate(f.dir)} flight`}
-              onClick={() => setDeleting(f)}
-            >
-              <Trash2 />
-            </Button>
+            {!closed && (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Delete the ${shortDate(f.dir)} flight`}
+                onClick={() => setDeleting(f)}
+              >
+                <Trash2 />
+              </Button>
+            )}
           </li>
         ))}
       </ul>
@@ -715,7 +727,7 @@ export function FlightsSection({
         </div>
       )}
 
-      {unfinished.map((j) => (
+      {!closed && unfinished.map((j) => (
         <div
           key={j.id}
           className="space-y-2 rounded-lg border border-border p-3"
@@ -775,6 +787,7 @@ export function FlightsSection({
           flight={allFlights.find((f) => f.dir === j.dir)}
           error={jobErrors[j.id]}
           working={working === j.id}
+          closed={closed}
           onRetry={() =>
             void act(j.id, () => api(`${base}/jobs/${j.id}/retry`, "POST"))
           }
@@ -784,6 +797,8 @@ export function FlightsSection({
         />
       ))}
 
+      {!closed && (
+      <>
       <input
         ref={folder}
         type="file"
@@ -813,8 +828,10 @@ export function FlightsSection({
         </Button>
         {busy && <Spinner className="text-muted-foreground" />}
       </div>
+      </>
+      )}
 
-      {picked && !busy && (
+      {picked && !busy && !closed && (
         <div className="space-y-3 rounded-lg border border-border p-3">
           <p className="font-medium">
             {picked.found.inputs.length > 0
@@ -1028,6 +1045,7 @@ function JobCard({
   working,
   onRetry,
   onDismiss,
+  closed = false,
 }: {
   job: PolledJob;
   flight?: Flight;
@@ -1035,6 +1053,7 @@ function JobCard({
   working: boolean;
   onRetry: () => void;
   onDismiss: () => void;
+  closed?: boolean;
 }) {
   // A finished job in the list carries no live layers (the converter's status isn't read
   // again): the flight on its date tells.
@@ -1108,7 +1127,7 @@ function JobCard({
         </ul>
       )}
       {error && <p className="text-destructive">{error}</p>}
-      {job.state !== "converting" && (
+      {job.state !== "converting" && !closed && (
         <div className="flex gap-2">
           {job.state === "failed" && !job.inputsGone && (
             <Button size="sm" disabled={working} onClick={onRetry}>

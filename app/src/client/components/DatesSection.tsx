@@ -15,7 +15,8 @@ import { type DayJob, type DayMedia, dayOf, daySummary, longDate, siteDays } fro
 
 type Flight = { dir: string; date: string; label: string; layers: string[] };
 
-export function DatesSection({ code, flights }: { code: string; flights: Flight[] }) {
+/** closed: the site is closed, so no date can be added; the dates there are still open to look at. */
+export function DatesSection({ code, flights, closed = false }: { code: string; flights: Flight[]; closed?: boolean }) {
   const navigate = useNavigate();
   const data = `/data/${code.toLowerCase()}`;
   const [media, setMedia] = useState<DayMedia[]>([]);
@@ -52,11 +53,14 @@ export function DatesSection({ code, flights }: { code: string; flights: Flight[
     <section className="space-y-3">
       <Heading level={2}>Dates</Heading>
       <Text type="supporting" color="secondary">
-        Each date has its own page for that day&apos;s flight, photos, 360° panoramas and videos. Open a date to add
-        to it or change it. Clients see a date once it has a flight.
+        Each date has its own page for that day&apos;s flight, photos, 360° panoramas and videos.{" "}
+        {closed ? "Open a date to see what is on it." : "Open a date to add to it or change it."} Clients see a date
+        once it has a flight.
       </Text>
       <ul className="divide-y divide-border rounded-lg border border-border">
-        {days.length === 0 && <li className="px-3 py-2 text-muted-foreground">No dates yet. Add the first one below.</li>}
+        {days.length === 0 && (
+          <li className="px-3 py-2 text-muted-foreground">{closed ? "No dates" : "No dates yet. Add the first one below."}</li>
+        )}
         {days.map((d) => (
           <li key={d.dir}>
             <Link
@@ -77,6 +81,7 @@ export function DatesSection({ code, flights }: { code: string; flights: Flight[
           </li>
         ))}
       </ul>
+      {!closed && (
       <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
@@ -92,6 +97,7 @@ export function DatesSection({ code, flights }: { code: string; flights: Flight[
           <CalendarPlus /> Open this date
         </Button>
       </form>
+      )}
     </section>
   );
 }

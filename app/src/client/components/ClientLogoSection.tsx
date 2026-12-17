@@ -14,7 +14,8 @@ const ACCEPT = "image/svg+xml,.svg,image/png,image/jpeg,image/webp";
  * The preview sits on the viewer's header color, so a logo made for light backgrounds shows
  * here as it will there.
  */
-export function ClientLogoSection({ code }: { code: string }) {
+/** closed: the site is closed, so the logo is shown but can't be uploaded, replaced or removed. */
+export function ClientLogoSection({ code, closed = false }: { code: string; closed?: boolean }) {
   const url = `/data/${code.toLowerCase()}/logo`;
   // undefined: still checking; null: none; string: cache-busting key for the preview.
   const [logo, setLogo] = useState<string | null | undefined>(undefined);
@@ -80,6 +81,7 @@ export function ClientLogoSection({ code }: { code: string }) {
           included. SVG, PNG, JPG or WebP, up to 512 KB. The header is dark, so use a version
           made for dark backgrounds (white or light lettering). Ask the client before using their
           logo.
+          {closed && " This site is closed, so the logo can't be changed until an owner reopens it."}
         </Text>
       </VStack>
       {error && <Banner status="error" title={error} />}
@@ -92,6 +94,8 @@ export function ClientLogoSection({ code }: { code: string }) {
           <img src={`${url}?v=${logo}`} alt="Client logo" />
         )}
       </div>
+      {!closed && (
+      <>
       <input
         ref={input}
         type="file"
@@ -118,6 +122,8 @@ export function ClientLogoSection({ code }: { code: string }) {
           />
         )}
       </HStack>
+      </>
+      )}
     </VStack>
   );
 }

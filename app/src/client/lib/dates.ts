@@ -78,3 +78,17 @@ export function daySummary(d: Day): string {
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "Nothing uploaded yet";
 }
+
+// Times are stored in UTC. Show the date in one fixed zone (a per-copy setting later), rather than the
+// browser's zone so the server render and the browser agree: "2026-11-19".
+const denverDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Denver",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+/** A database or ISO time as a Mountain-time date: "2026-12-10" (its first 10 characters if unreadable). */
+export function localDate(s: string) {
+  const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.replace(" ", "T")}Z`);
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : denverDate.format(d);
+}

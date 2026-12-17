@@ -9,7 +9,7 @@ import { AppShell } from "@/client/components/AppShell";
 import { FlightsSection } from "@/client/components/FlightsSection";
 import { PageHeader } from "@/client/components/PageHeader";
 import { PanoramasSection } from "@/client/components/PanoramasSection";
-import { isDay, longDate } from "@/client/lib/dates";
+import { isDay, localDate, longDate } from "@/client/lib/dates";
 import { getSite } from "@/serverFunctions/sites";
 
 /*
@@ -65,7 +65,11 @@ function DatePage() {
     >
       <PageHeader
         title={`${longDate(dir)} · ${site.name}`}
-        description="This date's flight, photos, 360° panoramas and videos. Everything uploaded here is filed under this date."
+        description={
+          site.closedAt
+            ? "This date's flight, photos, 360° panoramas and videos."
+            : "This date's flight, photos, 360° panoramas and videos. Everything uploaded here is filed under this date."
+        }
         actions={
           <>
             <Button label="All dates" href={`/manage/${code}`} size="sm" icon={<Icon icon={ArrowLeft} />} />
@@ -82,22 +86,29 @@ function DatePage() {
         }
       />
       <VStack gap={8}>
-        {deleted && (
+        {site.closedAt && (
+          <Banner
+            status="warning"
+            title={`This site was closed on ${localDate(site.closedAt)}.`}
+            description="It is read-only: nothing on this date can be added, changed or deleted until an owner reopens it on the site's Manage page."
+          />
+        )}
+        {deleted && !site.closedAt && (
           <Banner
             status="warning"
             title="This date's flight was deleted"
             description={`It can be restored for ${deleted.daysLeft} more ${deleted.daysLeft === 1 ? "day" : "days"} under "Recently deleted" on the site's Manage page. A new flight can't be uploaded for this date until an owner restores it or deletes it permanently.`}
           />
         )}
-        {!flight && !deleted && (
+        {!flight && !deleted && !site.closedAt && (
           <Banner
             status="info"
             title="This date has no flight yet"
             description="Photos, panoramas and videos can be added now. Clients see this date, and everything filed under it, once its flight is uploaded and converted."
           />
         )}
-        <FlightsSection code={code} flights={data.flights} only={dir} />
-        <PanoramasSection code={code} flights={data.flights} only={dir} />
+        <FlightsSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} />
+        <PanoramasSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} />
       </VStack>
     </AppShell>
   );

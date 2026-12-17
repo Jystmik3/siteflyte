@@ -287,10 +287,11 @@ not counted the month after. Each copy pays `--first` for its first active site 
 the time zone the months begin in (default `America/Denver`). The command only reads the
 databases.
 
-Every time a site is added, closed or reopened is kept, and a month is counted from that
-history. So the count for a past month is the same whenever you run it: a site closed in
+Every time a site is added, closed, reopened or removed is kept, and a month is counted from
+that history. So the count for a past month is the same whenever you run it: a site closed in
 September and reopened in mid-December is not counted for October, November or December, and you can
-reopen a site without running anything first. (A copy that has not been updated since
+reopen or remove a site without running anything first. A removed site shows as "(removed
+site)" for the months it was open at the start of. (A copy that has not been updated since
 12 December 2026 has no history yet. It is counted the old way, from the latest closing
 alone, and the command says so; update the copy.)
 
@@ -357,8 +358,9 @@ database or the bucket is lost.
 1. **The app's own trash.** A flight, photo, panorama, video, plan or markup you delete
    can be brought back for 30 days (an owner does it under "Recently deleted" on the
    site's Manage page). That includes a markup deleted by someone using a "Can mark up"
-   share link. After 30 days the daily clean-up removes it for good. A removed site has no
-   trash: it is gone at once. The trash lives in the same Cloudflare account as the copy.
+   share link. After 30 days the daily clean-up removes it for good. A removed site (Manage
+   page, "Remove this site") has no trash: it is gone at once. Only an empty site can be
+   removed, so its flights, photos, videos and plans have to be deleted first. The trash lives in the same Cloudflare account as the copy.
 2. **Off-site backups** with `pnpm copy:backup`, to a folder you choose outside Cloudflare,
    and `pnpm copy:restore` to bring one back. Nothing backs up by itself: you set up the
    schedule below, and you run the restore drill once before you rely on it.

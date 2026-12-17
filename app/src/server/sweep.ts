@@ -6,6 +6,7 @@ import { purgeDeletedItems } from "./itemTrash";
 import { abortUpload } from "./panoramas";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
+import { clearRemovedSites } from "./siteRemove";
 import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./trash";
 import { refreshUsage } from "./usage";
 
@@ -24,7 +25,8 @@ import { refreshUsage } from "./usage";
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
  *   8 items         removes photos, panoramas, videos, plans and markups deleted over 30 days
  *                   ago (src/server/itemTrash.ts)
- *   9 usage         recounts what a few sites store, oldest count first, for the owner's
+ *   9 removed       files left behind by a site that was removed (src/server/siteRemove.ts)
+ *  10 usage         recounts what a few sites store, oldest count first, for the owner's
  *                   Usage panel (src/server/usage.ts)
  *
  * Every job handles a capped number of rows and objects per run and carries on the next day,
@@ -53,6 +55,7 @@ export const CAPS = {
   media: 25,
   systems: 20,
   items: 25,
+  removedSites: 20,
   usageSites: 20,
   usageObjects: 100_000,
 };
@@ -73,6 +76,7 @@ export async function runSweep(env: Env, now = new Date()): Promise<SweepSummary
     ["media", () => removeUnfinishedMedia(env, now)],
     ["systems", () => settleCrsClaims(env)],
     ["items", () => purgeDeletedItems(env, now, CAPS.items)],
+    ["removed", () => clearRemovedSites(env, now, CAPS.removedSites)],
     ["usage", () => refreshUsage(env.DB, env.files, { sites: CAPS.usageSites, objects: CAPS.usageObjects }, now)],
   ];
   const summary: SweepSummary = {};

@@ -10,9 +10,10 @@
 // The price is $25 for a copy's first active site and $5 for each additional one: see amountOf.
 //
 // Which moments a site was open comes from its history (the site_events table: added, closed,
-// reopened), not from its closed_at, which only says how it stands today. So a site closed in
+// reopened, removed), not from its closed_at, which only says how it stands today. So a site closed in
 // September and reopened in December is not counted for October or November, whenever the
-// count is run.
+// count is run. A removed site has no row left, only its history: it still counts for the
+// months it was open at the start of.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -87,10 +88,10 @@ export function openSpans(row, events) {
   const spans = [];
   let from = created ?? new Date(0);
   for (const e of list) {
-    if (e.kind === "closed" && from) {
+    if ((e.kind === "closed" || e.kind === "removed") && from) {
       spans.push([from, e.at]);
       from = null;
-    } else if (e.kind === "reopened" && !from) from = e.at;
+    } else if ((e.kind === "reopened" || e.kind === "created") && !from) from = e.at; // "created" again: the code was used anew after its site was removed
   }
   if (from) spans.push([from, null]);
   return { created, spans };
@@ -106,6 +107,9 @@ export function openSpans(row, events) {
  * counted from the history of closing and reopening, so the answer for a past month never
  * changes. Without them (null: a copy on older code that has no such table) it falls back to
  * each site's created_at and closed_at, which forget an earlier closure once a site is reopened.
+ *
+ * A site in events with no row was removed. It is named "(removed site)", and once it was gone
+ * when the month began it is left out altogether.
  *
  * On each site, closedAt is when it was last closed: for an active site, as of the end of the
  * month (null if it was open then); for a closed one, before the month began. reopenedAt is
@@ -130,7 +134,13 @@ export function countSites(rows, range, events = null) {
     if (!bySite.has(key)) bySite.set(key, []);
     bySite.get(key).push(e);
   }
-  for (const r of rows) {
+  const known = new Set(rows.map((r) => String(r.code).toUpperCase()));
+  const removed = [];
+  for (const [code, list] of bySite) {
+    const at = known.has(code) ? null : dbInstant(list.findLast((e) => e.kind === "removed")?.at);
+    if (at && at > range.start) removed.push({ code, name: "(removed site)", created_at: null });
+  }
+  for (const r of [...rows, ...removed]) {
     const { created, spans } = openSpans(r, bySite.get(String(r.code).toUpperCase()));
     const name = String(r.name ?? "");
     if (created && created > range.start) {

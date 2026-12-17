@@ -37,6 +37,7 @@ import {
   deleteShare,
   getSite,
   purgeDeletedFlight,
+  removeSite,
   resetCoordinateSystem,
   restoreDeletedFlight,
   restoreDeletedItem,
@@ -143,6 +144,10 @@ function Block({
     </VStack>
   );
 }
+
+/** "flights, 3 plans and 1 photo, panorama or video" */
+const listWords = (list: string[]) =>
+  list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : (list[0] ?? "");
 
 type ShareMode = "view" | "edit" | "public";
 // How long a new link lasts. "never" is sent as such, so the server can tell it from a
@@ -489,6 +494,51 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
               }
             />
           </HStack>
+        </Block>
+      )}
+
+      {data.removeBlockers && (
+        <Block
+          title="Remove this site"
+          description={
+            data.removeBlockers.length > 0
+              ? `Only an empty site can be removed. This one still has ${listWords(data.removeBlockers)}. Delete what is on it first, or close the site to keep it online and read-only.`
+              : "For a site added by mistake or no longer needed. The site is empty, so it can be removed for good."
+          }
+        >
+          {data.removeBlockers.length === 0 && (
+            <HStack>
+              <Button
+                label="Remove site"
+                variant="destructive"
+                clickAction={() =>
+                  void (async () => {
+                    const trashed = data.trash.length + data.deletedItems.length;
+                    const yes = await ask({
+                      title: `Remove ${data.site.name} (${code}) for good?`,
+                      description:
+                        "Its share links stop working, and its markups and logo are deleted" +
+                        (trashed > 0
+                          ? `, along with the ${trashed === 1 ? "item" : `${trashed} items`} in Recently deleted`
+                          : "") +
+                        ". This can't be undone.",
+                      confirmLabel: "Remove site",
+                      destructive: true,
+                    });
+                    if (!yes) return;
+                    setError(null);
+                    try {
+                      await removeSite({ data: { code } });
+                      await router.navigate({ to: "/" });
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "That didn't work.");
+                      window.scrollTo({ top: 0 });
+                    }
+                  })()
+                }
+              />
+            </HStack>
+          )}
         </Block>
       )}
     </VStack>

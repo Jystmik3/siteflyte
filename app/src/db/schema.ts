@@ -61,7 +61,8 @@ export const sites = sqliteTable("sites", {
   closedAt: text("closed_at"),
 });
 
-// Every time a site was added, closed or reopened, in order. `sites.closed_at` is only the
+// Every time a site was added, closed, reopened or removed, in order (a removed site keeps its
+// rows here and nowhere else). `sites.closed_at` is only the
 // site's state now; the count of sites for a past month (scripts/copy-sites.mjs) is worked out
 // from these rows, so reopening a site never changes what an earlier month counted. Each row is
 // written in the same batch as the change it records (src/server/siteClosed.ts).
@@ -72,7 +73,7 @@ export const siteEvents = sqliteTable(
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     siteCode: text("site_code").notNull(),
-    kind: text("kind", { enum: ["created", "closed", "reopened"] }).notNull(),
+    kind: text("kind", { enum: ["created", "closed", "reopened", "removed"] }).notNull(),
     at: text("at").notNull(),
     by: text("by").notNull().default(""),
   },

@@ -206,6 +206,11 @@ function Guide() {
               stays online and its share links keep working, but nothing can be
               added or changed until an owner reopens it. Markups still work.
             </li>
+            <li>
+              <UI>Sites added by mistake.</UI> An owner can remove a site for good
+              at the bottom of its Manage page, once it has no flights, photos,
+              videos or plans. This can&apos;t be undone.
+            </li>
           </ul>
         </Section>
 

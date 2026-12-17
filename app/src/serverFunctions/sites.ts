@@ -12,6 +12,7 @@ import { dbTime, setSiteClosed } from "@/server/siteClosed";
 import { listDeletedItems, restoreItem } from "@/server/itemTrash";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
 import { canResetCrs, resetSiteCrs } from "@/server/siteCrs";
+import { clearLeftovers, removeBlockers, removeSite as removeSiteNow } from "@/server/siteRemove";
 import { siteLocation } from "@/server/siteLocation";
 
 const codeInput = z.object({
@@ -78,6 +79,7 @@ export const createSite = createServerFn({ method: "POST" })
       where: eq(sites.code, code),
     });
     if (existing) throw new Error(`${code} already exists.`);
+    await clearLeftovers(env, code);
     // The site and its "created" event go in together: the count of sites for a month is
     // worked out from site_events (scripts/sites-lib.mjs).
     const at = dbTime(new Date());
@@ -130,6 +132,8 @@ export const getSite = createServerFn()
             canReset: manage && (await canResetCrs(env, code)),
           }
         : null,
+      // What an owner must delete before the site can be removed; null when that isn't offered.
+      removeBlockers: isOwner(user) && !site.closedAt ? await removeBlockers(env, code) : null,
       // Deleted flights that can still be restored (owners restore; staff see the list).
       trash: manage ? await listTrash(db, code) : [],
       // Deleted photos, videos, plans and markups, restorable the same way.
@@ -161,6 +165,18 @@ export const closeSite = createServerFn({ method: "POST" })
   .validator(codeInput.extend({ closed: z.boolean() }))
   .handler(async ({ data, context: { user } }) => {
     return { closedAt: await setSiteClosed(env.DB, data.code, data.closed, new Date(), user.email) };
+  });
+
+/**
+ * Removes an empty site for good (src/server/siteRemove.ts refuses one with anything on it).
+ * Owners only.
+ */
+export const removeSite = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(codeInput)
+  .handler(async ({ data, context: { user } }) => {
+    await removeSiteNow(env, data.code, user.email);
+    return { ok: true };
   });
 
 /**

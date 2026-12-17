@@ -440,6 +440,11 @@ function Guide() {
               Measuring: distance, area and volume (in ft, acres and yd³), and a
               side-by-side swipe comparing two dates.
             </li>
+            <li>
+              A <UI>Markups and measurements</UI> switch under Layers, in 2D and 3D.
+              Turning it off clears them from your own screen; nothing is deleted
+              and nobody else's view changes.
+            </li>
             <li>A 3D view with the point cloud and textured mesh.</li>
             <li>
               Your photos, 360° panoramas, videos with their flight path, and

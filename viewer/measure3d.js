@@ -14,6 +14,7 @@ import { sampleHeights, profileAlong } from './volume.js';
 import { renderProfile } from './profile.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
+import { setupMarkupLayer, HIDDEN_NOTE } from './markuplayer.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
@@ -32,6 +33,14 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   const markups = [];
   let scratchCount = 0;
   let selected = null;
+  const markupLayer = setupMarkupLayer({
+    dataBase, toggle: $('lyr-markups'), count: $('markup-count'),
+    changed: () => {
+      if (!markupLayer.on && selected) closeDetails(); // the open one goes too
+      markups.forEach(paint);
+      renderList();
+    },
+  });
 
   // ---------- DSM (volumes, and heights for markups drawn in 2D) and the measurement runs, shared with 2D
   const runner = createMeasureRunner({ crs: siteDef, flightFile });
@@ -115,6 +124,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   };
 
   function paint(m) {
+    if (!markupLayer.shows(m === selected)) { unpaint(m); return; }
     dispose(m.obj);
     m.obj = null;
     if (!m.pts.every((p) => Number.isFinite(p[2]))) return; // heights still loading
@@ -517,6 +527,8 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       if (saved.length) rows.push(heading('Saved markups'), ...saved.map((m) => row(m, false)));
       if (mine.length) rows.push(heading('Yours: until you leave this page'), ...mine.map((m) => row(m, true)));
     } else rows.push(...mine.map((m) => row(m, true)));
+    markupLayer.setCount(markups.length);
+    if (!markupLayer.on && rows.length) { const n = document.createElement('li'); n.className = 'note'; n.textContent = HIDDEN_NOTE; rows.unshift(n); }
     $('measure-list').hidden = rows.length === 0;
     $('measure-list').replaceChildren(...rows);
     for (const m of markups) m.labelEl?.classList.toggle('selected', m === selected);

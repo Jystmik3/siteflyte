@@ -94,6 +94,7 @@ body.panel-collapsed .panel { visibility:hidden; padding:0; border:0; overflow:h
 .d-meta { margin:4px 0 0; font-size:12px; color:var(--muted); }
 .d-delete { align-self:flex-start; margin-top:8px; background:none; color:#ff8a80; border:1px solid #6b3a3a; border-radius:6px; padding:5px 10px; cursor:pointer; }
 .d-delete:hover { background:#3a2626; }
+.measure-list li.note { background:none; border:0; padding:2px 0; font-size:12px; color:#9aa3ad; }
 .measure-list li.selected { outline:1px solid #fff; }
 .measure-list .row-open { flex:1; min-width:0; text-align:left; background:none; border:0; color:var(--text); font:inherit; padding:0; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .measure-list .row-open:hover { text-decoration:underline; }
@@ -194,7 +195,7 @@ body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
 
 /* Public share links (site.json markups: "none"): the map alone, no measuring or markups. */
 body.no-measure #measure-title, body.no-measure .tools:not(#pt-detail), body.no-measure #vol-opts, body.no-measure #measure-hint,
-body.no-measure #measure-list, body.no-measure #result, body.no-measure #details, body.no-measure #details-handle { display:none !important; }
+body.no-measure #markups-label, body.no-measure #measure-list, body.no-measure #result, body.no-measure #details, body.no-measure #details-handle { display:none !important; }
 
 /* A flight replaced while the page is open (site.js watchFlightUpdates): one banner, not blocking. */
 .flight-updated { position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:50; display:flex; gap:12px; align-items:center; padding:8px 12px; background:var(--panel); color:var(--text); border:1px solid #ffcc00; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,.4); font-size:13px; }

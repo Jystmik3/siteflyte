@@ -32,6 +32,7 @@ import { setupPanoramas, closePanorama } from './panoramas.js';
 import { setupOverlays } from './overlays.js';
 import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
+import { setupMarkupLayer, HIDDEN_NOTE } from './markuplayer.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -214,7 +215,18 @@ const finishedStyle = (f) => [...(f === selected ? [halo] : []), lineStyle(color
     offsetY: f.getGeometry().getType() === 'LineString' ? -14 : 0,
   }),
 })];
-const measures = new VectorLayer({ source: drawn, style: (f) => (f.get('n') ? finishedStyle(f) : (markupMode === 'view' ? scratchStyle : measureStyle)) });
+const measures = new VectorLayer({ source: drawn, style: (f) => {
+  if (!f.get('n')) return markupMode === 'view' ? scratchStyle : measureStyle;
+  return markupLayer.shows(f === selected) ? finishedStyle(f) : null; // no style: not drawn, not clickable
+} });
+const markupLayer = setupMarkupLayer({
+  dataBase: DATA_BASE, toggle: $('lyr-markups'), count: $('markup-count'),
+  changed: () => {
+    if (!markupLayer.on && selected) closeDetails(); // the open one goes too
+    renderMeasureList();
+    measures.changed();
+  },
+});
 
 const map = new Map({
   target: 'map',
@@ -632,6 +644,8 @@ function renderMeasureList() {
   } else {
     rows.push(...mine.map((f) => measureRow(f, true)));
   }
+  markupLayer.setCount(saved.length + mine.length);
+  if (!markupLayer.on && rows.length) { const n = document.createElement('li'); n.className = 'note'; n.textContent = HIDDEN_NOTE; rows.unshift(n); }
   list.hidden = rows.length === 0;
   list.replaceChildren(...rows);
 }

@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { markupShown, readMarkupsOn, setupMarkupLayer } from './markuplayer.js';
+
+const store = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+};
+
+test('off hides every markup but the open one', () => {
+  assert.equal(markupShown(true, false), true);
+  assert.equal(markupShown(false, false), false);
+  assert.equal(markupShown(false, true), true);
+});
+
+test('the switch starts on, is remembered per site, and goes back on', () => {
+  const s = store();
+  const toggle = {}, count = {};
+  let changes = 0;
+  const layer = setupMarkupLayer({ dataBase: '/data/a', toggle, count, changed: () => { changes++; }, storage: () => s });
+  assert.equal(toggle.checked, true);
+  toggle.checked = false; toggle.onchange();
+  assert.equal(layer.on, false);
+  assert.equal(layer.shows(false), false);
+  assert.equal(changes, 1);
+  assert.equal(readMarkupsOn('/data/a', () => s), false); // 3D, or the next visit
+  assert.equal(readMarkupsOn('/data/b', () => s), true);
+  toggle.checked = true; toggle.onchange();
+  assert.equal(readMarkupsOn('/data/a', () => s), true);
+  layer.setCount(3); assert.equal(count.textContent, ' (3)');
+  layer.setCount(0); assert.equal(count.textContent, '');
+});
+
+test('blocked storage still switches, and starts on', () => {
+  const blocked = () => { throw new Error('denied'); };
+  const toggle = {};
+  const layer = setupMarkupLayer({ dataBase: '/data/a', toggle, count: {}, changed() {}, storage: blocked });
+  assert.equal(toggle.checked, true);
+  toggle.checked = false; toggle.onchange();
+  assert.equal(layer.on, false);
+});

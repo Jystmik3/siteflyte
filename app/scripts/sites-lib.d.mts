@@ -7,7 +7,9 @@ export type Snapshot = {
   copy: string;
   month: string;
   timeZone: string;
-  price: number;
+  rule: string;
+  firstSite: number;
+  eachAdditional: number;
   takenAt: string;
   fromHistory: boolean;
   activeSites: number;
@@ -16,6 +18,11 @@ export type Snapshot = {
   closed: SnapshotSite[];
   later: SnapshotSite[];
 };
+export type Pricing = { first: number; extra: number };
+export const RULE: string;
+export const PRICING: Readonly<Pricing>;
+export function amountOf(n: number, pricing?: Pricing): number;
+export function pricingText(pricing?: Pricing): string;
 export function monthRange(month: unknown, timeZone?: string): { month: string; start: Date; end: Date };
 export function currentMonth(now?: Date, timeZone?: string): string;
 export function dbInstant(text: unknown): Date | null;
@@ -24,13 +31,13 @@ export function countSites(rows: SiteRow[], range: { start: Date; end: Date }, e
 export function snapshotOf(
   name: string,
   counted: Counted,
-  options: { month: string; timeZone?: string; price: number; takenAt?: Date; history?: boolean },
+  options: { month: string; timeZone?: string; pricing?: Pricing; takenAt?: Date; history?: boolean },
 ): Snapshot;
 export function snapshotFile(name: string, month: string): string;
-export function compareSnapshots(before: Partial<Snapshot> | null | undefined, now: Snapshot): { same: boolean; lines: string[] };
+export function compareSnapshots(before: (Partial<Snapshot> & { price?: number }) | null | undefined, now: Snapshot): { same: boolean; lines: string[] };
 export function keepSnapshot(
   dir: string,
   snap: Snapshot,
 ): { file: string; written: true } | { file: string; written: false; before: Partial<Snapshot> | null; same: boolean; lines: string[] };
 export function rowsFromWrangler(text: string): Record<string, unknown>[];
-export function copyReport(name: string, counted: Counted, options: { price: number; timeZone?: string; note?: string; end?: Date | null }): string[];
+export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null }): string[];

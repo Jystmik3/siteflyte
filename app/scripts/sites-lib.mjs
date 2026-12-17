@@ -1,9 +1,13 @@
 // The site count for billing (scripts/copy-sites.mjs): the parts that only work on text and
 // dates, so they can be tested.
 //
-// The rule: a site is ACTIVE in a month if it existed and was open at any moment of that
-// month. So a site closed during the month still counts for it, and a site closed before the
-// month began does not. Months start and end at midnight in the chosen time zone.
+// The rule (Michael, 2026-12-16): a month is billed at its start, for the sites open at that
+// moment. A site is ACTIVE in a month if it was open when the month began (midnight on the
+// 1st, in the chosen time zone). A site added during the month is first billed the month
+// after, if it is still open then; a site closed during the month was billed for it and is not
+// billed the month after.
+//
+// The price is $25 for a copy's first active site and $5 for each additional one: see amountOf.
 //
 // Which moments a site was open comes from its history (the site_events table: added, closed,
 // reopened), not from its closed_at, which only says how it stands today. So a site closed in
@@ -94,17 +98,18 @@ export function openSpans(row, events) {
 
 /**
  * Sorts a copy's sites for one month. rows: { code, name, created_at, closed_at }.
- *   active   existed and was open at some moment of the month (billable)
- *   closed   closed for the whole month
- *   later    created after the month ended
+ *   active   open when the month began (billable)
+ *   closed   added before the month began, but closed at that moment
+ *   later    added after the month began (on a later month's bill)
  *
  * events: the copy's site_events rows { site_code, kind, at }, in order. With them a month is
  * counted from the history of closing and reopening, so the answer for a past month never
  * changes. Without them (null: a copy on older code that has no such table) it falls back to
  * each site's created_at and closed_at, which forget an earlier closure once a site is reopened.
  *
- * On each site, closedAt is when it was last closed as of the end of the month (null if it was
- * open then), and reopenedAt is when it was opened again after that, if it has been.
+ * On each site, closedAt is when it was last closed: for an active site, as of the end of the
+ * month (null if it was open then); for a closed one, before the month began. reopenedAt is
+ * when it was opened again after that, if it has been.
  */
 export function countSites(rows, range, events = null) {
   const out = { active: [], closed: [], later: [] };
@@ -113,8 +118,8 @@ export function countSites(rows, range, events = null) {
       const created = dbInstant(r.created_at);
       const closedAt = dbInstant(r.closed_at);
       const site = { code: String(r.code), name: String(r.name ?? ""), created, closedAt };
-      if (created && created >= range.end) out.later.push(site);
-      else if (closedAt && closedAt < range.start) out.closed.push(site);
+      if (created && created > range.start) out.later.push(site);
+      else if (closedAt && closedAt <= range.start) out.closed.push(site);
       else out.active.push(site);
     }
     return out;
@@ -127,34 +132,63 @@ export function countSites(rows, range, events = null) {
   }
   for (const r of rows) {
     const { created, spans } = openSpans(r, bySite.get(String(r.code).toUpperCase()));
-    // What had happened by the end of the month; anything later belongs to later months.
-    const sofar = spans.filter(([from]) => from < range.end);
-    const last = sofar.at(-1);
-    const closedAt = last && last[1] && last[1] < range.end ? last[1] : null;
-    // If it was opened again after the month, the month it was closed in is not its last.
-    const reopenedAt = (closedAt && spans[sofar.length]?.[0]) || null;
-    const site = { code: String(r.code), name: String(r.name ?? ""), created, closedAt, reopenedAt };
-    if (created && created >= range.end) out.later.push(site);
-    else if (sofar.some(([, to]) => !to || to >= range.start)) out.active.push(site);
-    else out.closed.push(site);
+    const name = String(r.name ?? "");
+    if (created && created > range.start) {
+      out.later.push({ code: String(r.code), name, created, closedAt: null, reopenedAt: null });
+      continue;
+    }
+    if (spans.some(([from, to]) => from <= range.start && (!to || to > range.start))) {
+      // Closed during the month (or later): the last close by the month's end, and whether
+      // it was opened again after it.
+      const sofar = spans.filter(([from]) => from < range.end);
+      const last = sofar.at(-1);
+      const closedAt = last && last[1] && last[1] < range.end ? last[1] : null;
+      const reopenedAt = (closedAt && spans[sofar.length]?.[0]) || null;
+      out.active.push({ code: String(r.code), name, created, closedAt, reopenedAt });
+    } else {
+      // Closed when the month began: its last close before then, and when it reopened, if it did.
+      const before = spans.filter(([, to]) => to && to <= range.start);
+      const i = before.length - 1;
+      const closedAt = i >= 0 ? before[i][1] : null;
+      const reopenedAt = i >= 0 ? (spans[spans.indexOf(before[i]) + 1]?.[0] ?? null) : null;
+      out.closed.push({ code: String(r.code), name, created, closedAt, reopenedAt });
+    }
   }
   return out;
 }
 
+/** The counting rule, as snapshots record it. */
+export const RULE = "open when the month began";
+
+/** The default price: $25 for a copy's first active site, $5 for each additional one. */
+export const PRICING = Object.freeze({ first: 25, extra: 5 });
+
+/** What a copy owes for `n` active sites: the first at `first` dollars, each other at `extra`. */
+export function amountOf(n, { first, extra } = PRICING) {
+  return n > 0 ? Number((first + (n - 1) * extra).toFixed(2)) : 0;
+}
+
+/** The price in words: "$25.00 for the first active site, $5.00 for each additional". */
+export function pricingText({ first, extra } = PRICING) {
+  return `$${Number(first).toFixed(2)} for the first active site, $${Number(extra).toFixed(2)} for each additional`;
+}
+
 /** The record of one copy's count for one month, as `--snapshot` writes it. */
-export function snapshotOf(name, counted, { month, timeZone = "America/Denver", price, takenAt = new Date(), history = true }) {
+export function snapshotOf(name, counted, { month, timeZone = "America/Denver", pricing = PRICING, takenAt = new Date(), history = true }) {
   const iso = (d) => (d ? d.toISOString() : null);
   const site = (s) => ({ code: s.code, name: s.name, added: iso(s.created), closed: iso(s.closedAt) });
   return {
     copy: name,
     month,
     timeZone,
-    price,
+    rule: RULE,
+    firstSite: pricing.first,
+    eachAdditional: pricing.extra,
     takenAt: takenAt.toISOString(),
     // false: the copy had no history table, so this count came from closed_at alone.
     fromHistory: history,
     activeSites: counted.active.length,
-    amount: Number((counted.active.length * price).toFixed(2)),
+    amount: amountOf(counted.active.length, pricing),
     active: counted.active.map(site),
     closed: counted.closed.map(site),
     later: counted.later.map(site),
@@ -166,9 +200,15 @@ export function snapshotFile(name, month) {
   return `sites-${name}-${month}.json`;
 }
 
+/** A snapshot's price in words; a snapshot from before 2026-12-16 had one price per site. */
+function snapshotPricing(snap) {
+  if (snap?.firstSite !== undefined) return pricingText({ first: snap.firstSite, extra: snap.eachAdditional });
+  return `$${Number(snap?.price).toFixed(2)} per active site`;
+}
+
 /**
  * Compares a snapshot on file with the count made now. `same` is true when the same sites are
- * active at the same price; `lines` say what changed, one per difference.
+ * active under the same rule and price; `lines` say what changed, one per difference.
  */
 export function compareSnapshots(before, now) {
   const codes = (snap) => new Set((snap?.active ?? []).map((s) => String(s.code)));
@@ -177,8 +217,10 @@ export function compareSnapshots(before, now) {
   const lines = [];
   for (const c of is) if (!was.has(c)) lines.push(`${c} is counted now and was not in the snapshot`);
   for (const c of was) if (!is.has(c)) lines.push(`${c} was in the snapshot and is not counted now`);
-  if (Number(before?.price) !== Number(now.price))
-    lines.push(`the price was $${Number(before?.price).toFixed(2)} and is $${Number(now.price).toFixed(2)} now`);
+  const rule = (snap) => snap?.rule ?? "open at any moment of the month";
+  if (rule(before) !== rule(now)) lines.push(`the rule was "${rule(before)}" and is "${rule(now)}" now`);
+  if (snapshotPricing(before) !== snapshotPricing(now))
+    lines.push(`the price was ${snapshotPricing(before)} and is ${snapshotPricing(now)} now`);
   if (before?.timeZone !== now.timeZone) lines.push(`the time zone was ${before?.timeZone} and is ${now.timeZone} now`);
   return { same: lines.length === 0, lines };
 }
@@ -224,14 +266,18 @@ export function rowsFromWrangler(text) {
 const day = (d, timeZone) =>
   d ? new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d) : "?";
 
-/** One copy's lines for the report. `end` is the month's end: a site closed after it was still open that month. */
-export function copyReport(name, counted, { price, timeZone = "America/Denver", note = "", end = null }) {
-  const lines = [`${name}: ${counted.active.length} active site${counted.active.length === 1 ? "" : "s"} = $${(counted.active.length * price).toFixed(2)}${note ? `   (${note})` : ""}`];
+/**
+ * One copy's lines for the report. `end` is the month's end: a site closed after it was still
+ * open that month.
+ */
+export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null }) {
+  const n = counted.active.length;
+  const lines = [`${name}: ${n} active site${n === 1 ? "" : "s"} = $${amountOf(n, pricing).toFixed(2)}${note ? `   (${note})` : ""}`];
   for (const s of counted.active)
     lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : "last month it counts"}` : ""})`);
   for (const s of counted.closed)
-    lines.push(`    closed  ${s.code}  ${s.name}  (closed ${day(s.closedAt, timeZone)}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})`);
+    lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : "closed when the month began"}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})`);
   for (const s of counted.later)
-    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after this month)`);
+    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after the month began: billed from the first month it is open on the 1st)`);
   return lines;
 }

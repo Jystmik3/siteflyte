@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  amountOf,
   compareSnapshots,
   copyReport,
   countSites,
@@ -54,7 +55,7 @@ describe("countSites", () => {
   const row = (code: string, created_at: string, closed_at: string | null = null) => ({ code, name: `Site ${code}`, created_at, closed_at });
   const codes = (list: { code: string }[]) => list.map((s) => s.code);
 
-  it("counts a site that was open at any moment of the month", () => {
+  it("counts the sites open when the month began", () => {
     const c = countSites(
       [
         row("OPEN", "2026-10-01 12:00:00"),
@@ -66,18 +67,21 @@ describe("countSites", () => {
       ],
       dec,
     );
-    expect(codes(c.active)).toEqual(["OPEN", "NEWW", "CLMO", "CLAF"]);
+    expect(codes(c.active)).toEqual(["OPEN", "CLMO", "CLAF"]);
     expect(codes(c.closed)).toEqual(["CLBF"]);
-    expect(codes(c.later)).toEqual(["LATE"]);
+    // Added during the month: on next month's bill if still open then.
+    expect(codes(c.later)).toEqual(["NEWW", "LATE"]);
   });
 
   it("uses the zone's midnight for the edges", () => {
     // Nov 30, 11:30 PM Mountain = Dec 1, 06:30 UTC: closed before December began.
     expect(codes(countSites([row("EDGE", "2026-10-01 12:00:00", "2026-12-01 06:30:00")], dec).closed)).toEqual(["EDGE"]);
-    // Dec 1, 12:30 AM Mountain = 07:30 UTC: open for half an hour of December, so it counts.
+    // Dec 1, 12:30 AM Mountain = 07:30 UTC: open when December began, so it counts.
     expect(codes(countSites([row("EDGE", "2026-10-01 12:00:00", "2026-12-01 07:30:00")], dec).active)).toEqual(["EDGE"]);
-    // Created Dec 31, 11:30 PM Mountain = Jan 1, 06:30 UTC: counts for December.
-    expect(codes(countSites([row("EDGE", "2027-01-01 06:30:00")], dec).active)).toEqual(["EDGE"]);
+    // Created Nov 30, 11:30 PM Mountain = Dec 1, 06:30 UTC: open when December began.
+    expect(codes(countSites([row("EDGE", "2026-12-01 06:30:00")], dec).active)).toEqual(["EDGE"]);
+    // Created Dec 1, 12:30 AM Mountain: after December began, so it waits for January.
+    expect(codes(countSites([row("EDGE", "2026-12-01 07:30:00")], dec).later)).toEqual(["EDGE"]);
   });
 
   it("counts a site whose dates cannot be read rather than dropping it", () => {
@@ -97,12 +101,13 @@ describe("countSites from the history of closing and reopening", () => {
   const billed = (month: string, events: typeof history | null = history, row = site) =>
     countSites([row], monthRange(month), events).active.length === 1;
 
-  it("bills September and December, not October or November", () => {
+  it("bills the months it was open on the 1st", () => {
     expect(billed("2026-08")).toBe(true);
-    expect(billed("2026-09")).toBe(true);
+    expect(billed("2026-09")).toBe(true); // open on Sep 1, closed Sep 5
     expect(billed("2026-10")).toBe(false);
     expect(billed("2026-11")).toBe(false);
-    expect(billed("2026-12")).toBe(true);
+    // Reopened Dec 3 and closed again Dec 20: never open on a 1st, so never billed for it.
+    expect(billed("2026-12")).toBe(false);
     expect(billed("2027-01")).toBe(false);
     expect(countSites([site], monthRange("2025-12"), history).later).toHaveLength(1);
   });
@@ -114,23 +119,25 @@ describe("countSites from the history of closing and reopening", () => {
     expect(billed("2026-10", sofar, open)).toBe(false);
     expect(billed("2026-11", sofar, open)).toBe(false);
     expect(billed("2026-09", sofar, open)).toBe(true);
+    expect(billed("2026-12", sofar, open)).toBe(false); // reopened Dec 3
+    expect(billed("2027-01", sofar, open)).toBe(true);
     // Without the history (a copy on older code) the closure is forgotten: the old behavior.
     expect(billed("2026-10", null, open)).toBe(true);
   });
 
   it("says in the report when a closed site was opened again", () => {
     const sep = monthRange("2026-09");
-    expect(copyReport("acme", countSites([site], sep, history), { price: 25, end: sep.end })[1]).toBe(
+    expect(copyReport("acme", countSites([site], sep, history), { end: sep.end })[1]).toBe(
       "    active  DEMO  Demo  (added 2026-01-10, closed 2026-09-05: reopened 2026-12-03)",
     );
     const oct = monthRange("2026-10");
-    expect(copyReport("acme", countSites([site], oct, history), { price: 25, end: oct.end })).toEqual([
+    expect(copyReport("acme", countSites([site], oct, history), { end: oct.end })).toEqual([
       "acme: 0 active sites = $0.00",
-      "    closed  DEMO  Demo  (closed 2026-09-05, not counted; reopened 2026-12-03)",
+      "    closed  DEMO  Demo  (closed since 2026-09-05, not counted; reopened 2026-12-03)",
     ]);
     const dec = monthRange("2026-12");
-    expect(copyReport("acme", countSites([site], dec, history), { price: 25, end: dec.end })[1]).toBe(
-      "    active  DEMO  Demo  (added 2026-01-10, closed 2026-12-20: last month it counts)",
+    expect(copyReport("acme", countSites([site], dec, history), { end: dec.end })[1]).toBe(
+      "    closed  DEMO  Demo  (closed since 2026-09-05, not counted; reopened 2026-12-03)",
     );
   });
 
@@ -156,7 +163,8 @@ describe("countSites from the history of closing and reopening", () => {
       { site_code: "HAND", kind: "reopened", at: "2026-12-10 12:00:00" },
     ];
     expect(countSites([row], monthRange("2026-11"), twice).closed).toHaveLength(1);
-    expect(countSites([row], dec, twice).active).toHaveLength(1);
+    expect(countSites([row], dec, twice).closed).toHaveLength(1); // reopened Dec 10
+    expect(countSites([row], monthRange("2027-01"), twice).active).toHaveLength(1);
   });
 });
 
@@ -171,15 +179,17 @@ describe("snapshots of a month's count", () => {
     { site_code: "BBBB", kind: "created", at: "2026-10-01 12:00:00" },
     { site_code: "BBBB", kind: "closed", at: "2026-10-20 12:00:00" },
   ];
-  const snap = (ev: typeof events | null, price = 25) =>
-    snapshotOf("acme", countSites(rows, nov, ev), { month: "2026-11", price, takenAt: new Date("2026-12-01T15:00:00Z"), history: Boolean(ev) });
+  const snap = (ev: typeof events | null, pricing = { first: 25, extra: 5 }) =>
+    snapshotOf("acme", countSites(rows, nov, ev), { month: "2026-11", pricing, takenAt: new Date("2026-12-01T15:00:00Z"), history: Boolean(ev) });
 
   it("holds the month, the sites and the amount", () => {
     expect(snap(events)).toMatchObject({
       copy: "acme",
       month: "2026-11",
       timeZone: "America/Denver",
-      price: 25,
+      rule: "open when the month began",
+      firstSite: 25,
+      eachAdditional: 5,
       takenAt: "2026-12-01T15:00:00.000Z",
       fromHistory: true,
       activeSites: 1,
@@ -217,9 +227,21 @@ describe("snapshots of a month's count", () => {
   });
 
   it("names every difference", () => {
-    const { same, lines } = compareSnapshots(snap(null, 30), snap(events));
+    const { same, lines } = compareSnapshots(snap(null, { first: 30, extra: 5 }), snap(events));
     expect(same).toBe(false);
-    expect(lines).toEqual(["BBBB was in the snapshot and is not counted now", "the price was $30.00 and is $25.00 now"]);
+    expect(lines).toEqual([
+      "BBBB was in the snapshot and is not counted now",
+      "the price was $30.00 for the first active site, $5.00 for each additional and is $25.00 for the first active site, $5.00 for each additional now",
+    ]);
+  });
+
+  it("tells a snapshot made under the old rule and price apart", () => {
+    const { rule: _r, firstSite: _f, eachAdditional: _e, ...old } = snap(events);
+    const { lines } = compareSnapshots({ ...old, price: 25 }, snap(events));
+    expect(lines).toEqual([
+      'the rule was "open at any moment of the month" and is "open when the month began" now',
+      "the price was $25.00 per active site and is $25.00 for the first active site, $5.00 for each additional now",
+    ]);
   });
 });
 
@@ -254,19 +276,28 @@ describe("copyReport", () => {
         ],
         dec,
       ),
-      { price: 25 },
+      {},
     );
-    expect(lines[0]).toBe("acme: 2 active sites = $50.00");
+    expect(lines[0]).toBe("acme: 2 active sites = $30.00");
     expect(lines[1]).toContain("active  AAAA  First  (added 2026-10-01)");
     expect(lines[2]).toContain("closed 2026-12-15: last month it counts");
-    expect(lines[3]).toContain("closed  CCCC  Third  (closed 2026-11-02, not counted)");
+    expect(lines[3]).toContain("closed  CCCC  Third  (closed since 2026-11-02, not counted)");
   });
 
   it("does not call it the last month for a site closed after the month ended", () => {
     const nov = monthRange("2026-11");
     const rows = [{ code: "BBBB", name: "Second", created_at: "2026-10-01 12:00:00", closed_at: "2026-12-15 12:00:00" }];
-    const lines = copyReport("acme", countSites(rows, nov), { price: 25, end: nov.end });
+    const lines = copyReport("acme", countSites(rows, nov), { end: nov.end });
     expect(lines[0]).toBe("acme: 1 active site = $25.00");
     expect(lines[1]).toBe("    active  BBBB  Second  (added 2026-10-01)");
+  });
+});
+
+describe("amountOf", () => {
+  it("is $25 for the first active site and $5 for each additional one", () => {
+    expect(amountOf(0)).toBe(0);
+    expect(amountOf(1)).toBe(25);
+    expect(amountOf(4)).toBe(40);
+    expect(amountOf(3, { first: 30, extra: 7.5 })).toBe(45);
   });
 });

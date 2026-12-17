@@ -6,26 +6,40 @@
 //
 //   --month 2026-12   the month to count (default: the month it is now)
 //   --tz              the time zone months begin and end in (default: America/Denver)
-//   --price           dollars per active site per month (default: 25)
+//   --first           dollars for a copy's first active site (default: 25)
+//   --extra           dollars for each additional active site (default: 5)
 //   --local           read the local dev database instead of the deployed copy's
 //
 //   --snapshot --out <dir>   also keep the month's result on file: <dir>/sites-<name>-<month>.json.
 //                     A snapshot already there is never replaced; both counts are printed,
 //                     with whether they differ.
 //
-// A site is active in a month if it existed and was open at any moment of that month. A site
-// closed during the month still counts for it; from the next month on it does not, until it is
-// reopened. The months a site was open come from its history (the site_events table), so the
-// count for a past month is the same whenever it is run. A copy on older code has no history
-// yet: it is counted from closed_at alone, and a note says so.
+// A month is billed at its start: a site is active in a month if it was open when the month
+// began. A site added during the month is first counted the month after, if it is still open
+// then; a site closed during the month was counted for it and is not counted the month after.
+// Each copy pays $25 for its first active site and $5 for each additional one. When a site was
+// open comes from its history (the site_events table), so the count for a past month is the
+// same whenever it is run. A copy on older code has no history yet: it is counted from
+// closed_at alone, and a note says so.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, readCopyConfig } from "./copy-lib.mjs";
 import { appDir, needCloudflare, runCommand, stop, wrangler } from "./copy-run.mjs";
-import { copyReport, countSites, currentMonth, keepSnapshot, monthRange, rowsFromWrangler, snapshotOf } from "./sites-lib.mjs";
+import {
+  amountOf,
+  copyReport,
+  countSites,
+  currentMonth,
+  keepSnapshot,
+  monthRange,
+  PRICING,
+  pricingText,
+  rowsFromWrangler,
+  snapshotOf,
+} from "./sites-lib.mjs";
 
 const USAGE =
-  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12] [--tz America/Denver] [--price 25] [--local] [--snapshot --out <dir>]";
+  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12] [--tz America/Denver] [--first 25] [--extra 5] [--local] [--snapshot --out <dir>]";
 
 /** Wrangler's own words for a failed read: the "text" of its JSON error when there is one. */
 const said = (out) =>
@@ -56,14 +70,20 @@ function readSites(file, local) {
 
 async function main() {
   const { args, opts } = parseArgs(process.argv.slice(2), {
-    values: ["month", "tz", "price", "out"],
+    values: ["month", "tz", "price", "first", "extra", "out"],
     flags: ["all", "local", "snapshot"],
   });
   if (opts.all ? args.length !== 0 : args.length !== 1) stop(USAGE);
   if (!opts.all && !/^[a-z][a-z0-9-]{0,29}$/.test(args[0])) stop(USAGE);
   const timeZone = opts.tz ?? "America/Denver";
-  const price = opts.price === undefined ? 25 : Number(opts.price);
-  if (!/^\d+(\.\d{1,2})?$/.test(String(opts.price ?? "25"))) stop("--price must be dollars, for example 25");
+  if (opts.price !== undefined)
+    stop("--price is gone: a copy now pays --first (default 25) for its first active site and --extra (default 5) for each other.");
+  const dollars = (value, flag, fallback) => {
+    if (value === undefined) return fallback;
+    if (!/^\d+(\.\d{1,2})?$/.test(String(value))) stop(`${flag} must be dollars, for example ${fallback}`);
+    return Number(value);
+  };
+  const pricing = { first: dollars(opts.first, "--first", PRICING.first), extra: dollars(opts.extra, "--extra", PRICING.extra) };
   if (opts.snapshot && !opts.out) stop("--snapshot needs the folder to keep it in: --out <dir>");
   if (opts.out && !opts.snapshot) stop("--out is the folder for --snapshot; add --snapshot, or leave --out off.");
   if (opts.snapshot && opts.local) stop("--snapshot keeps the count of a deployed copy; leave --local off.");
@@ -83,9 +103,10 @@ async function main() {
   if (!opts.local) needCloudflare();
 
   console.log(
-    `Sites for ${range.month} (${timeZone}), $${price.toFixed(2)} per active site${opts.local ? ", local dev databases" : ""}\n`,
+    `Sites open when ${range.month} began (${timeZone}); each copy pays ${pricingText(pricing)}${opts.local ? "; local dev databases" : ""}\n`,
   );
   let total = 0;
+  let owed = 0;
   let failed = 0;
   let differ = 0;
   for (const file of files) {
@@ -94,14 +115,15 @@ async function main() {
       const { rows, events, old } = readSites(file, opts.local);
       const counted = countSites(rows, range, events);
       total += counted.active.length;
+      owed += amountOf(counted.active.length, pricing);
       const note = old
         ? "this copy is on older code: no site can be closed yet"
         : events
           ? ""
           : "this copy is on older code with no history of closing and reopening: a site that was reopened counts for every month since it was added. Update the copy.";
-      console.log(copyReport(name, counted, { price, timeZone, note, end: range.end }).join("\n"));
+      console.log(copyReport(name, counted, { pricing, timeZone, note, end: range.end }).join("\n"));
       if (outDir) {
-        const snap = snapshotOf(name, counted, { month: range.month, timeZone, price, history: Boolean(events) });
+        const snap = snapshotOf(name, counted, { month: range.month, timeZone, pricing, history: Boolean(events) });
         const kept = keepSnapshot(outDir, snap);
         if (kept.written) console.log(`    snapshot written: ${kept.file}`);
         else {
@@ -125,7 +147,7 @@ async function main() {
     console.log("");
   }
   if (files.length > 1)
-    console.log(`Total: ${total} active site${total === 1 ? "" : "s"} = $${(total * price).toFixed(2)}`);
+    console.log(`Total: ${total} active site${total === 1 ? "" : "s"} = $${owed.toFixed(2)} (each copy priced on its own)`);
   if (differ)
     console.log(
       `${differ} snapshot${differ === 1 ? "" : "s"} on file differ${differ === 1 ? "s" : ""} from today's count. Nothing was replaced; bill from the snapshot unless you know why it changed.`,

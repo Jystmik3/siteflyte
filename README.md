@@ -279,14 +279,17 @@ pnpm copy:sites --all --month 2026-12  # every copy, one month
 pnpm copy:sites --all --month 2026-11 --snapshot --out ../../billing   # and keep the result on file
 ```
 
-A site is active in a month if it existed and was open at any moment of that month, so a
-site closed during the month still counts for it and stops counting the month after.
-`--tz` sets the time zone the months begin and end in (default `America/Denver`), and
-`--price` the dollars per site (default 25). The command only reads the databases.
+A month is billed at its start: a site is active in a month if it was open when the month
+began (midnight on the 1st). A site added during the month is first counted the month
+after, if it is still open then; a site closed during the month was counted for it and is
+not counted the month after. Each copy pays `--first` for its first active site (default
+25) and `--extra` for each additional one (default 5), so four sites are $40. `--tz` sets
+the time zone the months begin in (default `America/Denver`). The command only reads the
+databases.
 
 Every time a site is added, closed or reopened is kept, and a month is counted from that
 history. So the count for a past month is the same whenever you run it: a site closed in
-September and reopened in December is not counted for October or November, and you can
+September and reopened in mid-December is not counted for October, November or December, and you can
 reopen a site without running anything first. (A copy that has not been updated since
 12 December 2026 has no history yet. It is counted the old way, from the latest closing
 alone, and the command says so; update the copy.)

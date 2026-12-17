@@ -12,6 +12,7 @@ import {
 } from "@/client/lib/panorama";
 import { readDroneTrack, readPlayable, videoCodecOf } from "@/client/lib/video";
 import { isDay, isoOf, longDate } from "@/client/lib/dates";
+import { useConfirm } from "@/client/components/useConfirm";
 
 /*
  * Manage page: drone photos, 360° panoramas and videos. Pick JPGs straight from the drone;
@@ -62,6 +63,7 @@ export function PanoramasSection({
 }) {
   const base = `/data/${code.toLowerCase()}/panoramas`;
   const [panos, setPanos] = useState<Panorama[] | null>(null);
+  const { ask, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -262,7 +264,14 @@ export function PanoramasSection({
 
   async function remove(p: Panorama) {
     const what = { photo: "this photo", video: "this video", pano: "this panorama" }[p.kind];
-    if (!confirm(`Delete ${p.name || what}? It's removed for everyone. An owner can restore it for 30 days under "Recently deleted" on the site's Manage page.`)) return;
+    const yes = await ask({
+      title: `Delete ${p.name || what}?`,
+      description:
+        'It\'s removed for everyone. An owner can restore it for 30 days under "Recently deleted" on the site\'s Manage page.',
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!yes) return;
     await fetch(`${base}/${p.id}`, { method: "DELETE" });
     await load();
   }
@@ -277,6 +286,7 @@ export function PanoramasSection({
 
   return (
     <section className="space-y-2">
+      {confirmDialog}
       <Heading level={2}>Photos, 360° panoramas and videos</Heading>
       <Text type="supporting" color="secondary">
         Drone photos and stitched 360° panoramas (JPG, straight from the drone), and drone videos.

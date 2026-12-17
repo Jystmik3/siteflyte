@@ -15,6 +15,7 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppShell } from "@/client/components/AppShell";
 import { PageHeader } from "@/client/components/PageHeader";
+import { useConfirm } from "@/client/components/useConfirm";
 import { REFRESH_NOW, sizeText } from "@/server/usage";
 import {
   getAccounts,
@@ -100,6 +101,7 @@ function AccountsPage() {
 
 function People({ data }: { data: Loaded }) {
   const router = useRouter();
+  const { ask, confirmDialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -121,6 +123,7 @@ function People({ data }: { data: Loaded }) {
 
   return (
     <VStack gap={8}>
+      {confirmDialog}
       {error && <Banner status="error" title={error} />}
       {note && <Banner status="success" title={note} />}
 
@@ -205,10 +208,17 @@ function People({ data }: { data: Loaded }) {
                         size="sm"
                         isDisabled={me}
                         icon={<Icon icon={Trash2} />}
-                        clickAction={() => {
-                          if (window.confirm(`Remove ${a.email}? They will be signed out and can't sign in again.`))
-                            return run(() => removeAccount({ data: { id: a.id } }));
-                        }}
+                        clickAction={() =>
+                          void (async () => {
+                          const yes = await ask({
+                            title: `Remove ${a.email}?`,
+                            description: "They will be signed out and can't sign in again.",
+                            confirmLabel: "Remove",
+                            destructive: true,
+                          });
+                          if (yes) await run(() => removeAccount({ data: { id: a.id } }));
+                          })()
+                        }
                       />
                     </HStack>
                   }

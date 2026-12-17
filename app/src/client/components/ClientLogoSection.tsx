@@ -5,6 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { Heading, Text } from "@astryxdesign/core/Text";
+import { useConfirm } from "@/client/components/useConfirm";
 
 const MAX_BYTES = 512 * 1024;
 const ACCEPT = "image/svg+xml,.svg,image/png,image/jpeg,image/webp";
@@ -19,6 +20,7 @@ export function ClientLogoSection({ code, closed = false }: { code: string; clos
   const url = `/data/${code.toLowerCase()}/logo`;
   // undefined: still checking; null: none; string: cache-busting key for the preview.
   const [logo, setLogo] = useState<string | null | undefined>(undefined);
+  const { ask, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -58,7 +60,13 @@ export function ClientLogoSection({ code, closed = false }: { code: string; clos
   }
 
   async function remove() {
-    if (!confirm("Remove the client logo? The map goes back to SiteFlyte only.")) return;
+    const yes = await ask({
+      title: "Remove the client logo?",
+      description: "The map goes back to SiteFlyte only.",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!yes) return;
     setError(null);
     setBusy(true);
     try {
@@ -74,6 +82,7 @@ export function ClientLogoSection({ code, closed = false }: { code: string; clos
 
   return (
     <VStack gap={3}>
+      {confirmDialog}
       <VStack gap={1}>
         <Heading level={2}>Client logo</Heading>
         <Text type="supporting" color="secondary">

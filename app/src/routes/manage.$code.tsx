@@ -24,6 +24,7 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AppShell } from "@/client/components/AppShell";
+import { useConfirm } from "@/client/components/useConfirm";
 import { ClientLogoSection } from "@/client/components/ClientLogoSection";
 import { CopyButton } from "@/client/components/CopyButton";
 import { DatesSection } from "@/client/components/DatesSection";
@@ -160,6 +161,7 @@ const MODE_LABEL: Record<ShareMode, string> = {
 
 function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   const router = useRouter();
+  const { ask, confirmDialog } = useConfirm();
   const [label, setLabel] = useState("");
   const [life, setLife] = useState<ShareLife>("365");
   const [mode, setMode] = useState<ShareMode>("view");
@@ -176,6 +178,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
   }
   return (
     <VStack gap={8}>
+      {confirmDialog}
       {error && <Banner status="error" title={error} />}
       {data.site.closedAt && (
         <Banner
@@ -261,15 +264,17 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                         <Button
                           label="Delete permanently"
                           size="sm"
-                          clickAction={() => {
-                            if (
-                              !window.confirm(
-                                `Delete the ${longDate(t.dir)} flight permanently? Its files are removed now. This can't be undone.`,
-                              )
-                            )
-                              return;
-                            void run(() => purgeDeletedFlight({ data: { code, id: t.id } }));
-                          }}
+                          clickAction={() =>
+                            void (async () => {
+                            const yes = await ask({
+                              title: `Delete the ${longDate(t.dir)} flight permanently?`,
+                              description: "Its files are removed now. This can't be undone.",
+                              confirmLabel: "Delete permanently",
+                              destructive: true,
+                            });
+                            if (yes) await run(() => purgeDeletedFlight({ data: { code, id: t.id } }));
+                            })()
+                          }
                         />
                       </HStack>
                     ) : undefined
@@ -439,17 +444,18 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
           <HStack>
             <Button
               label="Reset coordinate system"
-              clickAction={() => {
+              clickAction={() =>
+                void (async () => {
                 const crs = data.crs;
-                if (
-                  !crs ||
-                  !window.confirm(
-                    `Reset the coordinate system of ${data.site.name}? It is now ${crs.name}${crs.name === crs.code ? "" : ` (${crs.code})`}. The next flight you upload sets it again.`,
-                  )
-                )
-                  return;
-                void run(() => resetCoordinateSystem({ data: { code } }));
-              }}
+                if (!crs) return;
+                const yes = await ask({
+                  title: `Reset the coordinate system of ${data.site.name}?`,
+                  description: `It is now ${crs.name}${crs.name === crs.code ? "" : ` (${crs.code})`}. The next flight you upload sets it again.`,
+                  confirmLabel: "Reset",
+                });
+                if (yes) await run(() => resetCoordinateSystem({ data: { code } }));
+                })()
+              }
             />
           </HStack>
         </Block>
@@ -467,17 +473,20 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
           <HStack>
             <Button
               label={data.site.closedAt ? "Reopen site" : "Close site"}
-              clickAction={() => {
+              clickAction={() =>
+                void (async () => {
                 const closed = !data.site.closedAt;
-                if (
-                  closed &&
-                  !window.confirm(
-                    `Close ${data.site.name}? It stays online and read-only until you reopen it.`,
-                  )
-                )
-                  return;
-                void run(() => closeSite({ data: { code, closed } }));
-              }}
+                if (closed) {
+                  const yes = await ask({
+                    title: `Close ${data.site.name}?`,
+                    description: "It stays online and read-only until you reopen it.",
+                    confirmLabel: "Close site",
+                  });
+                  if (!yes) return;
+                }
+                await run(() => closeSite({ data: { code, closed } }));
+                })()
+              }
             />
           </HStack>
         </Block>

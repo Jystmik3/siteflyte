@@ -18,7 +18,6 @@ import {
   changedFiles,
   classifyExports,
   fileFingerprint,
-  formatGB,
   formatSize,
   mapSources,
   PART_SIZE,
@@ -835,7 +834,7 @@ export function FlightsSection({
         <div className="space-y-3 rounded-lg border border-border p-3">
           <p className="font-medium">
             {picked.found.inputs.length > 0
-              ? `Found ${picked.found.inputs.length} files (${formatGB(picked.found.totalBytes)})`
+              ? `Found ${picked.found.inputs.length} files (${formatSize(picked.found.totalBytes)})`
               : "Nothing to upload in that pick"}
           </p>
           <ul className="space-y-0.5 text-xs">

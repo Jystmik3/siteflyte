@@ -15,6 +15,7 @@ import {
   type PdfDoc,
 } from "@/client/lib/overlay";
 import { pdfPixelBudget, pixelBudget } from "@/client/lib/planSize";
+import { useConfirm } from "@/client/components/useConfirm";
 
 /*
  * Manage page: plan overlays. Pick a plan as a PDF (a multi-page set asks which sheet), PNG or
@@ -42,6 +43,7 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
   const viewer = (id: string) =>
     `/viewer/map?data=${encodeURIComponent(`/data/${code.toLowerCase()}`)}&place=${id}`;
   const [overlays, setOverlays] = useState<Overlay[] | null>(null);
+  const { ask, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Said after an upload: e.g. the sheet was drawn below the dpi asked for.
@@ -173,13 +175,20 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
   }
 
   async function remove(o: Overlay) {
-    if (!confirm(`Delete the plan ${o.name || ""}? It's removed for everyone.`)) return;
+    const yes = await ask({
+      title: o.name ? `Delete the plan ${o.name}?` : "Delete this plan?",
+      description: "It's removed for everyone.",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!yes) return;
     await fetch(`${base}/${o.id}`, { method: "DELETE" });
     await load();
   }
 
   return (
     <section className="space-y-2">
+      {confirmDialog}
       <Heading level={2}>Plan overlays</Heading>
       <Text type="supporting" color="secondary">
         Plan sheets laid over the map on every date, with an opacity slider for everyone. Upload

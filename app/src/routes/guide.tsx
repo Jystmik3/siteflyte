@@ -301,8 +301,9 @@ function Guide() {
           <p>
             A photo, panorama, video, plan or markup you delete works the same
             way: it disappears for everyone at once, and for 30 days an owner
-            can <UI>Restore</UI> it under <UI>Recently deleted</UI>. That
-            includes a markup deleted by someone with a "Can mark up" link.
+            can <UI>Restore</UI> it or <UI>Delete permanently</UI> under{" "}
+            <UI>Recently deleted</UI>. That includes a markup deleted by
+            someone with a "Can mark up" link.
           </p>
         </Section>
 

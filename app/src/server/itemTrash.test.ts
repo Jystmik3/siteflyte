@@ -1,7 +1,7 @@
 // Deleting a photo, video, plan or markup hides it everywhere and keeps it for 30 days, so an
 // owner can restore it; after that the daily sweep removes it for good.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { listDeletedItems, purgeDeletedItems, restoreItem } from "./itemTrash";
+import { listDeletedItems, purgeDeletedItems, purgeItem, restoreItem } from "./itemTrash";
 import { handleMarkups, type MarkupAccess } from "./markups";
 import { handleOverlays } from "./overlays";
 import { handlePanoramas } from "./panoramas";
@@ -216,6 +216,48 @@ describe("deleting a markup", () => {
     await setSiteClosed(h.db, "demo", true);
     await restoreItem(h.db, "markup", "demo", m.id);
     expect(await ids(markups("GET", ""), "markups")).toEqual([m.id]);
+  });
+});
+
+describe("deleting permanently, before 30 days", () => {
+  it("removes a deleted photo or plan with its files, and nothing else", async () => {
+    const gone = await photo();
+    const other = await photo();
+    const live = await photo();
+    const oldPlan = await plan();
+    for (const id of [gone, other]) await media("DELETE", id);
+    await plans("DELETE", oldPlan);
+    expect(await purgeItem(h.env, "media", "demo", gone)).toBe(4);
+    expect(await purgeItem(h.env, "plan", "demo", oldPlan)).toBe(2);
+    expect(h.r2.keys(`sites/demo/panos/${gone}/`)).toEqual([]);
+    expect(h.r2.keys(`sites/demo/overlays/${oldPlan}/`)).toEqual([]);
+    expect(h.r2.keys(`sites/demo/panos/${other}/`)).toHaveLength(4);
+    expect(h.r2.keys(`sites/demo/panos/${live}/`)).toHaveLength(4);
+    expect((await listDeletedItems(h.db, "demo")).map((i) => i.id)).toEqual([other]);
+    await expect(restoreItem(h.db, "media", "demo", gone)).rejects.toThrow("no longer in Recently deleted");
+    await expect(purgeItem(h.env, "media", "demo", gone)).rejects.toThrow("no longer in Recently deleted");
+  });
+
+  it("refuses a live item, one of another site, and a photo or plan on a closed site", async () => {
+    const live = await photo();
+    await expect(purgeItem(h.env, "media", "demo", live)).rejects.toThrow("no longer in Recently deleted");
+    expect(h.r2.keys(`sites/demo/panos/${live}/`)).toHaveLength(4);
+    const id = await photo();
+    await media("DELETE", id);
+    await expect(purgeItem(h.env, "media", "nope", id)).rejects.toThrow("no longer in Recently deleted");
+    await expect(purgeItem(h.env, "plan", "demo", id)).rejects.toThrow("no longer in Recently deleted");
+    await setSiteClosed(h.db, "demo", true);
+    await expect(purgeItem(h.env, "media", "demo", id)).rejects.toThrow("This site is closed");
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toHaveLength(4);
+    expect((await listDeletedItems(h.db, "demo")).map((i) => i.id)).toEqual([id]);
+  });
+
+  it("removes a deleted markup, also on a closed site", async () => {
+    const m = await markup();
+    await markups("DELETE", m.id);
+    await setSiteClosed(h.db, "demo", true);
+    expect(await purgeItem(h.env, "markup", "demo", m.id)).toBe(0);
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
   });
 });
 

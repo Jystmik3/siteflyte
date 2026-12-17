@@ -37,6 +37,7 @@ import {
   deleteShare,
   getSite,
   purgeDeletedFlight,
+  purgeDeletedItem,
   removeSite,
   resetCoordinateSystem,
   restoreDeletedFlight,
@@ -225,13 +226,33 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                     }
                     endContent={
                       data.owner && (!data.site.closedAt || t.source === "markup") ? (
-                        <Button
-                          label="Restore"
-                          size="sm"
-                          clickAction={() =>
-                            run(() => restoreDeletedItem({ data: { code, id: t.id, source: t.source } }))
-                          }
-                        />
+                        <HStack gap={2} vAlign="center">
+                          <Button
+                            label="Restore"
+                            size="sm"
+                            clickAction={() =>
+                              run(() => restoreDeletedItem({ data: { code, id: t.id, source: t.source } }))
+                            }
+                          />
+                          <Button
+                            label="Delete permanently"
+                            size="sm"
+                            clickAction={() =>
+                              void (async () => {
+                                const yes = await ask({
+                                  title: `Delete ${t.source === "markup" ? t.what : t.what.toLowerCase()}${t.name ? ` "${t.name}"` : ""} permanently?`,
+                                  description:
+                                    (t.source === "markup" ? "It is removed now." : "It and its files are removed now.") +
+                                    " This can't be undone.",
+                                  confirmLabel: "Delete permanently",
+                                  destructive: true,
+                                });
+                                if (yes)
+                                  await run(() => purgeDeletedItem({ data: { code, id: t.id, source: t.source } }));
+                              })()
+                            }
+                          />
+                        </HStack>
                       ) : undefined
                     }
                   />

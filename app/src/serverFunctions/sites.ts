@@ -9,7 +9,7 @@ import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights, shareExpiry } from "@/server/data";
 import type { AppUser } from "@/server/session";
 import { dbTime, setSiteClosed } from "@/server/siteClosed";
-import { listDeletedItems, restoreItem } from "@/server/itemTrash";
+import { listDeletedItems, purgeItem, restoreItem } from "@/server/itemTrash";
 import { listTrash, purgeFlightNow, restoreFlight } from "@/server/trash";
 import { canResetCrs, resetSiteCrs } from "@/server/siteCrs";
 import { clearLeftovers, removeBlockers, removeSite as removeSiteNow } from "@/server/siteRemove";
@@ -220,6 +220,15 @@ export const restoreDeletedItem = createServerFn({ method: "POST" })
   .validator(trashInput.extend({ source: z.enum(["media", "plan", "markup"]) }))
   .handler(async ({ data }) => {
     await restoreItem(env.DB, data.source, data.code, data.id);
+    return { ok: true };
+  });
+
+/** Removes a deleted photo, panorama, video, plan or markup for good, ahead of its 30 days. Owners only. */
+export const purgeDeletedItem = createServerFn({ method: "POST" })
+  .middleware([ensureOwnerMiddleware])
+  .validator(trashInput.extend({ source: z.enum(["media", "plan", "markup"]) }))
+  .handler(async ({ data }) => {
+    await purgeItem(env, data.source, data.code, data.id);
     return { ok: true };
   });
 

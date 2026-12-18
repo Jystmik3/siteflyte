@@ -472,3 +472,12 @@ export const rateLimits = sqliteTable(
   // would read the whole table each time.
   (t) => [index("rate_limits_window_start").on(t.windowStart)],
 );
+
+// Whether the copy is paused (turned off for non-payment, WET-54): one row while paused,
+// none otherwise. Only the copy:pause command writes it; the app reads it on each request
+// (src/server/pause.ts). Nothing else is touched, so resuming brings everything back.
+export const copyPause = sqliteTable("copy_pause", {
+  id: integer("id").primaryKey(),
+  pausedAt: integer("paused_at").notNull(),
+  note: text("note").notNull().default(""),
+});

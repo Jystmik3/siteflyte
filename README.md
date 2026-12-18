@@ -324,6 +324,25 @@ name and the bucket. Then give both sides the same key
 `wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`), put the converter's address
 in the copy's `CONVERTER_URL`, and deploy the app again.
 
+### Pausing a copy
+
+If you host copies for other people, you can turn one off, for example when an invoice is
+still unpaid, without deleting anything:
+
+```sh
+cd app
+pnpm copy:pause acme --note "unpaid invoice 2027-02"   # turn it off
+pnpm copy:pause acme --status                          # is it paused, since when
+pnpm copy:resume acme                                  # turn it back on
+```
+
+While a copy is paused, every page, sign-in, share link and piece of data shows a short
+"paused" notice naming who to contact (`ORG_NAME` and the contact settings). Only `/health`,
+the flight converter and the static program files (which hold no data) still answer. Every
+site, account, file and share link is kept, and the daily clean-up is skipped, so nothing
+in the trash is purged during a pause. Resuming brings it all back. A change takes effect within about 15 seconds. Each pause and resume
+is written to the copy's sign-in log, marked "pause command".
+
 ### Removing a copy
 
 There is no remove command. In the Cloudflare dashboard, delete the two Workers

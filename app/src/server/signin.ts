@@ -245,7 +245,10 @@ export type AuthEventKind =
   // Written by the account command (scripts/account.mjs):
   | "owner_created"
   | "recovery_code_issued"
-  | "email_changed";
+  | "email_changed"
+  // Written by the pause command (scripts/copy-pause.mjs):
+  | "copy_paused"
+  | "copy_resumed";
 
 export async function logEvent(
   db: D1Database,

@@ -5,6 +5,7 @@ import { newNonce, withAppCsp, withNonce } from "./server/csp";
 import { handleData } from "./server/data";
 import { gate } from "./server/gate";
 import { withSecurityHeaders } from "./server/headers";
+import { isPaused, pausedResponse } from "./server/pause";
 import { currentUser, isLocalHost } from "./server/session";
 import { runSweep } from "./server/sweep";
 import { handleHealth } from "./server/version";
@@ -17,6 +18,8 @@ import { handleHealth } from "./server/version";
 //   POST /auth/code, /auth/verify asking for a sign-in code and entering it (src/server/authRoutes.ts)
 //   GET /sign-in                  the sign-in page
 // Everything else needs a signed-in person (src/server/session.ts).
+// A paused copy (src/server/pause.ts) answers only /health and the converter; everything else,
+// share links and sign-in included, gets a "paused" notice.
 // Flight data and share links are answered before the React app: they are byte ranges out
 // of R2, not pages.
 // Once a day a Cron Trigger (wrangler.jsonc "triggers") runs the clean-up in src/server/sweep.ts.
@@ -32,7 +35,8 @@ export default {
     }
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runSweep(env));
+    // A paused copy keeps everything as it was, its trash included (src/server/pause.ts).
+    ctx.waitUntil(isPaused(env.DB).then((paused) => (paused ? undefined : runSweep(env))));
   },
 } satisfies ExportedHandler<Env>;
 
@@ -49,6 +53,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
     return handleConverterClaim(request, env);
   }
+  // A paused copy (src/server/pause.ts) answers everything else with a notice.
+  if (await isPaused(env.DB)) return pausedResponse(request, env);
   const user = await currentUser(request, env);
   const auth = await handleAuth(request, env, user, (work) => ctx.waitUntil(work));
   if (auth) return auth;

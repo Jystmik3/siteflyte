@@ -20,10 +20,12 @@ export type Snapshot = {
 };
 export type Pricing = { first: number; extra: number };
 export const RULE: string;
+export const RULE_PERIOD: string;
 export const PRICING: Readonly<Pricing>;
 export function amountOf(n: number, pricing?: Pricing): number;
 export function pricingText(pricing?: Pricing): string;
 export function monthRange(month: unknown, timeZone?: string): { month: string; start: Date; end: Date };
+export function periodRange(date: unknown, timeZone?: string): { month: string; start: Date; end: Date; period: true };
 export function currentMonth(now?: Date, timeZone?: string): string;
 export function dbInstant(text: unknown): Date | null;
 export function openSpans(row: SiteRow, events?: { kind: string; at: string }[] | null): { created: Date | null; spans: [Date, Date | null][] };
@@ -31,7 +33,7 @@ export function countSites(rows: SiteRow[], range: { start: Date; end: Date }, e
 export function snapshotOf(
   name: string,
   counted: Counted,
-  options: { month: string; timeZone?: string; pricing?: Pricing; takenAt?: Date; history?: boolean },
+  options: { month: string; timeZone?: string; pricing?: Pricing; takenAt?: Date; history?: boolean; rule?: string },
 ): Snapshot;
 export function snapshotFile(name: string, month: string): string;
 export function compareSnapshots(before: (Partial<Snapshot> & { price?: number }) | null | undefined, now: Snapshot): { same: boolean; lines: string[] };
@@ -40,4 +42,4 @@ export function keepSnapshot(
   snap: Snapshot,
 ): { file: string; written: true } | { file: string; written: false; before: Partial<Snapshot> | null; same: boolean; lines: string[] };
 export function rowsFromWrangler(text: string): Record<string, unknown>[];
-export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null }): string[];
+export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null; period?: boolean }): string[];

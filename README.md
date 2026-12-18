@@ -15,7 +15,7 @@ company runs their own copy, with their own data, in a Cloudflare account.
 |---|---|---|
 | **Run it yourself** | Follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
 | **We set it up for you** | We install a copy in your Cloudflare account and hand it over. After that you run the update command yourself | $250, one time |
-| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | 14-day free trial, no credit card; then $25 a month for the first active site and $5 for each additional site |
+| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | 14-day free trial, no credit card; then $25 a month for the first active site and $5 for each additional site, billed monthly from the day after the trial ends |
 
 The hosted route is **invite-only**. Ask through the request form at
 [siteflyte.com](https://siteflyte.com). Everyone else is welcome to the free route.
@@ -277,7 +277,16 @@ cd app
 pnpm copy:sites acme                   # this month
 pnpm copy:sites --all --month 2026-12  # every copy, one month
 pnpm copy:sites --all --month 2026-11 --snapshot --out ../../billing   # and keep the result on file
+pnpm copy:sites acme --date 2027-01-21  # one client's own billing period
 ```
+
+Hosted clients are billed on their own billing day: the day after their 14-day trial ends,
+with no partial months. `--date` counts the sites open when that client's billing period
+began (midnight on their billing day) and runs to the same day the next month; a billing
+day past the end of a shorter month (the 31st) ends on that month's last day. Always pass
+the client's real billing day: a client billed on the 31st is counted with `--date 2027-03-31`
+in March, not with the 28th the February period ended on. Everything below about months
+works the same way for a billing period.
 
 A month is billed at its start: a site is active in a month if it was open when the month
 began (midnight on the 1st). A site added during the month is first counted the month

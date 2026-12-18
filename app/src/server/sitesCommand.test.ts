@@ -12,6 +12,8 @@ import {
   dbInstant,
   keepSnapshot,
   monthRange,
+  periodRange,
+  RULE_PERIOD,
   rowsFromWrangler,
   snapshotOf,
 } from "../../scripts/sites-lib.mjs";
@@ -39,6 +41,53 @@ describe("monthRange", () => {
     for (const bad of ["2026-13", "2026-1", "26-12", "december", "", undefined])
       expect(() => monthRange(bad)).toThrow("--month");
     expect(() => monthRange("2026-12", "Mars/Olympus")).toThrow("--tz");
+  });
+});
+
+describe("periodRange (a client's own billing day)", () => {
+  it("runs from midnight on the billing day to midnight on the same day next month, Mountain time", () => {
+    const p = periodRange("2027-01-21");
+    expect(p.month).toBe("2027-01-21");
+    expect(p.period).toBe(true);
+    expect(p.start.toISOString()).toBe("2027-01-21T07:00:00.000Z"); // MST
+    expect(p.end.toISOString()).toBe("2027-02-21T07:00:00.000Z");
+  });
+
+  it("follows daylight time and crosses the year", () => {
+    expect(periodRange("2027-03-05").end.toISOString()).toBe("2027-04-05T06:00:00.000Z"); // MDT
+    expect(periodRange("2026-12-15").end.toISOString()).toBe("2027-01-15T07:00:00.000Z");
+  });
+
+  it("ends on the next month's last day when that month is shorter", () => {
+    expect(periodRange("2027-01-31").end.toISOString()).toBe("2027-02-28T07:00:00.000Z");
+    expect(periodRange("2028-01-30").end.toISOString()).toBe("2028-02-29T07:00:00.000Z"); // leap year
+  });
+
+  it("refuses anything that is not a real day or a zone", () => {
+    for (const bad of ["2027-01", "2027-02-30", "2027-13-01", "21-01-2027", "", null])
+      expect(() => periodRange(bad)).toThrow(/--date/);
+    expect(() => periodRange("2027-01-21", "Mars/Olympus")).toThrow(/--tz/);
+  });
+
+  it("counts the sites open when the billing period began", () => {
+    const p = periodRange("2027-01-21");
+    const row = (code: string, created_at: string, closed_at: string | null = null) => ({ code, name: code, created_at, closed_at });
+    const c = countSites(
+      [
+        row("OPEN", "2026-12-01 12:00:00"),
+        row("NEWW", "2027-01-25 12:00:00"), // added during the period
+        row("CLBF", "2026-12-01 12:00:00", "2027-01-10 12:00:00"), // closed before it
+        row("EDGE", "2027-01-21 06:59:00"), // added 11:59 pm on the 20th, Mountain time
+      ],
+      p,
+    );
+    expect(c.active.map((s) => s.code)).toEqual(["OPEN", "EDGE"]);
+    expect(c.closed.map((s) => s.code)).toEqual(["CLBF"]);
+    expect(c.later.map((s) => s.code)).toEqual(["NEWW"]);
+    const lines = copyReport("acme", c, { end: p.end, period: true });
+    expect(lines.at(-1)).toContain("after the period began: billed from the first billing day it is open on");
+    const snap = snapshotOf("acme", c, { month: p.month, rule: RULE_PERIOD, takenAt: new Date("2027-01-21T15:00:00Z") });
+    expect(snap).toMatchObject({ month: "2027-01-21", rule: "open when the billing period began", activeSites: 2, amount: 30 });
   });
 });
 

@@ -35,13 +35,19 @@ function zoneOffsetMs(at, timeZone) {
   return asUtc - Math.floor(at.getTime() / 1000) * 1000;
 }
 
-/** The instant of midnight starting the 1st of that month in the zone. */
-function monthStart(year, month, timeZone) {
-  const guess = Date.UTC(year, month - 1, 1);
+/** The instant of midnight starting that day in the zone. */
+function dayStart(year, month, day, timeZone) {
+  const guess = Date.UTC(year, month - 1, day);
   let at = guess - zoneOffsetMs(new Date(guess), timeZone);
   at = guess - zoneOffsetMs(new Date(at), timeZone);
   return new Date(at);
 }
+
+/** The instant of midnight starting the 1st of that month in the zone. */
+const monthStart = (year, month, timeZone) => dayStart(year, month, 1, timeZone);
+
+/** How many days that month has. */
+const daysIn = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
 
 /** "2026-12" → { month, start, end } (end is the start of the next month). Throws on anything else. */
 export function monthRange(month, timeZone = "America/Denver") {
@@ -54,6 +60,33 @@ export function monthRange(month, timeZone = "America/Denver") {
       month: m[0],
       start: monthStart(y, mo, timeZone),
       end: mo === 12 ? monthStart(y + 1, 1, timeZone) : monthStart(y, mo + 1, timeZone),
+    };
+  } catch {
+    throw new Error(`--tz: "${timeZone}" is not a time zone name (for example America/Denver)`);
+  }
+}
+
+/**
+ * A client's billing period (Michael, 2026-12-18: billing starts the day after the trial ends,
+ * no partial months, so each client has their own billing day). "2027-01-21" → { month, start,
+ * end, period: true }: from midnight starting that day to midnight starting the same day a month
+ * later. A billing day past the end of the next month (the 31st, say) ends on that month's last
+ * day. `month` holds the date, so snapshots are kept per period. Throws on anything else.
+ */
+export function periodRange(date, timeZone = "America/Denver") {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(String(date ?? ""));
+  if (!m || Number(m[3]) > daysIn(Number(m[1]), Number(m[2])))
+    throw new Error("--date must be a real day, for example 2027-01-21");
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const [ny, nm] = mo === 12 ? [y + 1, 1] : [y, mo + 1];
+  try {
+    return {
+      month: m[0],
+      start: dayStart(y, mo, d, timeZone),
+      end: dayStart(ny, nm, Math.min(d, daysIn(ny, nm)), timeZone),
+      period: true,
     };
   } catch {
     throw new Error(`--tz: "${timeZone}" is not a time zone name (for example America/Denver)`);
@@ -170,6 +203,9 @@ export function countSites(rows, range, events = null) {
 /** The counting rule, as snapshots record it. */
 export const RULE = "open when the month began";
 
+/** The rule for a client's own billing period (`--date`). */
+export const RULE_PERIOD = "open when the billing period began";
+
 /** The default price: $25 for a copy's first active site, $5 for each additional one. */
 export const PRICING = Object.freeze({ first: 25, extra: 5 });
 
@@ -184,14 +220,14 @@ export function pricingText({ first, extra } = PRICING) {
 }
 
 /** The record of one copy's count for one month, as `--snapshot` writes it. */
-export function snapshotOf(name, counted, { month, timeZone = "America/Denver", pricing = PRICING, takenAt = new Date(), history = true }) {
+export function snapshotOf(name, counted, { month, timeZone = "America/Denver", pricing = PRICING, takenAt = new Date(), history = true, rule = RULE }) {
   const iso = (d) => (d ? d.toISOString() : null);
   const site = (s) => ({ code: s.code, name: s.name, added: iso(s.created), closed: iso(s.closedAt) });
   return {
     copy: name,
     month,
     timeZone,
-    rule: RULE,
+    rule,
     firstSite: pricing.first,
     eachAdditional: pricing.extra,
     takenAt: takenAt.toISOString(),
@@ -280,14 +316,15 @@ const day = (d, timeZone) =>
  * One copy's lines for the report. `end` is the month's end: a site closed after it was still
  * open that month.
  */
-export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null }) {
+export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null, period = false }) {
+  const span = period ? "period" : "month";
   const n = counted.active.length;
   const lines = [`${name}: ${n} active site${n === 1 ? "" : "s"} = $${amountOf(n, pricing).toFixed(2)}${note ? `   (${note})` : ""}`];
   for (const s of counted.active)
-    lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : "last month it counts"}` : ""})`);
+    lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : `last ${span} it counts`}` : ""})`);
   for (const s of counted.closed)
-    lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : "closed when the month began"}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})`);
+    lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : `closed when the ${span} began`}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})`);
   for (const s of counted.later)
-    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after the month began: billed from the first month it is open on the 1st)`);
+    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after the ${span} began: billed from the first ${period ? "billing day it is open on" : "month it is open on the 1st"})`);
   return lines;
 }

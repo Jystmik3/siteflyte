@@ -5,6 +5,8 @@
 //   pnpm copy:sites --all        every copy that has a config file here
 //
 //   --month 2026-12   the month to count (default: the month it is now)
+//   --date 2027-01-21 instead of --month: a client's own billing period, from midnight starting
+//                     that day to the same day a month later (the client's billing day)
 //   --tz              the time zone months begin and end in (default: America/Denver)
 //   --first           dollars for a copy's first active site (default: 25)
 //   --extra           dollars for each additional active site (default: 5)
@@ -14,6 +16,9 @@
 //                     A snapshot already there is never replaced; both counts are printed,
 //                     with whether they differ.
 //
+// Hosted clients are billed on their own billing day (the day after their 14-day trial ends,
+// no partial months; Michael 2026-12-18): count those with --date. Either way a period is
+// billed at its start.
 // A month is billed at its start: a site is active in a month if it was open when the month
 // began. A site added during the month is first counted the month after, if it is still open
 // then; a site closed during the month was counted for it and is not counted the month after.
@@ -32,14 +37,17 @@ import {
   currentMonth,
   keepSnapshot,
   monthRange,
+  periodRange,
   PRICING,
   pricingText,
+  RULE,
+  RULE_PERIOD,
   rowsFromWrangler,
   snapshotOf,
 } from "./sites-lib.mjs";
 
 const USAGE =
-  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12] [--tz America/Denver] [--first 25] [--extra 5] [--local] [--snapshot --out <dir>]";
+  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12 | --date 2027-01-21] [--tz America/Denver] [--first 25] [--extra 5] [--local] [--snapshot --out <dir>]";
 
 /** Wrangler's own words for a failed read: the "text" of its JSON error when there is one. */
 const said = (out) =>
@@ -70,7 +78,7 @@ function readSites(file, local) {
 
 async function main() {
   const { args, opts } = parseArgs(process.argv.slice(2), {
-    values: ["month", "tz", "price", "first", "extra", "out"],
+    values: ["month", "date", "tz", "price", "first", "extra", "out"],
     flags: ["all", "local", "snapshot"],
   });
   if (opts.all ? args.length !== 0 : args.length !== 1) stop(USAGE);
@@ -88,7 +96,17 @@ async function main() {
   if (opts.out && !opts.snapshot) stop("--out is the folder for --snapshot; add --snapshot, or leave --out off.");
   if (opts.snapshot && opts.local) stop("--snapshot keeps the count of a deployed copy; leave --local off.");
   const outDir = opts.out ? resolve(String(opts.out)) : null;
-  const range = monthRange(opts.month ?? currentMonth(new Date(), timeZone), timeZone);
+  if (opts.month !== undefined && opts.date !== undefined) stop("Use --month or --date, not both.");
+  let range;
+  try {
+    range =
+      opts.date !== undefined
+        ? periodRange(opts.date, timeZone)
+        : monthRange(opts.month ?? currentMonth(new Date(), timeZone), timeZone);
+  } catch (e) {
+    stop(e.message);
+  }
+  const period = Boolean(range.period);
 
   const files = opts.all
     ? readdirSync(appDir)
@@ -103,7 +121,7 @@ async function main() {
   if (!opts.local) needCloudflare();
 
   console.log(
-    `Sites open when ${range.month} began (${timeZone}); each copy pays ${pricingText(pricing)}${opts.local ? "; local dev databases" : ""}\n`,
+    `Sites open when ${period ? `the billing period starting ${range.month}` : range.month} began (${timeZone}); each copy pays ${pricingText(pricing)}${opts.local ? "; local dev databases" : ""}\n`,
   );
   let total = 0;
   let owed = 0;
@@ -121,9 +139,9 @@ async function main() {
         : events
           ? ""
           : "this copy is on older code with no history of closing and reopening: a site that was reopened counts for every month since it was added. Update the copy.";
-      console.log(copyReport(name, counted, { pricing, timeZone, note, end: range.end }).join("\n"));
+      console.log(copyReport(name, counted, { pricing, timeZone, note, end: range.end, period }).join("\n"));
       if (outDir) {
-        const snap = snapshotOf(name, counted, { month: range.month, timeZone, pricing, history: Boolean(events) });
+        const snap = snapshotOf(name, counted, { month: range.month, timeZone, pricing, history: Boolean(events), rule: period ? RULE_PERIOD : RULE });
         const kept = keepSnapshot(outDir, snap);
         if (kept.written) console.log(`    snapshot written: ${kept.file}`);
         else {

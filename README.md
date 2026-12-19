@@ -15,7 +15,7 @@ company runs their own copy, with their own data, in a Cloudflare account.
 |---|---|---|
 | **Run it yourself** | Follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
 | **We set it up for you** | We install a copy in your Cloudflare account and hand it over. After that you run the update command yourself | $250, one time |
-| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | 14-day free trial, no credit card; then $25 a month for the first active site and $5 for each additional site, billed monthly from the day after the trial ends |
+| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | 14-day free trial, no credit card; then $25 a month for the first active site and $5 for each additional site, sales tax included, billed monthly from the day after the trial ends. The $5 price covers up to 10 GB of new stored data a month for each additional site, averaged over the life of the site; an additional site that regularly runs over is $25 a month. The limit does not apply to the first site |
 
 The hosted route is **invite-only**. Ask through the request form at
 [siteflyte.com](https://siteflyte.com). Everyone else is welcome to the free route.

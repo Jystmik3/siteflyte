@@ -15,10 +15,10 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { removeJob } from "./flights";
-import { abortUpload } from "./panoramas";
 import { CLOSED_MESSAGE, dbTime } from "./siteClosed";
 import { hasLiveFlight } from "./siteCrs";
 import { deletePrefix, Refused } from "./trash";
+import { abortUpload, piecesFile } from "./uploadPieces";
 
 type Env = { DB: D1Database; files: R2Bucket; CONVERTER_KEY?: string; CONVERTER_URL?: string };
 
@@ -66,16 +66,19 @@ export async function removeSite(env: Env, site: string, by: string, now = new D
   const blockers = await removeBlockers(env, code);
   if (blockers.length) throw refusal(blockers);
 
-  // Uploads left open: canceled flight uploads whose clean-up was cut short, and videos never finished.
+  // Uploads left open: canceled flight uploads whose clean-up was cut short, and videos or tiles never finished.
   const db = drizzle(env.DB, { schema });
   const canceled = await db
     .select()
     .from(schema.flightJobs)
     .where(and(eq(schema.flightJobs.siteCode, code), eq(schema.flightJobs.state, "canceled")));
   for (const job of canceled) await removeJob(env, db, job);
-  const open = await env.DB.prepare(`SELECT id, upload_id FROM panoramas WHERE site_code = ? AND upload_id IS NOT NULL`)
+  const open = await env.DB.prepare(
+    `SELECT 'panos' AS folder, kind, id, upload_id FROM panoramas WHERE site_code = ?1 AND upload_id IS NOT NULL
+     UNION ALL SELECT 'overlays', 'plan', id, upload_id FROM overlays WHERE site_code = ?1 AND upload_id IS NOT NULL`,
+  )
     .bind(code)
-    .all<{ id: string; upload_id: string }>();
+    .all<{ folder: string; kind: string; id: string; upload_id: string }>();
 
   // Checked again in the statements themselves, so something added right now keeps the site.
   const empty = `code = ?1 AND closed_at IS NULL
@@ -102,7 +105,8 @@ export async function removeSite(env: Env, site: string, by: string, now = new D
   }
 
   try {
-    for (const u of open.results) await abortUpload(env, `${filesOf(code)}panos/${u.id}/video.mp4`, u.upload_id);
+    for (const u of open.results)
+      await abortUpload(env, `${filesOf(code)}${u.folder}/${u.id}/${piecesFile(u.kind)}`, u.upload_id);
     await deletePrefix(env, filesOf(code));
     return { filesLeft: false };
   } catch (e) {

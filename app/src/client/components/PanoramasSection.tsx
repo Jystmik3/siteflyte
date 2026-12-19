@@ -11,6 +11,7 @@ import {
   readPanoramaInfo,
 } from "@/client/lib/panorama";
 import { readDroneTrack, readPlayable, videoCodecOf } from "@/client/lib/video";
+import { putFile, putInPieces, putPack } from "@/client/lib/uploadPieces";
 import { isDay, isoOf, longDate } from "@/client/lib/dates";
 import { useConfirm } from "@/client/components/useConfirm";
 
@@ -46,7 +47,6 @@ type Panorama = {
 };
 
 const FT_PER_M = 3.28084;
-const PART = 50 * 1024 * 1024;
 const minutes = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
 export function PanoramasSection({
@@ -151,9 +151,10 @@ export function PanoramasSection({
         const total = parts.reduce((s, [, b]) => s + b.size, 0);
         let done = 0;
         for (const [name, blob] of parts) {
-          await put(`${base}/${id}/${name}`, blob, (sent) =>
-            setBusy(`${file.name}: uploading… ${Math.round(((done + sent) / total) * 100)}%`),
-          );
+          const show = (sent: number) =>
+            setBusy(`${file.name}: uploading… ${Math.round(((done + sent) / total) * 100)}%`);
+          const url = `${base}/${id}/${name}`;
+          await (name === "tiles.bin" ? putPack(url, blob, show) : putFile(url, blob, "image/jpeg", show));
           done += blob.size;
         }
         const ready = await fetch(`${base}/${id}/ready`, { method: "POST" });
@@ -216,27 +217,11 @@ export function PanoramasSection({
       });
       if (!res.ok) throw new Error(await res.text());
       id = ((await res.json()) as { id: string }).id;
-      await put(`${base}/${id}/thumb.jpg`, info.thumb, () => {});
+      await putFile(`${base}/${id}/thumb.jpg`, info.thumb, "image/jpeg", () => {});
       // Cloudflare refuses requests over 100 MB, so the video goes up in pieces.
-      const file = `${base}/${id}/video.mp4`;
-      const start = await fetch(`${file}?uploads`, { method: "POST" });
-      if (!start.ok) throw new Error(await start.text());
-      const { uploadId } = (await start.json()) as { uploadId: string };
-      const q = `uploadId=${encodeURIComponent(uploadId)}`;
-      const parts: { partNumber: number; etag: string }[] = [];
-      for (let n = 1, o = 0; o < playable.size; n++, o += PART) {
-        const piece = playable.slice(o, o + PART);
-        const reply = await put(`${file}?${q}&part=${n}`, piece, (sent) =>
-          setBusy(`${label}: uploading… ${Math.round(((o + sent) / playable.size) * 100)}%`),
-        );
-        parts.push(JSON.parse(reply) as { partNumber: number; etag: string });
-      }
-      const done = await fetch(`${file}?${q}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ parts }),
-      });
-      if (!done.ok) throw new Error(await done.text());
+      await putInPieces(`${base}/${id}/video.mp4`, playable, (sent) =>
+        setBusy(`${label}: uploading… ${Math.round((sent / playable.size) * 100)}%`),
+      );
       const ready = await fetch(`${base}/${id}/ready`, { method: "POST" });
       if (!ready.ok) throw new Error(await ready.text());
       id = null;
@@ -438,19 +423,4 @@ export function PanoramasSection({
       )}
     </section>
   );
-}
-
-/** PUT with upload progress (fetch can't report it). */
-function put(url: string, blob: Blob, progress: (sent: number) => void) {
-  return new Promise<string>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
-    const jpeg = new URL(url, location.href).pathname.endsWith(".jpg");
-    xhr.setRequestHeader("content-type", jpeg ? "image/jpeg" : "application/octet-stream");
-    xhr.upload.onprogress = (e) => progress(e.loaded);
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve(xhr.responseText) : reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
-    xhr.onerror = () => reject(new Error("Upload failed: network error"));
-    xhr.send(blob);
-  });
 }

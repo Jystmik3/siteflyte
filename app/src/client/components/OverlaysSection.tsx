@@ -15,6 +15,7 @@ import {
   type PdfDoc,
 } from "@/client/lib/overlay";
 import { pdfPixelBudget, pixelBudget } from "@/client/lib/planSize";
+import { putFile, putPack } from "@/client/lib/uploadPieces";
 import { useConfirm } from "@/client/components/useConfirm";
 
 /*
@@ -132,18 +133,12 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
       });
       if (!res.ok) throw new Error(await res.text());
       id = ((await res.json()) as { id: string }).id;
-      const parts: [string, Blob, string][] = [
-        ["tiles.bin", made.tiles, "application/octet-stream"],
-        ["original", file, doc ? "application/pdf" : file.type],
-      ];
-      const total = parts.reduce((s, [, b]) => s + b.size, 0);
-      let done = 0;
-      for (const [name, blob, type] of parts) {
-        await put(`${base}/${id}/${name}`, blob, type, (sent) =>
-          setBusy(`${label}: uploading… ${Math.round(((done + sent) / total) * 100)}%`),
-        );
-        done += blob.size;
-      }
+      const total = made.tiles.size + file.size;
+      const show = (sent: number) => setBusy(`${label}: uploading… ${Math.round((sent / total) * 100)}%`);
+      await putPack(`${base}/${id}/tiles.bin`, made.tiles, show);
+      await putFile(`${base}/${id}/original`, file, doc ? "application/pdf" : file.type, (sent) =>
+        show(made.tiles.size + sent),
+      );
       const ready = await fetch(`${base}/${id}/ready`, { method: "POST" });
       if (!ready.ok) throw new Error(await ready.text());
       const placed = id;
@@ -318,17 +313,4 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
       )}
     </section>
   );
-}
-
-function put(url: string, blob: Blob, type: string, progress: (sent: number) => void) {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
-    xhr.setRequestHeader("content-type", type);
-    xhr.upload.onprogress = (e) => progress(e.loaded);
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
-    xhr.onerror = () => reject(new Error("Upload failed: network error"));
-    xhr.send(blob);
-  });
 }

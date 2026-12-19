@@ -99,7 +99,7 @@ const yieldToPage = () => {
   return s?.yield ? s.yield() : new Promise<void>((r) => setTimeout(r, 0));
 };
 
-/** The tiles go up as one request (src/server/overlays.ts): stop cutting once they can't fit. */
+/** The most the server keeps for one plan's tiles (src/server/overlays.ts): stop cutting once they can't fit. */
 const MAX_TILES_BYTES = 95 * 1024 * 1024;
 
 /** This browser's memory hints, for the pixel budget (planSize.ts). */

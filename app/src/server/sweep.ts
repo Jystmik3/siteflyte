@@ -4,11 +4,11 @@ import * as schema from "@/db/schema";
 import { deleteRow, itemFolder, removeFiles, retryRemovals } from "./fileRemoval";
 import { jobPrefix, refreshView, removeJob } from "./flights";
 import { purgeDeletedItems } from "./itemTrash";
-import { abortUpload } from "./panoramas";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import { clearRemovedSites } from "./siteRemove";
 import { deletePrefix, fromDbTime, packNames, purgeFlight, Refused } from "./trash";
+import { abortUpload, piecesFile } from "./uploadPieces";
 import { refreshUsage } from "./usage";
 
 /*
@@ -22,7 +22,7 @@ import { refreshUsage } from "./usage";
  *   4 deleted       removes flights that have been in the trash for 30 days
  *   5 packs         removes pack files in a date's folder that its flight no longer names
  *   6 media         removes photos, panoramas, videos and plans whose upload never finished,
- *                   and aborts the video uploads they left open
+ *                   and aborts the uploads in pieces they left open
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
  *   8 leftovers     files of photos, videos and plans already removed for good that could not be
  *                   deleted at the time (src/server/fileRemoval.ts)
@@ -333,7 +333,7 @@ async function removeOrphanPacks(env: Env, now: Date) {
 
 /**
  * 6. Photos, panoramas, videos and plans never marked ready, a week after they were started.
- * A video upload that was left open is aborted, so R2 drops the pieces it still holds.
+ * An upload in pieces that was left open is aborted, so R2 drops the pieces it still holds.
  */
 async function removeUnfinishedMedia(env: Env, now: Date) {
   const before = dbTime(new Date(now.getTime() - UNFINISHED_MEDIA_MS));
@@ -352,7 +352,7 @@ async function removeUnfinishedMedia(env: Env, now: Date) {
       if (!gone) continue;
       const prefix = itemFolder(table, r.site_code, r.id);
       const uploadId = typeof gone.upload_id === "string" ? gone.upload_id : null;
-      if (await abortUpload(env, `${prefix}video.mp4`, uploadId)) aborted++;
+      if (await abortUpload(env, `${prefix}${piecesFile(gone.kind)}`, uploadId)) aborted++;
       await removeFiles(env, prefix);
       n++;
     }

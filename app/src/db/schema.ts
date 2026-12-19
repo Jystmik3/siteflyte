@@ -192,7 +192,7 @@ export const panoramas = sqliteTable(
     // { points: [[seconds, lat, lon, heightM, gimbalYaw, gimbalPitch], ...] }.
     track: text("track"),
     ready: integer("ready", { mode: "boolean" }).notNull().default(false),
-    // A video's multipart upload to R2 while it is under way, so an upload that never finishes
+    // A video's (or a panorama's tiles') multipart upload to R2 while it is under way, so one that never finishes
     // can be aborted (by the page, or by the daily sweep). Null before it starts and once it
     // is finished or aborted.
     uploadId: text("upload_id"),
@@ -228,6 +228,8 @@ export const overlays = sqliteTable(
     // The starting opacity, 10–100; each viewer can change their own.
     opacity: integer("opacity").notNull().default(70),
     ready: integer("ready", { mode: "boolean" }).notNull().default(false),
+    // The tiles' upload in pieces that is under way, if any (src/server/uploadPieces.ts).
+    uploadId: text("upload_id"),
     createdBy: text("created_by").notNull(),
     createdAt: text("created_at")
       .notNull()

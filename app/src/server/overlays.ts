@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { fromOwnPage, readJson } from "./http";
 import { softDelete } from "./itemTrash";
+import { abortUpload, handlePieces, isWholePut, packRules } from "./uploadPieces";
 
 /*
  * A site's plan overlays: drawings (from a PDF, PNG or JPG) laid over the map, scaled and rotated to fit.
@@ -13,6 +14,7 @@ import { softDelete } from "./itemTrash";
  *   GET    <base>/overlays/<id>/original                admins: the file as uploaded
  *   POST   /data/<code>/overlays                        admins: { name, width, height, tiles } → { id }
  *   PUT    /data/<code>/overlays/<id>/tiles.bin         admins: every tile, back to back
+ *          or in 8 MB pieces: POST ?uploads, PUT ?uploadId=…&part=n, POST ?uploadId=… (uploadPieces.ts)
  *   PUT    /data/<code>/overlays/<id>/original          admins: the PDF, PNG or JPG as uploaded
  *   POST   /data/<code>/overlays/<id>/ready             admins: once both files are there
  *   PATCH  /data/<code>/overlays/<id>                   admins: { name?, transform?, opacity? }
@@ -30,7 +32,7 @@ import { softDelete } from "./itemTrash";
 type Env = { DB: D1Database; files: R2Bucket };
 export type OverlayAccess = { code: string; admin: boolean; by: string };
 
-// MB. Cloudflare refuses requests over 100 MB, and each of these is one request.
+// MB. Cloudflare refuses requests over 100 MB, and the original is one request.
 const LIMITS = { "tiles.bin": 95, original: 95 } as const;
 const MAX_PER_SITE = 100;
 // An overlay body: placement and text only.
@@ -176,6 +178,17 @@ export async function handleOverlays(
   const row = await findRow(db, site, id);
   if (!row) return text("Not found", 404);
 
+  if (rest.length === 2 && part === "tiles.bin" && !isWholePut(request)) {
+    if (row.ready) return text(READY_MESSAGE, 409);
+    return handlePieces(
+      request,
+      env,
+      key(site, id, part),
+      { table: "overlays", id, uploadId: row.uploadId },
+      packRules(packSize(JSON.parse(row.tiles) as Pyramid)),
+    );
+  }
+
   if (method === "PUT" && rest.length === 2 && (part === "tiles.bin" || part === "original")) {
     // Once ready, the files are final: the tiles are cached as immutable under this id.
     if (row.ready) return text(READY_MESSAGE, 409);
@@ -203,9 +216,11 @@ export async function handleOverlays(
     for (const f of ["tiles.bin", "original"] as const)
       if (!(await env.files.head(key(site, id, f)))) missing.push(f);
     if (missing.length) return text(`Missing files: ${missing.join(", ")}`, 409);
+    // An upload in pieces still open would be a way to change the tiles later: it ends here.
+    await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
     await db
       .update(schema.overlays)
-      .set({ ready: true })
+      .set({ ready: true, uploadId: null })
       .where(and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site)));
     return json({ ok: true });
   }
@@ -229,6 +244,7 @@ export async function handleOverlays(
       await softDelete(env.DB, "plan", site, id, access.by);
       return json({ ok: true });
     }
+    await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
     await env.files.delete([key(site, id, "tiles.bin"), key(site, id, "original")]);
     await db.delete(schema.overlays).where(and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site)));
     return json({ ok: true });

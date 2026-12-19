@@ -1,0 +1,1 @@
+ALTER TABLE `overlays` ADD `upload_id` text;

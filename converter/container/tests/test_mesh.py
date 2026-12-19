@@ -1,7 +1,10 @@
 import json
 import os
+import re
+import struct
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 import _path  # noqa: F401
@@ -82,6 +85,76 @@ class MeshStepTest(unittest.TestCase):
         self.assertEqual(names, [])
         self.assertIsNone(offset)
         self.assertFalse(kept)
+
+
+IN_IMAGE = os.environ.get("SITEFLYTE_IMAGE") == "1"
+# The paths the app serves from a flight's packs: FILE in app/src/server/data.ts. Uploaded names
+# may also hold spaces, + and parentheses (NAME in app/src/server/flights.ts).
+SERVED = re.compile(r"^[A-Za-z0-9_\-./]+$")
+
+
+def write_png(path, side=64):
+    """A small picture, without needing an image library."""
+    rows = b"".join(b"\0" + bytes(v for x in range(side) for v in (x * 4, y * 4, 128)) for y in range(side))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def write_mesh(folder, obj, mtl, texture, n=24):
+    """A bumpy textured square, n by n cells, as a photogrammetry program exports it."""
+    write_png(os.path.join(folder, texture))
+    with open(os.path.join(folder, mtl), "w") as f:
+        f.write(f"newmtl ground\nKd 1 1 1\nmap_Kd {texture}\n")
+    lines = [f"mtllib {mtl}"]
+    for y in range(n + 1):
+        for x in range(n + 1):
+            lines += [f"v {x} {y} {(x * 7 + y * 5) % 4 / 4}", f"vt {x / n} {y / n}"]
+    lines.append("usemtl ground")
+    for y in range(n):
+        for x in range(n):
+            a, b = y * (n + 1) + x + 1, (y + 1) * (n + 1) + x + 1
+            lines += [f"f {a}/{a} {a + 1}/{a + 1} {b}/{b}", f"f {a + 1}/{a + 1} {b + 1}/{b + 1} {b}/{b}"]
+    with open(os.path.join(folder, obj), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    with open(os.path.join(folder, "offset.xyz"), "w") as f:
+        f.write("3180906.0 1613160.0 6243.0")
+
+
+@unittest.skipUnless(IN_IMAGE, "runs the real Obj2Tiles, which only the converter image must have")
+class TileNamesTest(unittest.TestCase):
+    """Audit D-01: an uploaded file's name must not reach a tile name the app won't serve."""
+
+    def tiles(self, obj, mtl, texture):
+        with tempfile.TemporaryDirectory() as tmp:
+            mesh_dir, out, work = (os.path.join(tmp, n) for n in ("mesh", "out", "work"))
+            for d in (mesh_dir, out, work):
+                os.makedirs(d)
+            write_mesh(mesh_dir, obj, mtl, texture)
+            files, _ = mesh(mesh_dir, out, work)
+            names = [name for name, _ in files]
+            print(obj, "->", names, flush=True)
+            self.assertIn("mesh/tileset.json", names)
+            with open(os.path.join(out, "mesh", "tileset.json"), encoding="utf-8-sig") as f:
+                uris = re.findall(r'"uri":\s*"([^"]+)"', f.read(), re.I)
+            return names, uris
+
+    def check(self, *uploaded):
+        names, uris = self.tiles(*uploaded)
+        self.assertTrue(any(n.startswith("mesh/LOD-") for n in names), names)
+        self.assertEqual([n for n in names if not SERVED.match(n)], [])
+        self.assertTrue(uris)
+        self.assertEqual([u for u in uris if "mesh/" + u not in names], [])
+
+    def test_an_obj_name_with_spaces_plus_and_parentheses(self):
+        self.check("My site (1)+final.obj", "mesh.mtl", "mesh.png")
+
+    def test_a_texture_name_with_spaces_plus_and_parentheses(self):
+        self.check("mesh.obj", "My site (1)+final.mtl", "My site (1)+final.png")
 
 
 if __name__ == "__main__":

@@ -136,11 +136,15 @@ body.details-open .details-handle { margin-right:min(300px, 85vw); }
 .pano-strip img { height:56px; width:84px; object-fit:cover; border-radius:3px; display:block; }
 
 /* Drone video: a small player over the map's top-left corner, clear of the dates and details. */
-.vid { grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(440px, calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.vid { position:relative; grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(440px, calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
 .vid[hidden] { display:none; }
 .vid-head { display:flex; align-items:center; gap:8px; padding:6px 8px 6px 12px; border-bottom:1px solid var(--line); }
 .vid video { display:block; width:100%; aspect-ratio:16/9; background:#000; }
-.vid-hint { margin:0; padding:6px 12px; font-size:12px; color:var(--muted); }
+.vid-hint { margin:0; padding:6px 28px 6px 12px; font-size:12px; color:var(--muted); }
+/* The corner that resizes the player (videosize.js). Phones have none: the player fills the width. */
+.vid-grip { position:absolute; right:0; bottom:0; width:26px; height:26px; padding:0; border:0; cursor:nwse-resize; touch-action:none; background:linear-gradient(135deg, transparent 58%, var(--muted) 58% 64%, transparent 64% 74%, var(--muted) 74% 80%, transparent 80%); }
+.vid-grip:hover, .vid-grip:focus-visible { background:linear-gradient(135deg, transparent 58%, var(--text) 58% 64%, transparent 64% 74%, var(--text) 74% 80%, transparent 80%); }
+@media (max-width:700px) { .vid-grip { display:none; } }
 
 /* Plan overlays: a row per plan in Layers; a toolbar while placing one. */
 .plan-row { padding:4px 0 6px; }

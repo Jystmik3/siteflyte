@@ -11,6 +11,7 @@ import Point from 'ol/geom/Point.js';
 import LineString from 'ol/geom/LineString.js';
 import { fromLonLat } from 'ol/proj.js';
 import { Style, Stroke, Icon } from 'ol/style.js';
+import { setupVideoSize } from './videosize.js';
 
 const GOLD = '#ffc83d';
 const svg = (body) => 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -68,6 +69,7 @@ export function setupVideos({ map, dataBase, isHovered, describe }) {
 
   const box = document.getElementById('vid');
   const player = document.getElementById('vid-player');
+  const fitSize = setupVideoSize({ box, player, grip: document.getElementById('vid-grip'), area: document.getElementById('map') });
   let current = null;
   let frame = 0;
 
@@ -120,6 +122,7 @@ export function setupVideos({ map, dataBase, isHovered, describe }) {
       player.src = `${files}/video.mp4`;
     }
     box.hidden = false;
+    fitSize();
     markerLayer.setVisible(true);
     if (onLine && coordinate) {
       const t = timeNear(v, coordinate);

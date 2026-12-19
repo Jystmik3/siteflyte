@@ -42,6 +42,7 @@ export function setupVideoSize({ box, player, grip, area }) {
   }
   // What was asked for is kept as it was shown, so a drag past the limit has no slack to undo.
   function ask(width) {
+    if (box.hidden) return; // closed in the middle of a drag: it measures 0
     wanted = width;
     fit();
     wanted = box.offsetWidth;

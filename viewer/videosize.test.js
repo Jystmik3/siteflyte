@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NORMAL, SMALLEST, fitWidth, dragWidth, keyWidth, readWidth } from './videosize.js';
+import { NORMAL, SMALLEST, fitWidth, dragWidth, keyWidth, readWidth, setupVideoSize } from './videosize.js';
 
 // The map the player sits on, and the height of the player's header and hint around the video.
 const desktop = { width: 1200, height: 800, extra: 80 };
@@ -53,4 +53,36 @@ test('arrow keys: right and down grow, left and up shrink, others do nothing', (
 test('the remembered size: nothing or nonsense means the normal size', () => {
   assert.equal(readWidth('612'), 612);
   for (const bad of [null, '', 'wide', '-5', '0', 'Infinity']) assert.equal(readWidth(bad), NORMAL);
+});
+
+test('closing the player in the middle of a drag keeps the size it had', () => {
+  const saved = new Map();
+  globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: (k) => saved.delete(k) };
+  globalThis.ResizeObserver = class { observe() {} };
+  // As in the page: a hidden element measures 0.
+  let width = NORMAL;
+  const box = {
+    hidden: false,
+    style: { setProperty: (_, v) => { width = parseFloat(v); } },
+    get offsetWidth() { return this.hidden ? 0 : width; },
+    get offsetHeight() { return this.hidden ? 0 : width * 9 / 16 + 80; },
+  };
+  const player = { get offsetHeight() { return box.hidden ? 0 : width * 9 / 16; } };
+  const grip = Object.assign(new EventTarget(), { setPointerCapture() {} });
+  const send = (type, x, y) => grip.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: x, clientY: y }));
+  const fit = setupVideoSize({ box, player, grip, area: { clientWidth: 1200, clientHeight: 800 } });
+  fit();
+
+  send('pointerdown', 0, 0);
+  send('pointermove', 160, 90);
+  const dragged = box.offsetWidth;
+  box.hidden = true;
+  send('pointermove', 170, 95);
+  send('lostpointercapture', 170, 95);
+  box.hidden = false;
+  fit();
+
+  assert.equal(Math.round(dragged), 600);
+  assert.equal(box.offsetWidth, dragged);
+  assert.equal(Math.round(Number([...saved.values()][0])), 600);
 });

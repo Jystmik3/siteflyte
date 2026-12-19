@@ -145,6 +145,8 @@ body.details-open .details-handle { margin-right:min(300px, 85vw); }
 .vid-grip { position:absolute; right:0; bottom:0; width:26px; height:26px; padding:0; border:0; cursor:nwse-resize; touch-action:none; background:linear-gradient(135deg, transparent 58%, var(--muted) 58% 64%, transparent 64% 74%, var(--muted) 74% 80%, transparent 80%); }
 .vid-grip:hover, .vid-grip:focus-visible { background:linear-gradient(135deg, transparent 58%, var(--text) 58% 64%, transparent 64% 74%, var(--text) 74% 80%, transparent 80%); }
 @media (max-width:700px) { .vid-grip { display:none; } }
+/* A large player stays under the details panel, the profile and the side handles. */
+@media (min-width:701px) { .vid { z-index:5; } }
 
 /* Plan overlays: a row per plan in Layers; a toolbar while placing one. */
 .plan-row { padding:4px 0 6px; }

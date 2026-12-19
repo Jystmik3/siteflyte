@@ -37,7 +37,8 @@ export function setupVideoSize({ box, player, grip, area }) {
   function fit() {
     if (box.hidden) return;
     const extra = box.offsetHeight - player.offsetHeight;
-    box.style.width = `${fitWidth(wanted, { width: area.clientWidth, height: area.clientHeight, extra })}px`;
+    // Not box.style.width: a plain px width would keep the map's grid column from shrinking.
+    box.style.setProperty('--vid-width', `${fitWidth(wanted, { width: area.clientWidth, height: area.clientHeight, extra })}px`);
   }
   // What was asked for is kept as it was shown, so a drag past the limit has no slack to undo.
   function ask(width) {

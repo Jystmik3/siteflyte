@@ -136,7 +136,7 @@ body.details-open .details-handle { margin-right:min(300px, 85vw); }
 .pano-strip img { height:56px; width:84px; object-fit:cover; border-radius:3px; display:block; }
 
 /* Drone video: a small player over the map's top-left corner, clear of the dates and details. */
-.vid { position:relative; grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(440px, calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+.vid { position:relative; grid-area:map; align-self:start; justify-self:start; z-index:8; margin:12px; width:min(var(--vid-width, 440px), calc(100% - 24px)); background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; box-shadow:0 8px 24px rgba(0,0,0,.35); }
 .vid[hidden] { display:none; }
 .vid-head { display:flex; align-items:center; gap:8px; padding:6px 8px 6px 12px; border-bottom:1px solid var(--line); }
 .vid video { display:block; width:100%; aspect-ratio:16/9; background:#000; }

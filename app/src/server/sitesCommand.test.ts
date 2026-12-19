@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  addStorage,
   amountOf,
   compareSnapshots,
   copyReport,
@@ -348,5 +349,78 @@ describe("amountOf", () => {
     expect(amountOf(1)).toBe(25);
     expect(amountOf(4)).toBe(40);
     expect(amountOf(3, { first: 30, extra: 7.5 })).toBe(45);
+  });
+});
+
+describe("addStorage", () => {
+  const GB = 1e9;
+  const range = monthRange("2026-12");
+  const rows = [
+    { code: "AAAA", name: "First", created_at: "2026-10-01 12:00:00", closed_at: null },
+    { code: "BBBB", name: "Second", created_at: "2026-11-01 12:00:00", closed_at: null },
+  ];
+  const at = (bytes: number, code: string, computed_at = "2026-12-31 21:00:00") => ({ site_code: code, bytes, computed_at });
+  const count = (usage: Parameters<typeof addStorage>[2], r = rows) => addStorage(countSites(r, range), r, usage);
+
+  it("averages what a site stores over its life", () => {
+    const { active } = count([at(30 * GB, "AAAA"), at(10 * GB, "BBBB")]);
+    // Added Oct 1, counted Dec 31 at 91.375 days: 3.002 average months.
+    expect(active[0].storage?.gbPerMonth).toBeCloseTo(9.99, 1);
+    expect(active[1].storage?.gbPerMonth).toBeCloseTo(5.05, 1);
+    expect(active.map((s) => s.over)).toEqual([false, false]);
+  });
+
+  it("marks an additional site over the limit, never the oldest one", () => {
+    const { active } = count([at(300 * GB, "AAAA"), at(21 * GB, "BBBB")]);
+    expect(active.map((s) => [s.code, s.over])).toEqual([["AAAA", false], ["BBBB", true]]);
+    // Whatever order the sites come in.
+    const turned = count([at(300 * GB, "AAAA"), at(21 * GB, "BBBB")], [...rows].reverse());
+    expect(turned.active.map((s) => [s.code, s.over])).toEqual([["BBBB", true], ["AAAA", false]]);
+    // With the older site gone, the other is the copy's first site.
+    expect(count([at(300 * GB, "BBBB")], [rows[1]]).active[0].over).toBe(false);
+  });
+
+  it("is not over at exactly the limit, and counts a new site as a month old", () => {
+    const young = [rows[0], { ...rows[1], created_at: "2026-11-30 12:00:00" }];
+    const on = (bytes: number) => count([at(bytes, "bbbb", "2026-12-02 12:00:00")], young).active[1];
+    expect(on(10 * GB).storage?.gbPerMonth).toBe(10);
+    expect(on(10 * GB).over).toBe(false);
+    expect(on(10.1 * GB).over).toBe(true);
+  });
+
+  it("says so when storage is not known", () => {
+    for (const usage of [null, [], [at(50 * GB, "AAAA")]]) {
+      const b = count(usage).active[1];
+      expect(b.storage).toBeNull();
+      expect(b.over).toBe(false);
+    }
+    expect(copyReport("acme", count([]), {})[1]).toContain("storage not counted");
+  });
+
+  it("starts over for a code used anew after its site was removed", () => {
+    const anew = [rows[0], { ...rows[1], created_at: "2026-11-20 12:00:00" }];
+    const events = [
+      { site_code: "AAAA", kind: "created", at: "2026-10-01 12:00:00" },
+      { site_code: "BBBB", kind: "created", at: "2026-02-01 12:00:00" },
+      { site_code: "BBBB", kind: "removed", at: "2026-11-10 12:00:00" },
+      { site_code: "BBBB", kind: "created", at: "2026-11-20 12:00:00" },
+    ];
+    const counted = addStorage(countSites(anew, range, events), anew, [at(12 * GB, "BBBB", "2026-12-05 12:00:00")]);
+    expect(counted.active.find((s) => s.code === "BBBB")?.storage?.gbPerMonth).toBe(12);
+  });
+
+  it("shows on the report and the snapshot, and leaves the amount alone", () => {
+    const counted = count([at(1 * GB, "AAAA"), at(42 * GB, "BBBB")]);
+    const lines = copyReport("acme", counted, {});
+    expect(lines[0]).toBe("acme: 2 active sites = $30.00");
+    expect(lines[2]).toContain("42.0 GB stored, 21.2 GB a month (counted 2026-12-31)");
+    expect(lines[3]).toContain("OVER 10 GB a month");
+    expect(lines[3]).toContain("$25.00");
+    const snap = snapshotOf("acme", counted, { month: "2026-12" });
+    expect(snap.amount).toBe(30);
+    expect(snap.active[1]).toMatchObject({ over: true, storage: { bytes: 42 * GB, gbPerMonth: 21.17 } });
+    // Storage grows all the time: it is not a difference between two counts.
+    const later = snapshotOf("acme", count([at(1 * GB, "AAAA"), at(90 * GB, "BBBB")]), { month: "2026-12" });
+    expect(compareSnapshots(snap, later).same).toBe(true);
   });
 });

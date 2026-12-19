@@ -340,6 +340,14 @@ not counted the month after. Each copy pays `--first` for its first active site 
 the time zone the months begin in (default `America/Denver`). The command only reads the
 databases.
 
+Each site also shows how much it stores and its average new data a month: what it stores
+divided by its age in months (a site under a month old counts as one month). An additional
+site above 10 GB a month on that average is marked `OVER`; the copy's oldest active site is
+its first site and is never marked. The amount is not changed for a marked site. The app
+recounts storage daily, and the line says when. It is always the latest count, even when
+you count a past month, and it includes anything still in the 30-day trash and the raw files
+of uploads that are unfinished or failed.
+
 Every time a site is added, closed, reopened or removed is kept, and a month is counted from
 that history. So the count for a past month is the same whenever you run it: a site closed in
 September and reopened in mid-December is not counted for October, November or December, and you can

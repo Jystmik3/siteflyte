@@ -26,11 +26,17 @@
 // open comes from its history (the site_events table), so the count for a past month is the
 // same whenever it is run. A copy on older code has no history yet: it is counted from
 // closed_at alone, and a note says so.
+//
+// Each site also shows what it stores and its average new data a month over its life, from the
+// count the app makes daily (the owner's Usage panel shows the same one). An additional site
+// above 10 GB a month is marked OVER. The amounts are not changed for it: that follows a talk
+// with the client (Michael 2026-12-18).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, readCopyConfig } from "./copy-lib.mjs";
 import { appDir, needCloudflare, runCommand, stop, wrangler } from "./copy-run.mjs";
 import {
+  addStorage,
   amountOf,
   copyReport,
   countSites,
@@ -74,6 +80,16 @@ function readSites(file, local) {
   if (!e.ok && /no such table: site_events/i.test(e.out)) return { rows, events: null, old };
   if (!e.ok) throw new Error(said(e.out));
   return { rows, events: rowsFromWrangler(e.out), old };
+}
+
+/** What each site stores, as the app last counted it; null on a copy from before it kept that. */
+function readUsage(file, local) {
+  const r = wrangler(
+    `d1 execute DB ${local ? "--local" : "--remote"} --json --config "${file}" --command "SELECT site_code, bytes, computed_at FROM usage_cache"`,
+  );
+  if (!r.ok && /no such table: usage_cache/i.test(r.out)) return null;
+  if (!r.ok) throw new Error(said(r.out));
+  return rowsFromWrangler(r.out);
 }
 
 async function main() {
@@ -127,11 +143,13 @@ async function main() {
   let owed = 0;
   let failed = 0;
   let differ = 0;
+  let over = 0;
   for (const file of files) {
     const name = file.slice("wrangler.".length, -".jsonc".length);
     try {
       const { rows, events, old } = readSites(file, opts.local);
-      const counted = countSites(rows, range, events);
+      const counted = addStorage(countSites(rows, range, events), rows, readUsage(file, opts.local));
+      over += counted.active.filter((s) => s.over).length;
       total += counted.active.length;
       owed += amountOf(counted.active.length, pricing);
       const note = old
@@ -166,6 +184,10 @@ async function main() {
   }
   if (files.length > 1)
     console.log(`Total: ${total} active site${total === 1 ? "" : "s"} = $${owed.toFixed(2)} (each copy priced on its own)`);
+  if (over)
+    console.log(
+      `${over} additional site${over === 1 ? " is" : "s are"} over the monthly data limit (marked OVER). The amounts above do not include the higher price.`,
+    );
   if (differ)
     console.log(
       `${differ} snapshot${differ === 1 ? "" : "s"} on file differ${differ === 1 ? "s" : ""} from today's count. Nothing was replaced; bill from the snapshot unless you know why it changed.`,

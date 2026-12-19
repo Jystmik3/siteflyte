@@ -1,8 +1,10 @@
 export type SiteRow = { code: string; name?: string | null; created_at?: string | null; closed_at?: string | null };
 export type SiteEventRow = { site_code: string; kind: string; at: string };
-export type CountedSite = { code: string; name: string; created: Date | null; closedAt: Date | null; reopenedAt?: Date | null };
+export type CountedSite = { code: string; name: string; created: Date | null; closedAt: Date | null; reopenedAt?: Date | null; storage?: SiteStorage | null; over?: boolean };
+export type SiteStorage = { bytes: number; countedAt: Date; gbPerMonth: number };
+export type UsageRow = { site_code: string; bytes: number; computed_at: string };
 export type Counted = { active: CountedSite[]; closed: CountedSite[]; later: CountedSite[] };
-export type SnapshotSite = { code: string; name: string; added: string | null; closed: string | null };
+export type SnapshotSite = { code: string; name: string; added: string | null; closed: string | null; storage?: { bytes: number; countedAt: string | null; gbPerMonth: number } | null; over?: true };
 export type Snapshot = {
   copy: string;
   month: string;
@@ -22,6 +24,8 @@ export type Pricing = { first: number; extra: number };
 export const RULE: string;
 export const RULE_PERIOD: string;
 export const PRICING: Readonly<Pricing>;
+export const GB_PER_MONTH: number;
+export function addStorage(counted: Counted, rows: SiteRow[], usage: UsageRow[] | null, limit?: number): Counted;
 export function amountOf(n: number, pricing?: Pricing): number;
 export function pricingText(pricing?: Pricing): string;
 export function monthRange(month: unknown, timeZone?: string): { month: string; start: Date; end: Date };
@@ -42,4 +46,4 @@ export function keepSnapshot(
   snap: Snapshot,
 ): { file: string; written: true } | { file: string; written: false; before: Partial<Snapshot> | null; same: boolean; lines: string[] };
 export function rowsFromWrangler(text: string): Record<string, unknown>[];
-export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null; period?: boolean }): string[];
+export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null; period?: boolean; limit?: number }): string[];

@@ -219,10 +219,74 @@ export function pricingText({ first, extra } = PRICING) {
   return `$${Number(first).toFixed(2)} for the first active site, $${Number(extra).toFixed(2)} for each additional`;
 }
 
+/**
+ * The most new data a month, in GB (1 GB = 1,000,000,000 bytes), that the additional-site price
+ * covers, averaged over the life of the site (Michael, 2026-12-18). A site that regularly runs
+ * over is billed at the first-site price instead, after talking with the client.
+ */
+export const GB_PER_MONTH = 10;
+
+/** An average month, for "a month, over the life of the site". */
+const MONTH_MS = (365.25 / 12) * 86_400_000;
+
+/**
+ * Adds to every counted site what it stores: { bytes, countedAt, gbPerMonth }, or null when that
+ * is not known (never counted yet, or the site was removed).
+ *
+ * usage: the copy's usage_cache rows { site_code, bytes, computed_at }, which the app recounts
+ * daily. It is what the site stored when last counted, not at the start of a past month.
+ * gbPerMonth is that divided by the site's age in months at the count, a site younger than a
+ * month counting as one month old. The age runs from the site's own created_at, not from its
+ * history: a code used anew after its site was removed starts over.
+ *
+ * On each active site, `over` is true when it is an additional site (not the copy's oldest
+ * active one, which has no limit) above `limit` GB a month. Nothing here changes the amount:
+ * moving a site to the higher price follows a talk with the client.
+ */
+export function addStorage(counted, rows, usage, limit = GB_PER_MONTH) {
+  const createdAt = new Map(rows.map((r) => [String(r.code).toUpperCase(), dbInstant(r.created_at)]));
+  const stored = new Map((usage ?? []).map((u) => [String(u.site_code).toUpperCase(), u]));
+  const withStorage = (s) => {
+    const code = s.code.toUpperCase();
+    const u = stored.get(code);
+    const countedAt = dbInstant(u?.computed_at);
+    const from = createdAt.get(code);
+    if (!countedAt || !from) return { ...s, storage: null };
+    const bytes = Number(u.bytes);
+    const months = Math.max(1, (countedAt - from) / MONTH_MS);
+    return { ...s, storage: { bytes, countedAt, gbPerMonth: bytes / 1e9 / months } };
+  };
+  const oldest = counted.active.reduce((a, s) => (!a || (s.created ?? 0) < (a.created ?? 0) ? s : a), null);
+  return {
+    active: counted.active.map((s) => {
+      const site = withStorage(s);
+      return { ...site, over: s !== oldest && (site.storage?.gbPerMonth ?? 0) > limit };
+    }),
+    closed: counted.closed.map(withStorage),
+    later: counted.later.map(withStorage),
+  };
+}
+
 /** The record of one copy's count for one month, as `--snapshot` writes it. */
 export function snapshotOf(name, counted, { month, timeZone = "America/Denver", pricing = PRICING, takenAt = new Date(), history = true, rule = RULE }) {
   const iso = (d) => (d ? d.toISOString() : null);
-  const site = (s) => ({ code: s.code, name: s.name, added: iso(s.created), closed: iso(s.closedAt) });
+  const site = (s) => ({
+    code: s.code,
+    name: s.name,
+    added: iso(s.created),
+    closed: iso(s.closedAt),
+    // Only when storage was read (addStorage); null when this site's is not known.
+    ...(s.storage === undefined
+      ? {}
+      : {
+          storage: s.storage && {
+            bytes: s.storage.bytes,
+            countedAt: iso(s.storage.countedAt),
+            gbPerMonth: Number(s.storage.gbPerMonth.toFixed(2)),
+          },
+        }),
+    ...(s.over ? { over: true } : {}),
+  });
   return {
     copy: name,
     month,
@@ -312,19 +376,30 @@ export function rowsFromWrangler(text) {
 const day = (d, timeZone) =>
   d ? new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d) : "?";
 
+/** What a site stores, for the end of its line; "" when storage was not read (no addStorage). */
+function storageText(s, timeZone) {
+  if (s.storage === undefined) return "";
+  if (!s.storage) return "  storage not counted";
+  const { bytes, countedAt, gbPerMonth } = s.storage;
+  return `  ${(bytes / 1e9).toFixed(1)} GB stored, ${gbPerMonth.toFixed(1)} GB a month (counted ${day(countedAt, timeZone)})`;
+}
+
 /**
  * One copy's lines for the report. `end` is the month's end: a site closed after it was still
  * open that month.
  */
-export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null, period = false }) {
+export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null, period = false, limit = GB_PER_MONTH }) {
   const span = period ? "period" : "month";
   const n = counted.active.length;
   const lines = [`${name}: ${n} active site${n === 1 ? "" : "s"} = $${amountOf(n, pricing).toFixed(2)}${note ? `   (${note})` : ""}`];
-  for (const s of counted.active)
-    lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : `last ${span} it counts`}` : ""})`);
+  for (const s of counted.active) {
+    lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : `last ${span} it counts`}` : ""})${storageText(s, timeZone)}`);
+    if (s.over)
+      lines.push(`            OVER ${limit} GB a month: talk with the client, then bill it at $${Number(pricing.first).toFixed(2)} if it keeps up. The amount above has it at $${Number(pricing.extra).toFixed(2)}.`);
+  }
   for (const s of counted.closed)
-    lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : `closed when the ${span} began`}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})`);
+    lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : `closed when the ${span} began`}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})${storageText(s, timeZone)}`);
   for (const s of counted.later)
-    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after the ${span} began: billed from the first ${period ? "billing day it is open on" : "month it is open on the 1st"})`);
+    lines.push(`    later   ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}, after the ${span} began: billed from the first ${period ? "billing day it is open on" : "month it is open on the 1st"})${storageText(s, timeZone)}`);
   return lines;
 }

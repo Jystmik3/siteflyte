@@ -60,13 +60,22 @@ export async function removeFiles(env: Env, prefix: string): Promise<number | nu
   }
 }
 
-/** The daily sweep's part: folders still written down, oldest first. */
+/**
+ * The daily sweep's part: folders still written down, oldest first. One whose item is in the
+ * database again (an older backup was put back) is crossed off and keeps its files.
+ */
 export async function retryRemovals(env: Env, cap: number) {
   const rows = await env.DB.prepare(`SELECT prefix FROM file_removals ORDER BY at, prefix LIMIT ?`)
     .bind(cap)
     .all<{ prefix: string }>();
   const counts = { folders: 0, objects: 0, failed: 0 };
   for (const { prefix } of rows.results) {
+    const [, , folder, id] = prefix.split("/");
+    const table = folder === "panos" ? "panoramas" : "overlays";
+    if (id && (await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).bind(id).first())) {
+      await env.DB.prepare(`DELETE FROM file_removals WHERE prefix = ?`).bind(prefix).run();
+      continue;
+    }
     const n = await removeFiles(env, prefix);
     if (n === null) counts.failed++;
     else {

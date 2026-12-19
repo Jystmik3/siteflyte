@@ -308,6 +308,17 @@ describe("after 30 days", () => {
     expect(h.r2.keys("sites/demo/panos/")).toEqual([]);
   });
 
+  it("never removes the files of an item that is back (a backup put back), and crosses them off", async () => {
+    const id = await photo();
+    const kept = await plan();
+    for (const prefix of [`sites/demo/panos/${id}/`, `sites/demo/overlays/${kept}/`])
+      await sql(`INSERT INTO file_removals (prefix, at) VALUES (?, '2026-01-01 00:00:00')`, prefix);
+    expect((await runSweep(h.env)).leftovers).toEqual({ folders: 0, objects: 0, failed: 0 });
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toHaveLength(4);
+    expect(h.r2.keys(`sites/demo/overlays/${kept}/`)).toHaveLength(2);
+    expect(await waiting()).toEqual([]);
+  });
+
   it("only ever empties one photo's or plan's folder", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const id = await photo();

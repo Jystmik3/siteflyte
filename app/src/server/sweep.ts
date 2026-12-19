@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, isNull, lt, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
+import { deleteRow, itemFolder, removeFiles, retryRemovals } from "./fileRemoval";
 import { jobPrefix, refreshView, removeJob } from "./flights";
 import { purgeDeletedItems } from "./itemTrash";
 import { abortUpload } from "./panoramas";
@@ -23,10 +24,12 @@ import { refreshUsage } from "./usage";
  *   6 media         removes photos, panoramas, videos and plans whose upload never finished,
  *                   and aborts the video uploads they left open
  *   7 systems       settles provisional coordinate-system claims (src/server/siteCrs.ts)
- *   8 items         removes photos, panoramas, videos, plans and markups deleted over 30 days
+ *   8 leftovers     files of photos, videos and plans already removed for good that could not be
+ *                   deleted at the time (src/server/fileRemoval.ts)
+ *   9 items         removes photos, panoramas, videos, plans and markups deleted over 30 days
  *                   ago (src/server/itemTrash.ts)
- *   9 removed       files left behind by a site that was removed (src/server/siteRemove.ts)
- *  10 usage         recounts what a few sites store, oldest count first, for the owner's
+ *  10 removed       files left behind by a site that was removed (src/server/siteRemove.ts)
+ *  11 usage         recounts what a few sites store, oldest count first, for the owner's
  *                   Usage panel (src/server/usage.ts)
  *
  * Every job handles a capped number of rows and objects per run and carries on the next day,
@@ -54,6 +57,7 @@ export const CAPS = {
   packObjects: 2000,
   media: 25,
   systems: 20,
+  leftovers: 50,
   items: 25,
   removedSites: 20,
   usageSites: 20,
@@ -75,6 +79,7 @@ export async function runSweep(env: Env, now = new Date()): Promise<SweepSummary
     ["packs", () => removeOrphanPacks(env, now)],
     ["media", () => removeUnfinishedMedia(env, now)],
     ["systems", () => settleCrsClaims(env)],
+    ["leftovers", () => retryRemovals(env, CAPS.leftovers)],
     ["items", () => purgeDeletedItems(env, now, CAPS.items)],
     ["removed", () => clearRemovedSites(env, now, CAPS.removedSites)],
     ["usage", () => refreshUsage(env.DB, env.files, { sites: CAPS.usageSites, objects: CAPS.usageObjects }, now)],
@@ -334,10 +339,7 @@ async function removeUnfinishedMedia(env: Env, now: Date) {
   const before = dbTime(new Date(now.getTime() - UNFINISHED_MEDIA_MS));
   const counts: Record<string, number> = {};
   let aborted = 0;
-  for (const [table, folder, uploadId] of [
-    ["panoramas", "panos", "upload_id"],
-    ["overlays", "overlays", "NULL"],
-  ] as const) {
+  for (const table of ["panoramas", "overlays"] as const) {
     const rows = await env.DB.prepare(
       `SELECT id, site_code FROM ${table} WHERE ready = 0 AND created_at < ? ORDER BY created_at LIMIT ?`,
     )
@@ -346,15 +348,12 @@ async function removeUnfinishedMedia(env: Env, now: Date) {
     let n = 0;
     for (const r of rows.results) {
       // The row first, and not if it was marked ready in the meantime.
-      const gone = await env.DB.prepare(
-        `DELETE FROM ${table} WHERE id = ? AND ready = 0 RETURNING id, ${uploadId} AS upload_id`,
-      )
-        .bind(r.id)
-        .first<{ id: string; upload_id: string | null }>();
+      const gone = await deleteRow(env, table, { site: r.site_code, id: r.id }, "ready = 0", [], now);
       if (!gone) continue;
-      const prefix = `sites/${r.site_code.toLowerCase()}/${folder}/${r.id}/`;
-      if (await abortUpload(env, `${prefix}video.mp4`, gone.upload_id)) aborted++;
-      await deletePrefix(env, prefix);
+      const prefix = itemFolder(table, r.site_code, r.id);
+      const uploadId = typeof gone.upload_id === "string" ? gone.upload_id : null;
+      if (await abortUpload(env, `${prefix}video.mp4`, uploadId)) aborted++;
+      await removeFiles(env, prefix);
       n++;
     }
     counts[table] = n;

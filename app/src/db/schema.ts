@@ -481,3 +481,11 @@ export const copyPause = sqliteTable("copy_pause", {
   pausedAt: integer("paused_at").notNull(),
   note: text("note").notNull().default(""),
 });
+
+// Folders of photos, videos and plans that were removed for good but whose files may still be in
+// R2 (src/server/fileRemoval.ts). A row is written with the item's removal and goes once its
+// files have gone, so this is normally empty. `prefix`: "sites/<code>/panos/<id>/".
+export const fileRemovals = sqliteTable("file_removals", {
+  prefix: text("prefix").primaryKey(),
+  at: text("at").notNull(),
+});

@@ -7,13 +7,15 @@
 //            out rows with deleted_at set).
 //   restore  (owner, on the Manage page's "Recently deleted") clears both columns.
 //   purge    the daily sweep removes the row and its files 30 days after it was deleted; an
-//            owner can do it sooner ("Delete permanently" on the same list).
+//            owner can do it sooner ("Delete permanently" on the same list). Files that could
+//            not be deleted then are tried again every day (src/server/fileRemoval.ts).
 //
 // An upload that never finished (not `ready`) is not kept: deleting it removes it at once, as
 // before. A markup deleted through a share link that may edit follows the same rule as any
 // other: only an owner can bring it back.
+import { deleteRow, itemFolder, removeFiles } from "./fileRemoval";
 import { CLOSED_MESSAGE, closedAtOf, dbTime } from "./siteClosed";
-import { daysLeft, deletePrefix, fromDbTime, KEEP_DAYS, Refused } from "./trash";
+import { daysLeft, fromDbTime, KEEP_DAYS, Refused } from "./trash";
 
 type Env = { DB: D1Database; files: R2Bucket };
 
@@ -111,13 +113,11 @@ export async function restoreItem(db: D1Database, source: ItemSource, site: stri
   if (!done) throw new Refused(FULL[source]);
 }
 
-/** Where an item's files are (markups have none). */
-const FOLDER: Record<ItemSource, string | null> = { media: "panos", plan: "overlays", markup: null };
-
 /**
  * "Delete permanently" (owner): removes a deleted item and its files now, ahead of its 30 days.
  * Only an item still in Recently deleted, of this site. On a closed site only a markup (the same
- * rule as restoring). Returns how many files went.
+ * rule as restoring). Returns how many files went; if deleting them fails, the item is gone all
+ * the same and the daily sweep removes its files.
  */
 export async function purgeItem(env: Env, source: ItemSource, site: string, id: string): Promise<number> {
   const code = site.toUpperCase();
@@ -128,14 +128,14 @@ export async function purgeItem(env: Env, source: ItemSource, site: string, id: 
   if (!row) throw new Refused("That item is no longer in Recently deleted.", 404);
   if (source !== "markup" && (await closedAtOf(env.DB, code))) throw new Refused(CLOSED_MESSAGE);
   // The row first, and only while still deleted: one restored this moment stays, with its files.
-  const gone = await env.DB.prepare(
-    `DELETE FROM ${table} WHERE id = ? AND site_code = ? AND deleted_at IS NOT NULL RETURNING id`,
-  )
-    .bind(id, code)
-    .first();
+  const gone =
+    table === "markups"
+      ? await env.DB.prepare(`DELETE FROM markups WHERE id = ? AND site_code = ? AND deleted_at IS NOT NULL RETURNING id`)
+          .bind(id, code)
+          .first()
+      : await deleteRow(env, table, { site: code, id }, "deleted_at IS NOT NULL");
   if (!gone) throw new Refused("That item is no longer in Recently deleted.", 404);
-  const folder = FOLDER[source];
-  return folder ? deletePrefix(env, `sites/${code.toLowerCase()}/${folder}/${id}/`) : 0;
+  return table === "markups" ? 0 : ((await removeFiles(env, itemFolder(table, code, id))) ?? 0);
 }
 
 /**
@@ -147,10 +147,7 @@ export async function purgeDeletedItems(env: Env, now: Date, cap: number): Promi
   const before = dbTime(new Date(now.getTime() - KEEP_DAYS * DAY_MS));
   const counts: Record<string, number> = {};
   let objects = 0;
-  for (const [table, folder] of [
-    ["panoramas", "panos"],
-    ["overlays", "overlays"],
-  ] as const) {
+  for (const table of ["panoramas", "overlays"] as const) {
     const rows = await env.DB.prepare(
       `SELECT id, site_code FROM ${table} WHERE deleted_at IS NOT NULL AND deleted_at < ? ORDER BY deleted_at LIMIT ?`,
     )
@@ -158,13 +155,9 @@ export async function purgeDeletedItems(env: Env, now: Date, cap: number): Promi
       .all<{ id: string; site_code: string }>();
     let n = 0;
     for (const r of rows.results) {
-      const gone = await env.DB.prepare(
-        `DELETE FROM ${table} WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at < ? RETURNING id`,
-      )
-        .bind(r.id, before)
-        .first();
-      if (!gone) continue;
-      objects += await deletePrefix(env, `sites/${r.site_code.toLowerCase()}/${folder}/${r.id}/`);
+      const item = { site: r.site_code, id: r.id };
+      if (!(await deleteRow(env, table, item, "deleted_at IS NOT NULL AND deleted_at < ?", [before], now))) continue;
+      objects += (await removeFiles(env, itemFolder(table, r.site_code, r.id))) ?? 0;
       n++;
     }
     counts[table] = n;

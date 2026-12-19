@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { CLAIM_PATH, handleConverterClaim } from "./converter";
 import { sign } from "./signing";
+import { setSiteClosed } from "./siteClosed";
 import { canResetCrs, releaseCrsClaim, resetSiteCrs } from "./siteCrs";
 import { flightsHarness } from "./testFlights";
 import { purgeFlightNow } from "./trash";
@@ -152,6 +153,19 @@ describe("Reset coordinate system (owner)", () => {
     await resetSiteCrs(h.env, "demo");
     expect(await h.cleared()).toBe(true);
     expect(await canResetCrs(h.env, "demo")).toBe(false); // nothing to reset now
+  });
+
+  it("is not offered, and is refused, on a closed site until it is reopened", async () => {
+    const h = await claimed();
+    await h.sql(`UPDATE flight_jobs SET state = 'done' WHERE id = ?`, JOB);
+    await setSiteClosed(h.env.DB, "demo", true);
+    expect(await canResetCrs(h.env, "demo")).toBe(false);
+    await expect(resetSiteCrs(h.env, "demo")).rejects.toThrow("This site is closed");
+    expect((await h.site()).crs_code).toBe("EPSG:6342");
+    await setSiteClosed(h.env.DB, "demo", false);
+    expect(await canResetCrs(h.env, "demo")).toBe(true);
+    await resetSiteCrs(h.env, "demo");
+    expect(await h.cleared()).toBe(true);
   });
 
   it("is refused by the server with a live flight, a flight in the trash, or an upload or conversion under way", async () => {

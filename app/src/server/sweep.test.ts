@@ -34,8 +34,8 @@ describe("the daily sweep", () => {
     for (let i = 0; i < 2; i++) {
       logs = [];
       const summary = await sweep();
-      expect(Object.keys(summary)).toEqual(["conversions", "uploads", "failed", "deleted", "packs", "media", "systems", "items", "removed", "usage"]);
-      expect(logs).toHaveLength(10);
+      expect(Object.keys(summary)).toEqual(["conversions", "uploads", "failed", "deleted", "packs", "media", "systems", "leftovers", "items", "removed", "usage"]);
+      expect(logs).toHaveLength(11);
       expect(logs[0]).toBe("sweep conversions: looked 0, settled 0");
       expect(logs[3]).toBe("sweep deleted: flights 0, objects 0, skipped 0");
     }
@@ -253,6 +253,18 @@ describe("6 unfinished photos, videos and plans", () => {
     expect((await rows(`SELECT id FROM overlays`)).map((r) => r.id)).toEqual(["readyplan"]);
     expect(h.r2.keys()).toEqual(["sites/demo/overlays/readyplan/tiles.bin", "sites/demo/panos/ready/thumb.jpg", "sites/demo/panos/today/thumb.jpg"]);
     expect((await sweep()).media).toEqual({ panoramas: 0, overlays: 0, uploadsAborted: 0 });
+  });
+
+  it("files that could not be deleted are tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await sql(`INSERT INTO overlays (id, site_code, width, height, tiles, ready, created_by, created_at) VALUES ('stuck', 'DEMO', 10, 5, '{}', 0, 't', ?)`, db(daysAgo(8)));
+    h.r2.seed("sites/demo/overlays/stuck/tiles.bin", "x");
+    h.r2.fail.delete = 1;
+    const first = await sweep();
+    expect(first.media).toEqual({ panoramas: 0, overlays: 1, uploadsAborted: 0 });
+    // The same run already tries again, right after.
+    expect(first.leftovers).toEqual({ folders: 1, objects: 1, failed: 0 });
+    expect(h.r2.keys()).toEqual([]);
   });
 });
 

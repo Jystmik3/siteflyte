@@ -44,6 +44,8 @@ const markups = (method: string, path: string, body?: unknown, access = STAFF_MA
 
 const bytes = (n: number) => new Uint8Array(n).fill(1);
 const sql = (q: string, ...args: (string | number | null)[]) => h.db.prepare(q).bind(...args).run();
+const waiting = async () =>
+  (await h.db.prepare(`SELECT prefix FROM file_removals ORDER BY prefix`).all<{ prefix: string }>()).results.map((r) => r.prefix);
 const ids = async (res: Response | Promise<Response>, key: string) =>
   ((await (await res).json()) as Record<string, { id: string }[]>)[key].map((r) => r.id);
 
@@ -259,9 +261,62 @@ describe("deleting permanently, before 30 days", () => {
     expect(await purgeItem(h.env, "markup", "demo", m.id)).toBe(0);
     expect(await listDeletedItems(h.db, "demo")).toEqual([]);
   });
+
+  it("leaves no file behind when deleting the files fails: the daily sweep finishes it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await photo();
+    const oldPlan = await plan();
+    await media("DELETE", id);
+    await plans("DELETE", oldPlan);
+    h.r2.fail.delete = 1;
+    await purgeItem(h.env, "media", "demo", id);
+    h.r2.fail.list = 1;
+    await purgeItem(h.env, "plan", "demo", oldPlan);
+    // Gone from the list, files still there but written down.
+    expect(await listDeletedItems(h.db, "demo")).toEqual([]);
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toHaveLength(4);
+    expect(await waiting()).toEqual([`sites/demo/overlays/${oldPlan}/`, `sites/demo/panos/${id}/`]);
+
+    expect((await runSweep(h.env)).leftovers).toEqual({ folders: 2, objects: 6, failed: 0 });
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toEqual([]);
+    expect(h.r2.keys(`sites/demo/overlays/${oldPlan}/`)).toEqual([]);
+    expect(await waiting()).toEqual([]);
+  });
+
+  it("writes nothing down when the item was not deleted, or when its files went", async () => {
+    const id = await photo();
+    await expect(purgeItem(h.env, "media", "demo", id)).rejects.toThrow("no longer in Recently deleted");
+    expect(await waiting()).toEqual([]);
+    await media("DELETE", id);
+    await purgeItem(h.env, "media", "demo", id);
+    expect(await waiting()).toEqual([]);
+  });
 });
 
 describe("after 30 days", () => {
+  it("one item's files failing doesn't stop the others, and they go the next day", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = [await photo(), await photo()];
+    for (const id of made) await media("DELETE", id);
+    await sql(`UPDATE panoramas SET deleted_at = datetime('now', '-31 days')`);
+    h.r2.fail.delete = 1;
+    expect(await purgeDeletedItems(h.env, new Date(), 25)).toEqual({ panoramas: 2, overlays: 0, markups: 0, objects: 4 });
+    expect(h.r2.keys("sites/demo/panos/")).toHaveLength(4);
+    h.r2.fail.delete = 1; // still failing the next day: it stays written down
+    expect((await runSweep(h.env)).leftovers).toEqual({ folders: 0, objects: 0, failed: 1 });
+    expect((await runSweep(h.env)).leftovers).toEqual({ folders: 1, objects: 4, failed: 0 });
+    expect(h.r2.keys("sites/demo/panos/")).toEqual([]);
+  });
+
+  it("only ever empties one photo's or plan's folder", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await photo();
+    for (const bad of ["", "sites/", "sites/demo/", "sites/demo/panos/", "sites/demo/20261117/"])
+      await sql(`INSERT INTO file_removals (prefix, at) VALUES (?, '2026-01-01 00:00:00')`, bad);
+    expect((await runSweep(h.env)).leftovers).toEqual({ folders: 0, objects: 0, failed: 5 });
+    expect(h.r2.keys(`sites/demo/panos/${id}/`)).toHaveLength(4);
+  });
+
   it("the sweep removes the rows and files of items deleted that long ago, and no others", async () => {
     const oldPhoto = await photo();
     const newPhoto = await photo();

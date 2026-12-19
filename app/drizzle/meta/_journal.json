@@ -148,6 +148,13 @@
       "when": 1797609028759,
       "tag": "0020_copy_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797688281227,
+      "tag": "0021_file_removals",
+      "breakpoints": true
     }
   ]
 }

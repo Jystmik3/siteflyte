@@ -1,4 +1,5 @@
 import type { sites } from "@/db/schema";
+import { CLOSED_MESSAGE, closedAtOf } from "./siteClosed";
 
 // What `site.json` tells the viewer about the site's coordinate system.
 // `crs` is the horizontal code plus "+<number>" for an EPSG vertical datum
@@ -84,11 +85,11 @@ export async function releaseCrsClaim(env: Env, site: string): Promise<"kept" | 
   return cleared ? "cleared" : "kept";
 }
 
-/** May the owner reset this site's system now: no flight, live or in the trash, and no upload or conversion under way. */
+/** May the owner reset this site's system now: the site is open, with no flight, live or in the trash, and no upload or conversion under way. */
 export async function canResetCrs(env: Env, site: string): Promise<boolean> {
   const code = site.toUpperCase();
   const free = await env.DB.prepare(
-    `SELECT 1 FROM sites WHERE code = ? AND crs_code IS NOT NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")}`,
+    `SELECT 1 FROM sites WHERE code = ? AND closed_at IS NULL AND crs_code IS NOT NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")}`,
   )
     .bind(code)
     .first();
@@ -97,16 +98,17 @@ export async function canResetCrs(env: Env, site: string): Promise<boolean> {
 
 /**
  * "Reset coordinate system" (owner): removes the site's system so the next flight sets it.
- * Only while the site has no flight, live or in the trash, and nothing uploading or converting;
+ * Only while the site is open and has no flight, live or in the trash, and nothing uploading or converting;
  * checked here, whatever the page offered.
  */
 export async function resetSiteCrs(env: Env, site: string): Promise<void> {
   const code = site.toUpperCase();
   const refuse =
     "The coordinate system can only be reset while the site has no flights, none in Recently deleted, and no upload or conversion under way.";
+  if (await closedAtOf(env.DB, code)) throw new Error(CLOSED_MESSAGE);
   if (await hasLiveFlight(env.files, code)) throw new Error(refuse);
   const done = await env.DB.prepare(
-    `UPDATE sites SET ${CLEAR} WHERE code = ? AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")} RETURNING code`,
+    `UPDATE sites SET ${CLEAR} WHERE code = ? AND closed_at IS NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")} RETURNING code`,
   )
     .bind(code)
     .first();

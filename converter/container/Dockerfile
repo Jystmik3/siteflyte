@@ -8,7 +8,7 @@ FROM condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92
 # untwine builds the web point cloud (COPC) on disk; PDAL's own COPC writer needs every point in
 # memory at once, which a large flight does not fit in.
 # The versions are in env/pins.txt. env/install.sh installs env/conda-linux-64.lock: every package
-# by URL and checksum, made by env/lock.sh. (With no lock file it would solve the pins.)
+# by URL and checksum, made by env/lock.sh. With no lock file the build stops.
 COPY env/ /tmp/env/
 RUN sh /tmp/env/install.sh && rm -rf /tmp/env
 ENV PATH=/opt/conda/envs/geo/bin:$PATH \

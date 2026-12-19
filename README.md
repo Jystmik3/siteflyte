@@ -679,9 +679,9 @@ exactly what was tested.
 
 The base image is pinned by digest and GDAL, PDAL, untwine and Python by version
 (`converter/container/env/pins.txt`). Everything conda installs is locked by
-`converter/container/env/conda-linux-64.lock`: every package by URL and checksum. Trivy does
-not scan conda packages, so that file is the record of what is in the image, and it only
-changes when someone refreshes it. To refresh it (after changing `pins.txt`, or for security
+`converter/container/env/conda-linux-64.lock`: every package by URL and checksum. Trivy sees
+the Python packages among them but not the native libraries (PDAL, PROJ and so on), so that
+file is the record of what is in the image. It only changes when someone refreshes it. To refresh it (after changing `pins.txt`, or for security
 updates), run the `converter lock` workflow from the Actions tab and commit the file it
 uploads, or run this from the repository root with Docker:
 
@@ -689,8 +689,8 @@ uploads, or run this from the repository root with Docker:
 docker run --rm --platform linux/amd64 -v "$PWD/converter/container/env:/env" condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92fdf6fbbb9b34e9a279 sh /env/lock.sh
 ```
 
-(Use the digest on the Dockerfile's `FROM` line.) The build refuses a lock made from other
-pins. For a newer Python, change its version in `pins.txt` and refresh the lock. The three
+(Use the digest on the Dockerfile's `FROM` line.) The build stops without a lock, or with
+one made from other pins. For a newer Python, change its version in `pins.txt` and refresh the lock. The three
 system packages (`curl`, `unzip`, `libicu-dev`) come from the Ubuntu archive of the day of the
 build and are not pinned; the scan watches them.
 

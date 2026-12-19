@@ -204,23 +204,18 @@ function People({ data }: { data: Loaded }) {
                         isDisabled={me}
                         changeAction={(on) => run(() => setAccountEnabled({ data: { id: a.id, enabled: on } }))}
                       />
-                      <IconButton
-                        label={`Remove ${a.email}`}
-                        variant="ghost"
-                        size="sm"
+                      <RemoveButton
+                        email={a.email}
                         isDisabled={me}
-                        icon={<Icon icon={Trash2} />}
-                        clickAction={() =>
-                          void (async () => {
-                          const yes = await ask({
+                        confirm={() =>
+                          ask({
                             title: `Remove ${a.email}?`,
                             description: "They will be signed out and can't sign in again.",
                             confirmLabel: "Remove",
                             destructive: true,
-                          });
-                          if (yes) await run(() => removeAccount({ data: { id: a.id } }));
-                          })()
+                          })
                         }
+                        remove={() => run(() => removeAccount({ data: { id: a.id } }))}
                       />
                     </HStack>
                   }
@@ -272,6 +267,42 @@ function People({ data }: { data: Loaded }) {
         </Card>
       </VStack>
     </VStack>
+  );
+}
+
+/** Asks first, then spins until the account is gone. Each row has its own, so two can run at once. */
+function RemoveButton({
+  email,
+  isDisabled,
+  confirm,
+  remove,
+}: {
+  email: string;
+  isDisabled: boolean;
+  confirm: () => Promise<boolean>;
+  remove: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    if (!(await confirm())) return;
+    setBusy(true);
+    try {
+      await remove();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <IconButton
+      label={`Remove ${email}`}
+      variant="ghost"
+      size="sm"
+      isDisabled={isDisabled}
+      isLoading={busy}
+      icon={<Icon icon={Trash2} />}
+      // Not returned: the button would otherwise spin while the question is still open.
+      clickAction={() => void go()}
+    />
   );
 }
 

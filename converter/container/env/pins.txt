@@ -1,4 +1,4 @@
 gdal=3.12.3
 pdal=2.10.0
 untwine=1.5.1
-python=3.12
+python=3.12.16

@@ -3,7 +3,7 @@
 # and checksum, as solved today from pins.txt. Run inside the same base image as the Dockerfile,
 # with this folder mounted at /env (README, "The converter image"):
 #   docker run --rm --platform linux/amd64 -v "$PWD/converter/container/env:/env" <base image> sh /env/lock.sh
-# or run the converter workflow's "refresh lock" job and download the file it uploads.
+# or run the "converter lock" workflow and download the file it uploads.
 # Commit the file it writes; the Dockerfile then installs exactly that and nothing newer.
 set -eu
 cd /env

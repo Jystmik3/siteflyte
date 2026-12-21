@@ -1,23 +1,34 @@
 import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
+import type { DrawingMeta, Placement } from "@/client/lib/dxf/types";
 import { fromOwnPage, readJson } from "./http";
 import { softDelete } from "./itemTrash";
 import { abortUpload, handlePieces, isWholePut, packRules } from "./uploadPieces";
 
 /*
- * A site's plan overlays: drawings (from a PDF, PNG or JPG) laid over the map, scaled and rotated to fit.
- * They belong to the site, not a flight, so they show on every date.
+ * A site's plan overlays, laid over the map. They belong to the site, not a flight, so they show
+ * on every date. Two kinds:
+ *   image  a PDF, PNG or JPG sheet, cut into an image pyramid, scaled and rotated to fit.
+ *   dxf    CAD linework (WET-75): lines, points and labels per layer, in the drawing's own
+ *          coordinates, gzipped JSON; its placement is a similarity onto the site's coordinate
+ *          system (src/client/lib/dxf/types.ts), from the site's project coordinates
+ *          (projectCoords.ts), from the drawing being in the site's system already, or by eye.
  *
- *   GET    <base>/overlays                              everyone: placed, ready plans (admins see all)
- *   GET    <base>/overlays/<id>/tiles/<z>_<c>_<r>       one tile of the image pyramid, read out of tiles.bin
+ *   GET    <base>/overlays                              everyone: placed, ready plans (admins see all);
+ *                                                       a DXF plan waiting for an admin's check is admins' only
+ *   GET    <base>/overlays/<id>/tiles/<z>_<c>_<r>       image: one tile of the pyramid, read out of tiles.bin
+ *   GET    <base>/overlays/<id>/linework                dxf: the linework, gzipped JSON
  *   GET    <base>/overlays/<id>/original                admins: the file as uploaded
  *   POST   /data/<code>/overlays                        admins: { name, width, height, tiles } → { id }
- *   PUT    /data/<code>/overlays/<id>/tiles.bin         admins: every tile, back to back
+ *                                                       or { kind: "dxf", name, drawing, transform, checkNeeded }
+ *   PUT    /data/<code>/overlays/<id>/tiles.bin         admins, image: every tile, back to back
  *          or in 8 MB pieces: POST ?uploads, PUT ?uploadId=…&part=n, POST ?uploadId=… (uploadPieces.ts)
- *   PUT    /data/<code>/overlays/<id>/original          admins: the PDF, PNG or JPG as uploaded
+ *   PUT    /data/<code>/overlays/<id>/linework          admins, dxf: the linework (application/gzip)
+ *   PUT    /data/<code>/overlays/<id>/original          admins: the PDF, PNG or JPG (image), or the DXF (dxf)
  *   POST   /data/<code>/overlays/<id>/ready             admins: once both files are there
- *   PATCH  /data/<code>/overlays/<id>                   admins: { name?, transform?, opacity? }
+ *   PATCH  /data/<code>/overlays/<id>                   admins: { name?, transform?, opacity? }, and for a
+ *                                                       DXF plan checkNeeded: false once it was looked at
  *   DELETE /data/<code>/overlays/<id>                   admins: hides it everywhere; an owner can restore it
  *                                                       for 30 days (src/server/itemTrash.ts). One whose
  *                                                       upload never finished is removed at once.
@@ -33,10 +44,15 @@ type Env = { DB: D1Database; files: R2Bucket };
 export type OverlayAccess = { code: string; admin: boolean; by: string };
 
 // MB. Cloudflare refuses requests over 100 MB, and the original is one request.
-const LIMITS = { "tiles.bin": 95, original: 95 } as const;
+const LIMITS = { "tiles.bin": 95, linework: 95, original: 95 } as const;
 const MAX_PER_SITE = 100;
-// An overlay body: placement and text only.
+// An overlay body: placement and text only (a DXF plan's layer list on a new one).
 const MAX_JSON_BYTES = 64 * 1024;
+const MAX_NEW_DRAWING_BYTES = 512 * 1024;
+
+/** Said when a DXF plan is added to a site whose coordinate system isn't known yet. */
+export const NO_SYSTEM_MESSAGE =
+  "This site has no coordinate system on record, so its data cannot be placed on the map. It is set when a flight is converted.";
 const ID = /^[0-9a-f-]{36}$/;
 const TILE = /^(\d{1,2})_(\d{1,4})_(\d{1,4})$/;
 
@@ -58,13 +74,20 @@ export type Transform = {
   rotation: number; // degrees, clockwise
 };
 
-/** The original as uploaded: a PDF plan set, or a PNG/JPG sheet. File extension, or null if not allowed. */
-export function originalExt(contentType: string): "pdf" | "png" | "jpg" | null {
+/** The original as uploaded: a PDF plan set, a PNG/JPG sheet or a DXF. File extension, or null if not allowed. */
+export function originalExt(contentType: string): "pdf" | "png" | "jpg" | "dxf" | null {
   const t = contentType.split(";")[0].trim().toLowerCase();
-  return ({ "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" } as const)[t] ?? null;
+  return ({ "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "application/dxf": "dxf" } as const)[t] ?? null;
 }
 
-const key = (code: string, id: string, file: "tiles.bin" | "original") =>
+type Kind = "image" | "dxf";
+/** The files a plan of this kind is made of. */
+const FILES: Record<Kind, readonly ("tiles.bin" | "linework" | "original")[]> = {
+  image: ["tiles.bin", "original"],
+  dxf: ["linework", "original"],
+};
+
+const key = (code: string, id: string, file: "tiles.bin" | "linework" | "original") =>
   `sites/${code.toLowerCase()}/overlays/${id}/${file}`;
 
 const columns = {
@@ -76,11 +99,23 @@ const columns = {
   transform: schema.overlays.transform,
   opacity: schema.overlays.opacity,
   ready: schema.overlays.ready,
+  kind: schema.overlays.kind,
+  drawing: schema.overlays.drawing,
+  checkNeeded: schema.overlays.checkNeeded,
   createdAt: schema.overlays.createdAt,
 };
 
 // The viewer gets the pyramid's shape, not where each tile sits in the pack.
-function publicRow(row: { tiles: string; transform: string | null } & Record<string, unknown>) {
+export function publicRow(
+  row: { tiles: string; transform: string | null; kind: string; drawing: string | null } & Record<string, unknown>,
+) {
+  if (row.kind === "dxf")
+    return {
+      ...row,
+      tiles: null,
+      drawing: row.drawing ? (JSON.parse(row.drawing) as DrawingMeta) : null,
+      transform: row.transform ? (JSON.parse(row.transform) as Placement) : null,
+    };
   const p = JSON.parse(row.tiles) as Pyramid;
   return {
     ...row,
@@ -88,6 +123,10 @@ function publicRow(row: { tiles: string; transform: string | null } & Record<str
     transform: row.transform ? (JSON.parse(row.transform) as Transform) : null,
   };
 }
+
+/** May someone who isn't an admin see this plan? Ready, placed, and (DXF) checked. */
+const shown = (row: { ready: boolean; transform: string | null; checkNeeded: boolean }) =>
+  row.ready && !!row.transform && !row.checkNeeded;
 
 export async function handleOverlays(
   request: Request,
@@ -111,7 +150,13 @@ export async function handleOverlays(
             eq(schema.overlays.siteCode, site),
             // Deleted ones are hidden from everyone (src/server/itemTrash.ts).
             isNull(schema.overlays.deletedAt),
-            ...(access.admin ? [] : [eq(schema.overlays.ready, true), isNotNull(schema.overlays.transform)]),
+            ...(access.admin
+              ? []
+              : [
+                  eq(schema.overlays.ready, true),
+                  isNotNull(schema.overlays.transform),
+                  eq(schema.overlays.checkNeeded, false),
+                ]),
           ),
         )
         .orderBy(asc(schema.overlays.createdAt));
@@ -119,9 +164,22 @@ export async function handleOverlays(
     }
     if (!ID.test(id ?? "")) return text("Not found", 404);
     const row = await findRow(db, site, id);
-    if (!row || (!access.admin && (!row.ready || !row.transform))) return text("Not found", 404);
+    if (!row || (!access.admin && !shown(row))) return text("Not found", 404);
 
-    if (rest.length === 3 && part === "tiles") {
+    if (rest.length === 2 && part === "linework" && row.kind === "dxf") {
+      const obj = await env.files.get(key(site, id, "linework"));
+      if (!obj) return text("Not found", 404);
+      return new Response(method === "HEAD" ? null : obj.body, {
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": String(obj.size),
+          // A plan's linework never changes (a new upload gets a new id); its placement is on the row.
+          "cache-control": "private, max-age=31536000, immutable",
+        },
+      });
+    }
+
+    if (rest.length === 3 && part === "tiles" && row.kind !== "dxf") {
       const m = TILE.exec(tileName ?? "");
       if (!m) return text("Not found", 404);
       const p = JSON.parse(row.tiles) as Pyramid;
@@ -147,7 +205,7 @@ export async function handleOverlays(
         headers: {
           "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
           "content-length": String(obj.size),
-          "content-disposition": `attachment; filename="plan-${id.slice(0, 8)}.${originalExt(obj.httpMetadata?.contentType ?? "") ?? "png"}"`,
+          "content-disposition": `attachment; filename="plan-${id.slice(0, 8)}.${originalExt(obj.httpMetadata?.contentType ?? "") ?? (row.kind === "dxf" ? "dxf" : "png")}"`,
         },
       });
     }
@@ -160,10 +218,16 @@ export async function handleOverlays(
   if (!fromOwnPage(request)) return text("Forbidden", 403);
 
   if (method === "POST" && rest.length === 0) {
-    const body = await readJson(request, MAX_JSON_BYTES);
+    const body = await readJson(request, MAX_NEW_DRAWING_BYTES);
     if (body instanceof Response) return body;
-    const input = parseNew(body);
+    const isDxf = (body as { kind?: unknown } | null)?.kind === "dxf";
+    if (!isDxf && JSON.stringify(body).length > MAX_JSON_BYTES) return text("Too large", 413);
+    const input = isDxf ? parseNewDrawing(body) : parseNew(body);
     if (!input) return text("Not a valid plan", 400);
+    if (isDxf) {
+      const siteRow = await db.query.sites.findFirst({ where: eq(schema.sites.code, site) });
+      if (!siteRow?.crsProj4) return text(NO_SYSTEM_MESSAGE, 409);
+    }
     const [stats] = await db
       .select({ n: count() })
       .from(schema.overlays)
@@ -178,7 +242,9 @@ export async function handleOverlays(
   const row = await findRow(db, site, id);
   if (!row) return text("Not found", 404);
 
+  const kind: Kind = row.kind === "dxf" ? "dxf" : "image";
   if (rest.length === 2 && part === "tiles.bin" && !isWholePut(request)) {
+    if (kind !== "image") return text("Not found", 404);
     if (row.ready) return text(READY_MESSAGE, 409);
     return handlePieces(
       request,
@@ -189,19 +255,41 @@ export async function handleOverlays(
     );
   }
 
-  if (method === "PUT" && rest.length === 2 && (part === "tiles.bin" || part === "original")) {
+  if (method === "PUT" && rest.length === 2 && (part === "tiles.bin" || part === "linework" || part === "original")) {
+    if (!FILES[kind].includes(part)) return text("Not found", 404);
     // Once ready, the files are final: the tiles are cached as immutable under this id.
     if (row.ready) return text(READY_MESSAGE, 409);
     const type = request.headers.get("content-type") ?? "";
-    const ok = part === "tiles.bin" ? type.startsWith("application/octet-stream") : !!originalExt(type);
-    if (!ok) return text(part === "tiles.bin" ? "Expected application/octet-stream" : "Expected a PDF, PNG or JPG", 415);
+    const ext = originalExt(type);
+    const ok =
+      part === "tiles.bin"
+        ? type.startsWith("application/octet-stream")
+        : part === "linework"
+          ? type.startsWith("application/gzip")
+          : kind === "dxf"
+            ? ext === "dxf"
+            : !!ext && ext !== "dxf";
+    if (!ok)
+      return text(
+        part === "tiles.bin"
+          ? "Expected application/octet-stream"
+          : part === "linework"
+            ? "Expected application/gzip"
+            : kind === "dxf"
+              ? "Expected a DXF"
+              : "Expected a PDF, PNG or JPG",
+        415,
+      );
     const size = Number(request.headers.get("content-length"));
     if (!size || !request.body) return text("Length required", 411);
     if (size > LIMITS[part] * 1024 * 1024) return text("File too large", 413);
     if (part === "tiles.bin" && size !== packSize(JSON.parse(row.tiles) as Pyramid))
       return text("The tiles don't match their index", 400);
     const stored = await env.files.put(key(site, id, part), request.body, {
-      httpMetadata: { contentType: part === "tiles.bin" ? "application/octet-stream" : type.split(";")[0] },
+      httpMetadata: {
+        contentType:
+          part === "tiles.bin" ? "application/octet-stream" : part === "linework" ? "application/gzip" : type.split(";")[0],
+      },
     });
     // What was stored must be what was announced (audit D-14, D-18).
     if (stored.size !== size) {
@@ -213,11 +301,10 @@ export async function handleOverlays(
 
   if (method === "POST" && rest.length === 2 && part === "ready") {
     const missing = [];
-    for (const f of ["tiles.bin", "original"] as const)
-      if (!(await env.files.head(key(site, id, f)))) missing.push(f);
+    for (const f of FILES[kind]) if (!(await env.files.head(key(site, id, f)))) missing.push(f);
     if (missing.length) return text(`Missing files: ${missing.join(", ")}`, 409);
     // An upload in pieces still open would be a way to change the tiles later: it ends here.
-    await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
+    if (kind === "image") await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
     await db
       .update(schema.overlays)
       .set({ ready: true, uploadId: null })
@@ -228,8 +315,13 @@ export async function handleOverlays(
   if (method === "PATCH" && rest.length === 1) {
     const body = await readJson(request, MAX_JSON_BYTES);
     if (body instanceof Response) return body;
-    const fields = parseEdit(body);
+    const fields = kind === "dxf" ? parseDrawingEdit(body) : parseEdit(body);
     if (!fields || Object.keys(fields).length === 0) return text("Nothing to change", 400);
+    // A drawing is only marked as looked at while it has a placement.
+    if ("checkNeeded" in fields && fields.checkNeeded === false) {
+      const transform = "transform" in fields ? fields.transform : row.transform;
+      if (!transform) return text("Place the drawing before marking it checked.", 400);
+    }
     const [updated] = await db
       .update(schema.overlays)
       .set(fields)
@@ -244,8 +336,8 @@ export async function handleOverlays(
       await softDelete(env.DB, "plan", site, id, access.by);
       return json({ ok: true });
     }
-    await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
-    await env.files.delete([key(site, id, "tiles.bin"), key(site, id, "original")]);
+    if (kind === "image") await abortUpload(env, key(site, id, "tiles.bin"), row.uploadId);
+    await env.files.delete(FILES[kind].map((f) => key(site, id, f)));
     await db.delete(schema.overlays).where(and(eq(schema.overlays.id, id), eq(schema.overlays.siteCode, site)));
     return json({ ok: true });
   }
@@ -360,6 +452,110 @@ function parseEdit(body: unknown) {
   return out;
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+const SOURCES = new Set(["same", "site", "own", "eye"]);
+
+/** A DXF plan's placement: finite, a sensible scale (0.001 to 1000), a known source. */
+export function parsePlacement(v: unknown): Placement | null {
+  if (!v || typeof v !== "object") return null;
+  const t = v as Record<string, unknown>;
+  const a = num(t.a, -1e6, 1e6);
+  const b = num(t.b, -1e6, 1e6);
+  const tx = num(t.tx, -1e12, 1e12);
+  const ty = num(t.ty, -1e12, 1e12);
+  if (a === null || b === null || tx === null || ty === null) return null;
+  const scale = Math.hypot(a, b);
+  if (scale < 0.001 || scale > 1000) return null;
+  if (typeof t.source !== "string" || !SOURCES.has(t.source)) return null;
+  const out: Placement = { a, b, tx, ty, source: t.source as Placement["source"] };
+  if (t.coordsId !== undefined) {
+    if (typeof t.coordsId !== "string" || !ID.test(t.coordsId)) return null;
+    out.coordsId = t.coordsId;
+  }
+  return out;
+}
+
+function parseDrawingMeta(v: unknown): DrawingMeta | null {
+  if (!v || typeof v !== "object") return null;
+  const d = v as Record<string, unknown>;
+  if (!Array.isArray(d.bbox) || d.bbox.length !== 4 || !d.bbox.every((n) => num(n, -1e12, 1e12) !== null)) return null;
+  const [x0, y0, x1, y1] = d.bbox as number[];
+  if (x1 < x0 || y1 < y0) return null;
+  if (!Array.isArray(d.layers) || d.layers.length < 1 || d.layers.length > 2000) return null;
+  const layers: DrawingMeta["layers"] = [];
+  for (const raw of d.layers) {
+    if (!raw || typeof raw !== "object") return null;
+    const l = raw as Record<string, unknown>;
+    if (typeof l.name !== "string" || l.name.length > 255) return null;
+    if (typeof l.color !== "string" || !HEX.test(l.color)) return null;
+    if (typeof l.on !== "boolean") return null;
+    const count = num(l.count, 0, 1e9);
+    if (count === null || !Number.isInteger(count)) return null;
+    layers.push({ name: l.name, color: l.color, on: l.on, count });
+  }
+  if (!Array.isArray(d.notes) || d.notes.length > 20) return null;
+  if (!d.notes.every((n) => typeof n === "string" && n.length <= 300)) return null;
+  return { bbox: [x0, y0, x1, y1], layers, notes: d.notes as string[] };
+}
+
+/** A new DXF plan: its name, layer list and notes, and its placement if it has one yet. */
+export function parseNewDrawing(body: unknown) {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  if (b.kind !== "dxf") return null;
+  const name = b.name === undefined ? "" : str(b.name, 80);
+  const drawing = parseDrawingMeta(b.drawing);
+  if (name === null || !drawing) return null;
+  let transform: string | null = null;
+  if (b.transform !== null && b.transform !== undefined) {
+    const t = parsePlacement(b.transform);
+    if (!t) return null;
+    transform = JSON.stringify(t);
+  }
+  if (b.checkNeeded !== undefined && typeof b.checkNeeded !== "boolean") return null;
+  return {
+    name,
+    width: 0,
+    height: 0,
+    tiles: "{}",
+    kind: "dxf",
+    drawing: JSON.stringify(drawing),
+    transform,
+    checkNeeded: transform !== null && b.checkNeeded === true,
+    // Linework reads best solid; each viewer can still turn it down.
+    opacity: 100,
+  };
+}
+
+function parseDrawingEdit(body: unknown) {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  const out: { name?: string; transform?: string | null; opacity?: number; checkNeeded?: boolean } = {};
+  if (b.name !== undefined) {
+    const v = str(b.name, 80);
+    if (v === null) return null;
+    out.name = v;
+  }
+  if (b.transform !== undefined) {
+    if (b.transform === null) out.transform = null;
+    else {
+      const t = parsePlacement(b.transform);
+      if (!t) return null;
+      out.transform = JSON.stringify(t);
+    }
+  }
+  if (b.opacity !== undefined) {
+    const v = num(b.opacity, 10, 100);
+    if (v === null || !Number.isInteger(v)) return null;
+    out.opacity = v;
+  }
+  // Only cleared by hand; the server sets it (project coordinates, projectCoords.ts).
+  if (b.checkNeeded !== undefined) {
+    if (b.checkNeeded !== false) return null;
+    out.checkNeeded = false;
+  }
+  return out;
+}
 
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "cache-control": "no-store" } });

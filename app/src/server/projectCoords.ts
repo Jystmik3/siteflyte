@@ -127,7 +127,8 @@ export async function handleProjectCoords(
   const active = input.pairs.filter((p) => p.on);
   const xy = (p: P): XY => [p[0], p[1]];
   const fit = fitSimilarity(active.map((p) => ({ from: xy(p.from), to: xy(p.to) })));
-  if (!fit) return text(INVALID, 400);
+  // The same bounds a drawing's placement must keep (parsePlacement in overlays.ts).
+  if (!fit || !(fit.scale >= 0.001 && fit.scale <= 1000)) return text(INVALID, 400);
   const said = describeFit(fit, {
     unitToFt: TO_FT[siteRow.crsUnit ?? ""] ?? 1,
     surveyor: active.map((p) => xy(p.from)),

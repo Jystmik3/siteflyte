@@ -40,6 +40,10 @@ const CLEAR = `crs_code = NULL, crs_name = NULL, crs_wkt = NULL, crs_proj4 = NUL
   v_datum = NULL, v_name = NULL, v_unit = NULL, dsm_grid = NULL, crs_claimed_by = NULL`;
 const NO_TRASH = `NOT EXISTS (SELECT 1 FROM deleted_flights d WHERE d.site_code = sites.code
   AND d.restored_at IS NULL AND d.purged_at IS NULL)`;
+// DXF plans (even deleted ones, which can be restored) and project coordinates are in the
+// site's system: while any exist, the system must not change under them (WET-75).
+const NO_DRAWINGS = `NOT EXISTS (SELECT 1 FROM overlays o WHERE o.site_code = sites.code AND o.kind = 'dxf')
+  AND NOT EXISTS (SELECT 1 FROM project_coords p WHERE p.site_code = sites.code)`;
 const noJobs = (states: string) =>
   `NOT EXISTS (SELECT 1 FROM flight_jobs j WHERE j.site_code = sites.code AND j.state IN (${states}))`;
 
@@ -78,7 +82,7 @@ export async function releaseCrsClaim(env: Env, site: string): Promise<"kept" | 
   if (job?.state === "uploading" || job?.state === "converting") return "kept";
   if (await hasLiveFlight(env.files, code)) return "kept";
   const cleared = await env.DB.prepare(
-    `UPDATE sites SET ${CLEAR} WHERE code = ? AND crs_claimed_by = ? AND ${NO_TRASH} AND ${noJobs("'converting'")} RETURNING code`,
+    `UPDATE sites SET ${CLEAR} WHERE code = ? AND crs_claimed_by = ? AND ${NO_TRASH} AND ${NO_DRAWINGS} AND ${noJobs("'converting'")} RETURNING code`,
   )
     .bind(code, row.job)
     .first();
@@ -89,7 +93,7 @@ export async function releaseCrsClaim(env: Env, site: string): Promise<"kept" | 
 export async function canResetCrs(env: Env, site: string): Promise<boolean> {
   const code = site.toUpperCase();
   const free = await env.DB.prepare(
-    `SELECT 1 FROM sites WHERE code = ? AND closed_at IS NULL AND crs_code IS NOT NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")}`,
+    `SELECT 1 FROM sites WHERE code = ? AND closed_at IS NULL AND crs_code IS NOT NULL AND ${NO_TRASH} AND ${NO_DRAWINGS} AND ${noJobs("'uploading', 'converting'")}`,
   )
     .bind(code)
     .first();
@@ -104,11 +108,11 @@ export async function canResetCrs(env: Env, site: string): Promise<boolean> {
 export async function resetSiteCrs(env: Env, site: string): Promise<void> {
   const code = site.toUpperCase();
   const refuse =
-    "The coordinate system can only be reset while the site has no flights, none in Recently deleted, and no upload or conversion under way.";
+    "The coordinate system can only be reset while the site has no flights, none in Recently deleted, no DXF plans or project coordinates, and no upload or conversion under way.";
   if (await closedAtOf(env.DB, code)) throw new Error(CLOSED_MESSAGE);
   if (await hasLiveFlight(env.files, code)) throw new Error(refuse);
   const done = await env.DB.prepare(
-    `UPDATE sites SET ${CLEAR} WHERE code = ? AND closed_at IS NULL AND ${NO_TRASH} AND ${noJobs("'uploading', 'converting'")} RETURNING code`,
+    `UPDATE sites SET ${CLEAR} WHERE code = ? AND closed_at IS NULL AND ${NO_TRASH} AND ${NO_DRAWINGS} AND ${noJobs("'uploading', 'converting'")} RETURNING code`,
   )
     .bind(code)
     .first();

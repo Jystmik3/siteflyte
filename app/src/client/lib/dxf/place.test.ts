@@ -22,9 +22,11 @@ describe("choosePlacement", () => {
   });
 
   it("asks for a check when the project coordinates are weak", () => {
-    const got = choosePlacement([-4000, -4000, -3000, -3000], SITE, coords({ strong: false }));
+    const got = choosePlacement([-4000, -4000, -3000, -3000], SITE, coords({ strong: false, kind: "points" }));
     expect(got.checkNeeded).toBe(true);
-    expect(got.message).toMatch(/check it on the map\.$/);
+    expect(got.message).toMatch(/aren't confirmed .* check it on the map\.$/);
+    const eye = choosePlacement([-4000, -4000, -3000, -3000], SITE, coords({ strong: false, kind: "eye" }));
+    expect(eye.message).toMatch(/lined up by eye, so check it on the map\.$/);
   });
 
   it("keeps a drawing already in the site's coordinates as it is", () => {
@@ -38,6 +40,19 @@ describe("choosePlacement", () => {
     const got = choosePlacement([5000, 5000, 6000, 6000], SITE, null);
     expect(got.placement).toBeNull();
     expect(got.message).toBe(NOT_ON_SITE_MESSAGE);
+  });
+
+  it("prefers the better fit when the drawing lands on the site both ways, and asks for a check", () => {
+    // As it is: fully on the site. Moved by the project coordinates: 300 ft off, still overlapping.
+    const near = coords({ fit: { a: 1, b: 0, tx: 300, ty: 300, scale: 1, rotationDeg: 0, residuals: [], rms: 0 } });
+    const asIs = choosePlacement([1100, 1100, 1900, 1900], SITE, near);
+    expect(asIs.placement?.source).toBe("same");
+    expect(asIs.checkNeeded).toBe(true);
+    expect(asIs.message).toMatch(/surveyor's coordinates, so check it on the map\.$/);
+    // In the surveyor's system: 300 ft off as it is, on the site once moved.
+    const movedOn = choosePlacement([800, 800, 1600, 1600], SITE, near);
+    expect(movedOn.placement?.source).toBe("site");
+    expect(movedOn.checkNeeded).toBe(true);
   });
 
   it("needs a fifth of the smaller box to overlap", () => {

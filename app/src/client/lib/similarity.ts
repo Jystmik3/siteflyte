@@ -47,6 +47,8 @@ export function fitSimilarity(pairs: { from: XY; to: XY }[]): Fit | null {
     if (!(spp > 1e-18)) return null;
     a = sxx / spp;
     b = sxy / spp;
+    // Every `to` on one spot (a bad shots file): no usable fit, not a drawing shrunk to a point.
+    if (!(Math.hypot(a, b) > 1e-6)) return null;
   }
   // The fit passes through the means: tx, ty from there, computed on centered values so the
   // millions cancel before the products.

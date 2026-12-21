@@ -70,4 +70,15 @@ describe("2D similarity fit", () => {
       ]),
     ).toBeNull();
   });
+
+  it("gives nothing when every to-point is on one spot (a drawing would shrink to a point)", () => {
+    const zeros: XY = [0, 0];
+    expect(
+      fitSimilarity([
+        { from: [1, 1], to: zeros },
+        { from: [5, 2], to: zeros },
+        { from: [3, 9], to: zeros },
+      ]),
+    ).toBeNull();
+  });
 });

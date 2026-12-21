@@ -31,4 +31,5 @@ test('inverts so a point round-trips', () => {
 test('nothing for no pairs or one spot', () => {
   assert.equal(fitSimilarity([]), null);
   assert.equal(fitSimilarity([{ from: [1, 1], to: [2, 2] }, { from: [1, 1], to: [3, 3] }]), null);
+  assert.equal(fitSimilarity([{ from: [1, 1], to: [0, 0] }, { from: [5, 2], to: [0, 0] }, { from: [3, 9], to: [0, 0] }]), null);
 });

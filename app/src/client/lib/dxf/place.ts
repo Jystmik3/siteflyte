@@ -37,24 +37,40 @@ const ENOUGH = 0.2;
 export function choosePlacement(
   bbox: Box,
   siteBox: Box,
-  current: { id: string; strong: boolean; fit: Fit } | null,
+  current: { id: string; kind?: "points" | "eye"; strong: boolean; fit: Fit } | null,
 ): { placement: Placement | null; checkNeeded: boolean; message: string } {
-  if (current && overlapShare(moveBox(bbox, current.fit), siteBox) >= ENOUGH) {
+  // A drawing can land on the site both as it is and moved by the project coordinates (on a
+  // small site, a modified state plane is only a few hundred feet off). The better overlap
+  // wins, and when both are on the site an admin looks before others see it.
+  const moved = current ? overlapShare(moveBox(bbox, current.fit), siteBox) : 0;
+  const asIs = overlapShare(bbox, siteBox);
+  if (current && moved >= ENOUGH && moved >= asIs) {
     const { a, b, tx, ty } = current.fit;
+    const either = asIs >= ENOUGH;
     return {
       placement: { a, b, tx, ty, source: "site", coordsId: current.id },
-      checkNeeded: !current.strong,
+      checkNeeded: !current.strong || either,
       message:
         "Placed with this site's project coordinates." +
-        (current.strong ? "" : " They were lined up by eye, so check it on the map."),
+        (!current.strong
+          ? current.kind === "eye"
+            ? " They were lined up by eye, so check it on the map."
+            : " They aren't confirmed (fewer than 3 points, or a point is off), so check it on the map."
+          : either
+            ? " It also lands on the site as it is, so check it on the map."
+            : ""),
     };
   }
-  if (overlapShare(bbox, siteBox) >= ENOUGH)
+  if (asIs >= ENOUGH) {
+    const either = moved >= ENOUGH;
     return {
       placement: { a: 1, b: 0, tx: 0, ty: 0, source: "same" },
-      checkNeeded: false,
-      message: "This drawing is already in the site's coordinates.",
+      checkNeeded: either,
+      message:
+        "This drawing is already in the site's coordinates." +
+        (either ? " It could also be in the surveyor's coordinates, so check it on the map." : ""),
     };
+  }
   return { placement: null, checkNeeded: false, message: NOT_ON_SITE_MESSAGE };
 }
 

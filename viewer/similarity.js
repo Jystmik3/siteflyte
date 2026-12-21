@@ -34,6 +34,8 @@ export function fitSimilarity(pairs) {
     }
     if (!(spp > 1e-18)) return null;
     a = sxx / spp; b = sxy / spp;
+    // Every `to` on one spot (a bad shots file): no usable fit, not a drawing shrunk to a point.
+    if (!(Math.hypot(a, b) > 1e-6)) return null;
   }
   const tx = gx - (a * fx - b * fy), ty = gy - (b * fx + a * fy);
   const residuals = pairs.map((p) => {

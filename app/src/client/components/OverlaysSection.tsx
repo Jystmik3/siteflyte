@@ -17,7 +17,7 @@ import {
 import { pdfPixelBudget, pixelBudget } from "@/client/lib/planSize";
 import { putFile, putPack } from "@/client/lib/uploadPieces";
 import { useConfirm } from "@/client/components/useConfirm";
-import { choosePlacement, dropOffLayers, NOT_ON_SITE_MESSAGE, siteBoxInSiteCoords } from "@/client/lib/dxf/place";
+import { choosePlacement, dropOffLayers, siteBoxInSiteCoords } from "@/client/lib/dxf/place";
 import type { DrawingMeta, Linework, Placement } from "@/client/lib/dxf/types";
 import type { ProjectCoords } from "@/server/projectCoords";
 
@@ -242,7 +242,11 @@ export function OverlaysSection({ code, closed = false, crs = null }: { code: st
       if (res.ok) current = ((await res.json()) as { current: ProjectCoords | null }).current;
       const choice = crs.bounds
         ? choosePlacement(meta.bbox, siteBoxInSiteCoords(crs.bounds, crs.proj4), current)
-        : { placement: null, checkNeeded: false, message: NOT_ON_SITE_MESSAGE };
+        : {
+            placement: null,
+            checkNeeded: false,
+            message: "SiteFlyte can't tell where this site is yet, so line the drawing up on the map after the upload.",
+          };
       setDxf({
         file,
         linework,
@@ -485,7 +489,11 @@ export function OverlaysSection({ code, closed = false, crs = null }: { code: st
             {dxf.tooLarge ? (
               <Button
                 size="sm"
-                disabled={!!busy || dxf.meta.layers.every((l) => dxf.on[l.name] !== false)}
+                disabled={
+                  !!busy ||
+                  dxf.meta.layers.every((l) => dxf.on[l.name] !== false) ||
+                  dxf.meta.layers.every((l) => dxf.on[l.name] === false)
+                }
                 onClick={() => void uploadDxf(dxf, true)}
               >
                 <Upload /> Leave out the switched-off layers

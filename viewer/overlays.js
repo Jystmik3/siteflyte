@@ -628,7 +628,8 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
     const { o } = dxfEdit;
     const done = dxfComplete();
     const cur = placements.get(o.id);
-    if (done.length === 1) {
+    if (done.length === 0) placements.set(o.id, { ...dxfEdit.start }); // every point removed: back to the start
+    else if (done.length === 1) {
       // One pair: move only, keeping the current scale and turn.
       const [p] = done;
       const at = applySimilarity({ ...cur, tx: 0, ty: 0 }, p.from);
@@ -752,7 +753,7 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       // Not placed yet: at its own scale, with its middle in the middle of the view.
       placements.set(id, provisionalPlacement(o.drawing.bbox, toSite(map.getView().getCenter())));
     }
-    dxfEdit = { o, before, pairs: [], opacity: layer.getOpacity() };
+    dxfEdit = { o, before, start: { ...placements.get(id) }, pairs: [], opacity: layer.getOpacity() };
     layer.setVisible(true);
     layer.place(true);
     handleLayer.setVisible(true);

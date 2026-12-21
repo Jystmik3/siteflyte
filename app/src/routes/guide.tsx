@@ -364,13 +364,43 @@ function Guide() {
           </ol>
         </Section>
 
-        <Section>
-          <H2 n={7}>Design drawings (DXF)</H2>
+        <section id="dxf" className="space-y-3">
+          <H2 n={7}>Design drawings (DXF) and project coordinates</H2>
           <p>
-            Coming soon: CAD linework uploaded as DXF and drawn over the map in
-            the site's coordinate system. Until then, use a plan PDF.
+            Under <UI>Plan overlays</UI>, <UI>Add a plan</UI> also takes a
+            DXF. The drawing is read in your browser and drawn on the map as
+            sharp lines, with a show/hide box for each CAD layer. Before the
+            upload you can switch off layers you don't need; they start hidden
+            on the map.
           </p>
-        </Section>
+          <p>
+            Engineers often draw in their own coordinates, so a drawing can
+            land far from the site. Under <UI>Project coordinates</UI>, load
+            the surveyor's control points (their CSV) and your shots of the
+            same points (your CSV, in the site's state plane). SiteFlyte pairs
+            them by name, shows how far off each one is in feet, and says in
+            plain words whether the surveyor works in state plane, a modified
+            state plane or a local grid. Click <UI>Use for this site</UI>, and
+            every DXF from that surveyor lands in the right place. If a point
+            is marked red, check it or switch it off.
+          </p>
+          <p>
+            No control points? Upload the DXF anyway and click{" "}
+            <UI>Line it up</UI>: click a sharp spot on the drawing (a building
+            corner, a curb return), then the same spot on the map, at three or
+            more places spread across the site. A drawing that needs a look
+            shows <UI>Check on map</UI>, and clients don't see it until you
+            click <UI>Looks right</UI>.
+          </p>
+          <Note>
+            Have a DWG? SiteFlyte reads DXF only. If you have CAD software
+            (BricsCAD, AutoCAD or whatever you use), open the DWG and Save As
+            DXF. Without CAD software, a free online converter such as
+            CloudConvert (cloudconvert.com) does it in your browser. It uploads
+            the file to their service to convert it, so check that your client
+            is fine with that first.
+          </Note>
+        </section>
 
         <Section>
           <H2 n={8}>Giving a client access</H2>

@@ -8,6 +8,7 @@ import { handleLogo, logoVersion } from "./logo";
 import { handleMarkups } from "./markups";
 import { handleOverlays } from "./overlays";
 import { handlePanoramas } from "./panoramas";
+import { handleProjectCoords } from "./projectCoords";
 import { viewerSettings } from "./settings";
 import { CLOSED_MESSAGE, changesSiteData, closedAtOf } from "./siteClosed";
 import { siteCrsJson } from "./siteCrs";
@@ -102,6 +103,9 @@ export async function handleData(
     // Staff upload and place plan overlays; share links see them.
     if (parts[2] === "overlays")
       return handleOverlays(request, env, { code, admin: manage, by }, parts.slice(3));
+    // Staff set the site's project coordinates (WET-75); share links never reach them.
+    if (parts[2] === "project-coords")
+      return handleProjectCoords(request, env, { code, admin: manage, by }, parts.slice(3));
     // Staff set the client logo; everyone who can open the site sees it.
     if (parts[2] === "logo") return handleLogo(request, env, { code, admin: manage }, parts.slice(3));
     // Staff upload flights and delete them (404 for anyone else).

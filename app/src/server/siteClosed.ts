@@ -102,7 +102,7 @@ export async function setSiteClosed(
 }
 
 /** The parts of a site's data that are frozen while it is closed. */
-const FROZEN = new Set(["flights", "panoramas", "overlays", "logo"]);
+const FROZEN = new Set(["flights", "panoramas", "overlays", "project-coords", "logo"]);
 
 /** Would this request add, change or delete one of the frozen parts? Reads never do. */
 export function changesSiteData(method: string, part: string | undefined): boolean {

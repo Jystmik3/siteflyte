@@ -130,6 +130,10 @@ export const getSite = createServerFn()
             code: site.crsCode,
             name: site.crsName || site.crsCode,
             canReset: manage && (await canResetCrs(env, code)),
+            // For DXF plans and project coordinates (WET-75), worked out in the browser.
+            proj4: site.crsProj4 || null,
+            unit: (["ftUS", "ft", "m"].includes(site.crsUnit ?? "") ? site.crsUnit : null) as "ftUS" | "ft" | "m" | null,
+            bounds: siteLocation(site.dsmGrid)?.bounds ?? null,
           }
         : null,
       // What an owner must delete before the site can be removed; null when that isn't offered.

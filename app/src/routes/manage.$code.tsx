@@ -29,6 +29,7 @@ import { ClientLogoSection } from "@/client/components/ClientLogoSection";
 import { CopyButton } from "@/client/components/CopyButton";
 import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
+import { ProjectCoordsSection } from "@/client/components/ProjectCoordsSection";
 import { PageHeader } from "@/client/components/PageHeader";
 import { localDate, longDate } from "@/client/lib/dates";
 import {
@@ -458,7 +459,9 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
         </Card>
       </Block>
 
-      <OverlaysSection code={code} closed={!!data.site.closedAt} />
+      <OverlaysSection code={code} closed={!!data.site.closedAt} crs={data.crs} />
+
+      <ProjectCoordsSection code={code} closed={!!data.site.closedAt} crs={data.crs} />
 
       <ClientLogoSection code={code} closed={!!data.site.closedAt} />
 

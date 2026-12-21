@@ -30,6 +30,7 @@ import GeoJSON from 'ol/format/GeoJSON.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { setupPanoramas, closePanorama } from './panoramas.js';
 import { setupOverlays } from './overlays.js';
+import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
 import { setupMarkupLayer, HIDDEN_NOTE } from './markuplayer.js';
@@ -245,7 +246,11 @@ const panos = setupPanoramas({
 $('vid-close').onclick = () => panos.closeVideo();
 
 // Plan overlays: under the markups, on every date; admins place them here.
-const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures, off: site.markups === 'none' });
+const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures, crs, off: site.markups === 'none' });
+// ?coords=1 (staff): the site's project coordinates, the surveyor's points against the shots.
+if (new URLSearchParams(location.search).get('coords') === '1' && site.markups !== 'none') {
+  showProjectPoints(map, DATA_BASE, crs.key, crs.hToFt).then((note) => { if (note) status(note); });
+}
 $('pano-close').onclick = closePanorama;
 
 ortho.getSource().getView().then((v) => {

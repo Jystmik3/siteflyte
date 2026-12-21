@@ -4,10 +4,15 @@
 // the plan's own scale and rotation, loading only the ones in view at the detail needed.
 // Everyone gets a show/hide box and an opacity slider (remembered in this browser);
 // admins can place a plan: drag to move, a corner to scale, the round handle to rotate.
+// DXF plans (kind 'dxf', WET-75) are linework in the drawing's own coordinates, drawn by
+// drawinglayer.js and placed by a similarity onto the site's system; admins line one up by
+// matching points (a spot on the drawing, then the same spot on the ortho), and confirm a
+// placement the server marked checkNeeded. Each CAD layer has its own show/hide box.
 // The portal serves (src/server/overlays.ts):
-//   <data base>/overlays                          { canEdit, overlays: [{ id, name, width, height, tiles, transform, opacity }] }
+//   <data base>/overlays                          { canEdit, overlays: [{ id, kind, name, width, height, tiles, transform, opacity, drawing, checkNeeded }] }
+//   <data base>/overlays/<id>/linework            a DXF plan's linework (gzipped JSON)
 //   <data base>/overlays/<id>/tiles/<z>_<c>_<r>   one tile; z = 0 is full size
-//   PATCH <data base>/overlays/<id>               { transform, opacity } (admins)
+//   PATCH <data base>/overlays/<id>               { transform, opacity } (admins); DXF: { transform, checkNeeded: false }
 import Layer from 'ol/layer/Layer.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
@@ -19,6 +24,10 @@ import PointerInteraction from 'ol/interaction/Pointer.js';
 import DoubleClickZoom from 'ol/interaction/DoubleClickZoom.js';
 import { fromLonLat, toLonLat } from 'ol/proj.js';
 import { Style, Stroke, Fill, Text, Circle as CircleStyle } from 'ol/style.js';
+import proj4 from 'proj4';
+import { drawingLayer } from './drawinglayer.js';
+import { layerVisibilityKey, provisionalPlacement } from './drawings.js';
+import { applySimilarity, fitSimilarity, invertSimilarity } from './similarity.js';
 
 const FT_PER_M = 3.28084;
 const D2R = Math.PI / 180;
@@ -221,12 +230,18 @@ const matchStyle = (f) => {
   return numbered(f.get('n'), role === 'pp');
 };
 
-export function setupOverlays({ map, dataBase, list, section, below, onEditChange, off = false }) {
+export function setupOverlays({ map, dataBase, list, section, below, onEditChange, crs = null, off = false }) {
   let overlays = [];
   let canEdit = false;
   const layers = new Map(); // id → layer
   const drafts = new Map(); // id → current placement (map units)
+  const placements = new Map(); // DXF plan id → similarity, drawing → site system
+  const hiddenLayers = new Map(); // DXF plan id → Set of CAD layer names switched off
   let editing = null; // { o, before }
+  let dxfEdit = null; // { o, before, pairs: [{ from, to }], opacity }: lining up a DXF plan
+  const isDxf = (o) => o.kind === 'dxf';
+  // Site system ↔ map (EPSG:3857); only DXF plans need it.
+  const conv = crs ? proj4(crs.key, 'EPSG:3857') : null;
 
   const handles = new VectorSource();
   const handleLayer = new VectorLayer({
@@ -266,8 +281,9 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       pct.className = 'plan-pct';
       pct.textContent = `${slider.value}%`;
       const layer = layers.get(o.id);
+      const placed = () => (isDxf(o) ? !!placements.get(o.id) : !!drafts.get(o.id));
       const apply = () => {
-        layer.setVisible(box.checked && !!drafts.get(o.id));
+        layer.setVisible(box.checked && placed());
         layer.setOpacity(Number(slider.value) / 100);
         pct.textContent = `${slider.value}%`;
       };
@@ -280,8 +296,8 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       if (canEdit) {
         const btn = document.createElement('button');
         btn.className = 'plan-adjust';
-        btn.textContent = o.transform ? 'Adjust' : 'Place';
-        btn.onclick = () => startEdit(o.id);
+        btn.textContent = o.transform ? 'Adjust' : isDxf(o) ? 'Line it up' : 'Place';
+        btn.onclick = () => (isDxf(o) ? startDxfEdit(o.id) : startEdit(o.id));
         controls.append(btn);
       }
       row.append(label, controls);
@@ -290,9 +306,84 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
         note.className = 'hint';
         note.textContent = 'Not placed yet: only admins see it.';
         row.append(note);
+      } else if (isDxf(o) && o.checkNeeded && canEdit) {
+        row.append(checkBanner(o));
+      }
+      if (isDxf(o)) {
+        const layersEl = layerList(o, layer);
+        if (layersEl) row.append(layersEl);
       }
       list.append(row);
     }
+  }
+
+  // A DXF plan's CAD layers: shown as the drawing came, or as this browser last left them.
+  function hiddenOf(o) {
+    let set = hiddenLayers.get(o.id);
+    if (!set) {
+      set = new Set();
+      for (const l of o.drawing?.layers ?? []) {
+        if (remembered(layerVisibilityKey(o.id, l.name), l.on === false ? '0' : '1') === '0') set.add(l.name);
+      }
+      hiddenLayers.set(o.id, set);
+    }
+    return set;
+  }
+
+  function layerList(o, layer) {
+    const all = o.drawing?.layers ?? [];
+    if (all.length < 2) return null;
+    const hidden = hiddenOf(o);
+    const details = document.createElement('details');
+    details.className = 'plan-layers';
+    const summary = document.createElement('summary');
+    summary.textContent = `Layers (${all.length})`;
+    details.append(summary);
+    for (const l of all) {
+      const lab = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !hidden.has(l.name);
+      cb.onchange = () => {
+        if (cb.checked) hidden.delete(l.name); else hidden.add(l.name);
+        remember(layerVisibilityKey(o.id, l.name), cb.checked ? '1' : '0');
+        layer.changed();
+      };
+      const swatch = document.createElement('span');
+      swatch.className = 'plan-swatch';
+      swatch.style.background = l.color;
+      lab.append(cb, swatch, ` ${l.name}`);
+      details.append(lab);
+    }
+    return details;
+  }
+
+  // A placement the server could not vouch for (weak project coordinates): admins look first.
+  function checkBanner(o) {
+    const box = document.createElement('div');
+    box.className = 'plan-check';
+    const p = document.createElement('p');
+    p.textContent = 'Not checked yet: compare it with the ortho before others see it.';
+    const ok = document.createElement('button');
+    ok.className = 'plan-adjust';
+    ok.textContent = 'Looks right';
+    ok.onclick = async () => {
+      ok.disabled = true;
+      const res = await fetch(`${dataBase}/overlays/${o.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ transform: o.transform, checkNeeded: false }),
+      });
+      if (!res.ok) { ok.disabled = false; alert(`That wasn't saved: ${await res.text()}`); return; }
+      o.checkNeeded = false;
+      render();
+    };
+    const redo = document.createElement('button');
+    redo.className = 'plan-adjust';
+    redo.textContent = 'Line it up';
+    redo.onclick = () => startDxfEdit(o.id);
+    box.append(p, ok, redo);
+    return box;
   }
 
   async function load() {
@@ -302,9 +393,21 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       if (!res.ok) return;
       const body = await res.json();
       canEdit = !!body.canEdit;
-      overlays = body.overlays.filter((o) => o.ready !== false);
+      // DXF plans need the site's system; without one (the viewer stops earlier) leave them out.
+      overlays = body.overlays.filter((o) => o.ready !== false && (!isDxf(o) || (conv && o.drawing)));
     } catch { overlays = []; }
     for (const o of overlays) {
+      if (isDxf(o)) {
+        if (!(dxfEdit && dxfEdit.o.id === o.id)) {
+          if (o.transform) placements.set(o.id, o.transform); else placements.delete(o.id);
+        }
+        if (!layers.has(o.id)) {
+          const layer = drawingLayer(o, dataBase, crs.key, () => placements.get(o.id), hiddenOf(o));
+          layers.set(o.id, layer);
+          insertLayer(layer);
+        } else layers.get(o.id).place();
+        continue;
+      }
       if (!layers.has(o.id)) {
         const layer = planLayer(o, dataBase, () => drafts.get(o.id));
         layers.set(o.id, layer);
@@ -314,7 +417,8 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
     }
     render();
     const place = new URLSearchParams(location.search).get('place');
-    if (place && canEdit && !editing && overlays.some((o) => o.id === place)) whenSiteInView(() => startEdit(place));
+    const target = place && canEdit && !editing && !dxfEdit && overlays.find((o) => o.id === place);
+    if (target) whenSiteInView(() => (isDxf(target) ? startDxfEdit(place) : startEdit(place)));
   }
 
   // The map opens on the whole world and then zooms to the site; a first placement is sized
@@ -493,14 +597,232 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
   });
   map.getView().on('change:resolution', () => editing && drawHandles());
 
+  // ---------- lining up a DXF plan: click a spot on the drawing, then the same spot on the map
+  const toSite = (coord) => conv.inverse(coord);
+  const toMap = (site) => conv.forward(site);
+  const dxfComplete = () => dxfEdit.pairs.filter((p) => p.to);
+  const dxfPending = () => !!dxfEdit && dxfEdit.pairs.length > 0 && !dxfEdit.pairs.at(-1).to;
+  // Drawing coordinates under a map coordinate, with the drawing where it is now.
+  const drawingAt = (coord) => applySimilarity(invertSimilarity(placements.get(dxfEdit.o.id)), toSite(coord));
+  const unitToFt = () => crs?.hToFt ?? 1;
+
+  // Clicks on the drawing snap to its nearest corner or line end within 10 px: picks are sharper.
+  function snapOnDrawing(coord) {
+    const layer = layers.get(dxfEdit.o.id);
+    const tol = 10 * map.getView().getResolution();
+    let best = null, bestD = tol;
+    const hidden = hiddenOf(dxfEdit.o);
+    for (const f of layer.getSource().getFeaturesInExtent([coord[0] - tol, coord[1] - tol, coord[0] + tol, coord[1] + tol])) {
+      if (hidden.has(f.get('layer')) || f.get('kind') === 'label') continue;
+      const g = f.getGeometry();
+      const pts = g.getType() === 'Point' ? [g.getCoordinates()] : g.getCoordinates();
+      for (const c of pts) {
+        const d = Math.hypot(c[0] - coord[0], c[1] - coord[1]);
+        if (d <= bestD) { bestD = d; best = c; }
+      }
+    }
+    return best ?? coord;
+  }
+
+  function dxfRefit() {
+    const { o } = dxfEdit;
+    const done = dxfComplete();
+    const cur = placements.get(o.id);
+    if (done.length === 1) {
+      // One pair: move only, keeping the current scale and turn.
+      const [p] = done;
+      const at = applySimilarity({ ...cur, tx: 0, ty: 0 }, p.from);
+      placements.set(o.id, { a: cur.a, b: cur.b, tx: p.to[0] - at[0], ty: p.to[1] - at[1] });
+    } else if (done.length >= 2) {
+      const fit = fitSimilarity(done.map((p) => ({ from: p.from, to: p.to })));
+      if (fit) placements.set(o.id, { a: fit.a, b: fit.b, tx: fit.tx, ty: fit.ty });
+    }
+    layers.get(o.id).place(true);
+    dxfStep();
+  }
+
+  function drawDxfPairs() {
+    handles.clear();
+    if (!dxfEdit) return;
+    const s = placements.get(dxfEdit.o.id);
+    dxfEdit.pairs.forEach((p, i) => {
+      const at = toMap(applySimilarity(s, p.from));
+      if (p.to) {
+        const q = toMap(p.to);
+        const link = new Feature(new LineString([at, q]));
+        link.set('role', 'link');
+        handles.addFeature(link);
+        const mp = new Feature(new Point(q));
+        mp.setProperties({ role: 'mp', i, n: i + 1 });
+        handles.addFeature(mp);
+      }
+      const pp = new Feature(new Point(at));
+      pp.setProperties({ role: 'pp', i, n: i + 1 });
+      handles.addFeature(pp);
+    });
+  }
+
+  // Errors in feet once there are more picks than the fit has unknowns; the worst one red at 3+.
+  function dxfStep() {
+    const layer = layers.get(dxfEdit.o.id);
+    const done = dxfComplete();
+    const need = dxfEdit.before ? 1 : 2; // a new drawing needs its scale and turn from 2 points
+    saveBtn.disabled = done.length < need;
+    if (dxfPending()) {
+      hint.textContent = `Point ${dxfEdit.pairs.length}: now click where that spot really is on the map (Esc: skip)`;
+      layer.setOpacity(0.35);
+    } else {
+      hint.textContent = done.length < 2
+        ? `Click a sharp, easy-to-find spot on the drawing (a building corner, curb return, manhole). ${done.length ? '1 more point' : '2 points'} needed; far apart works best.`
+        : 'Click another spot on the drawing to add a point, or drag a dot to fine-tune.';
+      layer.setOpacity(Math.max(0.9, dxfEdit.opacity));
+    }
+    drawDxfPairs();
+    pairsEl.replaceChildren();
+    pairsEl.hidden = dxfEdit.pairs.length === 0;
+    if (pairsEl.hidden) return;
+    const s = placements.get(dxfEdit.o.id);
+    const err = dxfEdit.pairs.map((p) => {
+      if (!p.to) return null;
+      const at = applySimilarity(s, p.from);
+      return Math.hypot(at[0] - p.to[0], at[1] - p.to[1]) * unitToFt();
+    });
+    const checked = done.length >= 3;
+    let worst = -1;
+    if (checked) err.forEach((e, i) => { if (e !== null && (worst < 0 || e > err[worst])) worst = i; });
+    dxfEdit.pairs.forEach((p, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'plan-pair' + (i === worst ? ' worst' : '');
+      const b = document.createElement('b');
+      b.textContent = String(i + 1);
+      const x = document.createElement('button');
+      x.textContent = '×';
+      x.title = `Remove point ${i + 1}`;
+      x.onclick = () => { dxfEdit.pairs.splice(i, 1); dxfRefit(); };
+      chip.append(b, p.to ? (checked ? ` off ${err[i].toFixed(2)} ft` : ' matched') : ' waiting for map click', x);
+      pairsEl.append(chip);
+    });
+    const info = document.createElement('span');
+    info.className = 'fit';
+    if (checked) {
+      const rms = Math.sqrt(done.reduce((t, p) => t + err[dxfEdit.pairs.indexOf(p)] ** 2, 0) / done.length);
+      info.textContent = `Best fit, ${done.length} points: average miss ${rms.toFixed(2)} ft. Red is the worst; drag its dots or remove it if it was a bad pick.`;
+    } else if (done.length === 2) {
+      info.textContent = 'Two points always line up exactly, so a bad pick can’t show. Add a 3rd to check the fit.';
+    } else if (done.length === 1) {
+      info.textContent = 'Moved to match point 1.';
+    }
+    pairsEl.append(info);
+    if (done.length >= 2) {
+      const k = Math.hypot(s.a, s.b); // site units per drawing unit
+      const units = crs?.unit === 'm'
+        ? (Math.abs(k - 0.3048) < 0.003 ? 'feet' : null)
+        : (Math.abs(k - 3.28084) < 0.03 ? 'meters' : null);
+      if (units) {
+        const note = document.createElement('span');
+        note.className = 'warn';
+        note.textContent = `The drawing looks like it is in ${units}. That’s fine: it is scaled to fit.`;
+        pairsEl.append(note);
+      }
+      const bbox = dxfEdit.o.drawing.bbox;
+      const span = Math.max(...done.flatMap((a) => done.map((c) => Math.hypot(a.from[0] - c.from[0], a.from[1] - c.from[1]))));
+      if (span < 0.35 * Math.hypot(bbox[2] - bbox[0], bbox[3] - bbox[1])) {
+        const warn = document.createElement('span');
+        warn.className = 'warn';
+        warn.textContent = 'These points are close together, so small pick errors swing and scale the whole drawing. Add points near the far edges of the site.';
+        pairsEl.append(warn);
+      }
+    }
+  }
+
+  function setEditBar(dxf) {
+    for (const el of [rotIn.closest('label'), widthIn.closest('label'), keepK.closest('label'), matchBtn]) el.hidden = dxf;
+    saveBtn.disabled = false;
+  }
+
+  async function startDxfEdit(id) {
+    if (editing) await finishEdit(false);
+    if (dxfEdit) await finishDxfEdit(false);
+    const o = overlays.find((x) => x.id === id);
+    if (!o || !conv) return;
+    const layer = layers.get(id);
+    await layer.ready;
+    const before = placements.get(id) ?? null;
+    if (!before) {
+      // Not placed yet: at its own scale, with its middle in the middle of the view.
+      placements.set(id, provisionalPlacement(o.drawing.bbox, toSite(map.getView().getCenter())));
+    }
+    dxfEdit = { o, before, pairs: [], opacity: layer.getOpacity() };
+    layer.setVisible(true);
+    layer.place(true);
+    handleLayer.setVisible(true);
+    map.getInteractions().forEach((i) => { if (i instanceof DoubleClickZoom) i.setActive(false); });
+    document.getElementById('plan-edit-name').textContent = o.name || 'Plan';
+    setEditBar(true);
+    bar.hidden = false;
+    dxfStep();
+    onEditChange?.(true);
+  }
+
+  async function finishDxfEdit(save) {
+    if (!dxfEdit) return;
+    const { o, before, opacity } = dxfEdit;
+    const layer = layers.get(o.id);
+    if (save) {
+      const s = placements.get(o.id);
+      const transform = { a: s.a, b: s.b, tx: s.tx, ty: s.ty, source: 'eye' };
+      const res = await fetch(`${dataBase}/overlays/${o.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ transform, checkNeeded: false }),
+      });
+      if (!res.ok) { alert(`The placement wasn't saved: ${await res.text()}`); return; }
+      o.transform = transform;
+      o.checkNeeded = false;
+    } else if (before) placements.set(o.id, before);
+    else placements.delete(o.id);
+    dxfEdit = null;
+    layer.setOpacity(opacity);
+    layer.place();
+    map.getInteractions().forEach((i) => { if (i instanceof DoubleClickZoom) i.setActive(true); });
+    bar.hidden = true;
+    pairsEl.hidden = true;
+    hint.textContent = HINT_DRAG;
+    setEditBar(false);
+    handleLayer.setVisible(false);
+    handles.clear();
+    if (new URLSearchParams(location.search).has('place')) {
+      const u = new URL(location.href);
+      u.searchParams.delete('place');
+      history.replaceState(null, '', u);
+    }
+    render();
+    onEditChange?.(false);
+  }
+
+  map.on('click', (e) => {
+    if (!dxfEdit) return;
+    const onDot = !dxfPending() && map.forEachFeatureAtPixel(e.pixel, (f) => ['pp', 'mp'].includes(f.get('role')), { layerFilter: (l) => l === handleLayer, hitTolerance: 6 });
+    if (onDot) return;
+    if (dxfPending()) {
+      dxfEdit.pairs.at(-1).to = toSite(e.coordinate);
+      dxfRefit();
+      return;
+    }
+    dxfEdit.pairs.push({ from: drawingAt(snapOnDrawing(e.coordinate)), to: null });
+    dxfStep();
+  });
+
   function changed() {
     drawHandles();
     layers.get(editing.o.id).changed();
     if (match) renderPairs();
   }
 
-  function startEdit(id) {
-    if (editing) finishEdit(false);
+  async function startEdit(id) {
+    if (dxfEdit) await finishDxfEdit(false);
+    if (editing) await finishEdit(false);
+    setEditBar(false);
     const o = overlays.find((x) => x.id === id);
     if (!o) return;
     let d = drafts.get(id);
@@ -552,8 +874,9 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
     onEditChange?.(false);
   }
 
-  document.getElementById('plan-save').onclick = () => finishEdit(true);
-  document.getElementById('plan-cancel').onclick = () => finishEdit(false);
+  const saveBtn = document.getElementById('plan-save');
+  saveBtn.onclick = () => (dxfEdit ? finishDxfEdit(true) : finishEdit(true));
+  document.getElementById('plan-cancel').onclick = () => (dxfEdit ? finishDxfEdit(false) : finishEdit(false));
   rotIn.onchange = () => {
     const v = Number(rotIn.value);
     if (!editing || !Number.isFinite(v)) return;
@@ -578,6 +901,14 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
   };
   map.addInteraction(new PointerInteraction({
     handleDownEvent(e) {
+      if (dxfEdit) {
+        if (dxfPending()) return false;
+        const hit = map.forEachFeatureAtPixel(e.pixel, (f) => (['pp', 'mp'].includes(f.get('role')) ? f : undefined),
+          { layerFilter: (l) => l === handleLayer, hitTolerance: 6 });
+        if (!hit) return false;
+        drag = { role: hit.get('role'), i: hit.get('i'), dxf: true };
+        return true;
+      }
       if (!editing) return false;
       const { o } = editing;
       const d = drafts.get(o.id);
@@ -596,6 +927,13 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       return true;
     },
     handleDragEvent(e) {
+      if (drag?.dxf && dxfEdit) {
+        const p = dxfEdit.pairs[drag.i];
+        if (drag.role === 'mp') { p.to = toSite(e.coordinate); dxfRefit(); return; }
+        p.from = drawingAt(e.coordinate); // the drawing holds still until the drag ends
+        drawDxfPairs();
+        return;
+      }
       if (!drag || !editing) return;
       const d = drafts.get(editing.o.id);
       if (drag.role === 'mp') { match.pairs[drag.i].q = e.coordinate; refit(); return; }
@@ -623,6 +961,11 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
       changed();
     },
     handleUpEvent() {
+      if (drag?.dxf) {
+        if (dxfEdit && drag.role === 'pp') dxfRefit();
+        drag = null;
+        return false;
+      }
       if (drag?.role === 'pp' && match.pairs[drag.i].q) refit();
       drag = null;
       return false;
@@ -631,6 +974,10 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
 
   // Esc steps back: an unfinished point, then matching, then the whole edit.
   function escape() {
+    if (dxfEdit) {
+      if (dxfPending()) { dxfEdit.pairs.pop(); dxfStep(); } else finishDxfEdit(false);
+      return;
+    }
     if (pending()) { match.pairs.pop(); changed(); showStep(); return; }
     if (match) { setMatch(false); return; }
     finishEdit(false);
@@ -639,8 +986,8 @@ export function setupOverlays({ map, dataBase, list, section, below, onEditChang
   load();
   return {
     reload: load,
-    editing: () => !!editing,
-    cancelEdit: () => finishEdit(false),
+    editing: () => !!editing || !!dxfEdit,
+    cancelEdit: () => (dxfEdit ? finishDxfEdit(false) : finishEdit(false)),
     escape,
   };
 }

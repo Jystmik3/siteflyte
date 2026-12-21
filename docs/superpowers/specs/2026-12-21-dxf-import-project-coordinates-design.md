@@ -14,6 +14,8 @@ The hard part is not reading the file; it is where the drawing belongs. Drawings
 
 New pilots know nothing about grid, ground, scale factors or localization. They cannot be asked for a factor or a coordinate system. Pilots like Rami (Michigan) will meet all of the above.
 
+How the points usually arrive (Michael, 2026-12-21): the surveyor sends a **CSV of their control points** and a **PDF showing where they are**. Michael shoots those points with his own equipment, which gives a second CSV in state plane. Matching the two lists is where he finds out whether the surveyor's coordinates are state plane or a modified state plane.
+
 Michael's own practice, which this design follows: he takes the surveyed points he is given, shoots them with RTK in state plane, processes the flight in state plane, and leaves the flight there. Localizing the flight instead makes the base map shift so nothing lines up with reality.
 
 ## The idea
@@ -24,8 +26,7 @@ The flight, the map and SiteFlyte stay in the site's coordinate system (state pl
 
 1. On a site's Manage page, an admin uploads a `.dxf` and gets it onto the map, correctly placed, without knowing what coordinate system it is in.
 2. Point pairs come from, in order of preference:
-   - points in the drawing matched by name to a CSV of the pilot's state plane shots;
-   - a CSV of the drawing's coordinates from the surveyor (PNEZD) matched by name to the shots CSV;
+   - **the surveyor's control CSV matched by name to the pilot's shots CSV** (the usual case). This can be done on its own, before any drawing is uploaded, and its first answer is plain: "The surveyor's points are in state plane: drawings should line up as they are" or "The surveyor's points are in modified state plane (or a local grid): drawings will be moved onto the site";
    - pairs picked by hand: click a spot on the drawing, then the same spot on the ortho (building corners, curb returns, manholes). Labeled "lined up by eye".
 3. Before anything is saved, the page shows each pair's error in feet (horizontal), the fit's scale and rotation in plain words, and a preview of the drawing over the ortho.
 4. The fit is saved on the **site** as its "project coordinates". Every later drawing on that site uses it automatically. A drawing can still be fitted on its own if it comes from a different system (e.g. survey vs civil).
@@ -41,6 +42,7 @@ The flight, the map and SiteFlyte stay in the site's coordinate system (state pl
 - Reading DWG. A DWG gets a message: open it in CAD and Save As DXF.
 - Localizing flights. Flights stay in the site's system.
 - Measuring or snapping to drawing linework.
+- Reading control points out of the drawing itself. Not how points arrive in practice (they come as a CSV); add later only if drawings with points turn up.
 
 ## Anti-goals (would make it a failure even if it works)
 
@@ -85,9 +87,11 @@ The page compares the drawing's extent with the site's flight extent. If they ov
 
 ### Line it up (project coordinates)
 
+The site's project coordinates are set in a **Project coordinates** section on the Manage page, with or without a drawing: load the surveyor's CSV and your shots CSV, see the pairs, the errors and the verdict; "See on map" shows both sets of points over the ortho as a check. When a drawing does not land on the site and the site has no project coordinates yet, the drawing step sends the pilot there, or to click-to-match on the map if there are no shared points.
+
 Shown as a step, in plain words: "This drawing uses its own coordinates. Match a few points to put it on the site."
 
-- **Drawing points:** points found in the drawing (POINT entities, blocks with a point-number or name attribute, and text labels next to a point marker) are listed by name with their coordinates. Or the pilot loads a CSV of the drawing's coordinates (PNEZD or PENZD, comma or tab, with or without a header; the page shows the first rows and the column it took for each, with a way to swap northing and easting).
+- **Surveyor's points:** a CSV of the surveyor's control points (PNEZD or PENZD, comma or tab, with or without a header; the page shows the first rows and the column it took for each, with a way to swap northing and easting).
 - **Site points:** a CSV of the pilot's shots in the site's system. Must read the Emlid Flow export as seen (`Name,Code,...,Easting,Northing,Elevation,...`), headerless N,E,Z or P,N,E,Z,D, and a Pix4D GCP/marks export. Same preview of columns. When the file has longitude and latitude (Emlid does), the page checks the shots really are in the site's system and says so if not.
 - **Pairing:** automatic by name (case and leading zeros ignored), editable; unpaired points listed. The pilot can also add a pair by clicking a spot on the drawing preview and the same spot on the ortho.
 - **Fit:** 2D similarity (shift, rotation, one scale), least squares over all pairs. With 2 pairs it fits exactly and says "Add a third point to check the fit". With 3 or more it shows each pair's horizontal error in feet, flags any over 0.2 ft, and lets the pilot switch a pair off and see the fit update. Height difference per pair is shown for information only.
@@ -127,12 +131,8 @@ Builder's call on the exact shape; requirements:
 - `Downloads\x241240.CIV-csite.dxf`, `d241240.CIV-fgrd.dxf`, `d241240.CIV-util.dxf` (Holly Hills, ground, factor 0.99972323 from the drawing note; fgrd and util about 80% no-plot).
 - `Documents\SiteFlyte\Holly Hills surface.dxf` (surface only; should report "surface not shown yet").
 - Shot CSVs: `Downloads\bear excavation.csv` (Emlid, 9 RTK shots on Holly Hills), `Downloads\20261117es50 gutterline.csv`.
-- No sample yet of a drawing with surveyed points in modified state plane or a 5000,5000 grid; ask Michael for one before building the drawing-points reader.
-
-## Order of work
-
-If no sample drawing with surveyed points has arrived, build the surveyor's CSV and click-to-match routes first and add the drawing-points reader last, once a sample shows how the points are stored.
+- No surveyor control CSV yet; synthetic ones (state plane points scaled, shifted and rotated) can stand in.
 
 ## Open with Michael
 
-- A sample drawing with surveyed control points (modified state plane or local grid), to see how its points are stored.
+- A real pair of files (surveyor's control CSV and Michael's shots of those points) from a modified state plane or 5000,5000 job, for testing the CSV reader and the fit. Synthetic pairs are enough to build with.

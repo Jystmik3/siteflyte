@@ -17,6 +17,9 @@ import {
 import { pdfPixelBudget, pixelBudget } from "@/client/lib/planSize";
 import { putFile, putPack } from "@/client/lib/uploadPieces";
 import { useConfirm } from "@/client/components/useConfirm";
+import { choosePlacement, dropOffLayers, NOT_ON_SITE_MESSAGE, siteBoxInSiteCoords } from "@/client/lib/dxf/place";
+import type { DrawingMeta, Linework, Placement } from "@/client/lib/dxf/types";
+import type { ProjectCoords } from "@/server/projectCoords";
 
 /*
  * Manage page: plan overlays. Pick a plan as a PDF (a multi-page set asks which sheet), PNG or
@@ -25,21 +28,79 @@ import { useConfirm } from "@/client/components/useConfirm";
  * (src/server/overlays.ts), keeping the file itself as the downloadable original. Then
  * "Place on map" opens the viewer to line it up over the site. Until it's placed, only admins
  * see it.
+ *
+ * DXF drawings (WET-75) are read in the browser (a Web Worker: src/client/lib/dxf/worker.ts)
+ * into linework per CAD layer, then placed with the site's project coordinates, as they are
+ * (already in the site's system), or not yet (lined up by eye on the map):
+ * src/client/lib/dxf/place.ts. DWG files get a note on converting them to DXF.
  */
+
+const MAX_BYTES = 95 * 1024 * 1024;
+const NO_SYSTEM_MESSAGE =
+  "This site has no coordinate system on record, so its data cannot be placed on the map. It is set when a flight is converted.";
+const DWG_MESSAGE =
+  "SiteFlyte reads DXF, not DWG. If you have CAD software (BricsCAD, AutoCAD or similar), open the drawing and Save As DXF. If not, a free online converter such as CloudConvert (cloudconvert.com) turns a DWG into a DXF in your browser; it uploads the file to their service to do it. Then upload the DXF here.";
+const isDxfFile = (f: File) => /\.dxf$/i.test(f.name);
+const isDwgFile = (f: File) => /\.dwg$/i.test(f.name);
+
+type SiteCrs = { proj4: string | null; unit: string | null; bounds: [[number, number], [number, number]] | null } | null;
+
+type DxfPick = {
+  file: File;
+  linework: Linework;
+  meta: DrawingMeta;
+  on: Record<string, boolean>;
+  placement: Placement | null;
+  checkNeeded: boolean;
+  message: string;
+  // Over the upload limit as it is: offer to leave out the switched-off layers.
+  tooLarge: boolean;
+};
+
+/** Reads a DXF in a Web Worker; `progress` gets "reading" then "drawing". */
+function readDxfInWorker(text: string, progress: (step: string) => void) {
+  return new Promise<{ linework: Linework; meta: DrawingMeta }>((resolve, reject) => {
+    const worker = new Worker(new URL("../lib/dxf/worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent) => {
+      const m = e.data as
+        | { type: "progress"; step: string }
+        | { type: "done"; linework: Linework; meta: DrawingMeta }
+        | { type: "error"; error: string };
+      if (m.type === "progress") return progress(m.step);
+      worker.terminate();
+      if (m.type === "done") resolve({ linework: m.linework, meta: m.meta });
+      else reject(new Error(m.error));
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error("This drawing couldn't be read."));
+    };
+    worker.postMessage({ text });
+  });
+}
+
+async function gzipJson(value: unknown): Promise<Blob> {
+  const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Response(stream).blob();
+}
 
 type PdfPick = { file: File; doc: PdfDoc; page: number; thumb: string | null };
 
 type Overlay = {
   id: string;
+  kind?: "image" | "dxf";
   name: string;
   width: number;
   height: number;
-  transform: { lon: number; lat: number; mpp: number; rotation: number } | null;
+  transform: { lon: number; lat: number; mpp: number; rotation: number } | Placement | null;
   ready: boolean;
+  checkNeeded?: boolean;
+  drawing?: DrawingMeta | null;
 };
+const imagePlacement = (t: Overlay["transform"]) => (t && "mpp" in t ? t : null);
 
 /** closed: the site is closed, so plans can be seen and downloaded but not added, placed, renamed or deleted. */
-export function OverlaysSection({ code, closed = false }: { code: string; closed?: boolean }) {
+export function OverlaysSection({ code, closed = false, crs = null }: { code: string; closed?: boolean; crs?: SiteCrs }) {
   const base = `/data/${code.toLowerCase()}/overlays`;
   const viewer = (id: string) =>
     `/viewer/map?data=${encodeURIComponent(`/data/${code.toLowerCase()}`)}&place=${id}`;
@@ -61,6 +122,8 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
   }, [load]);
 
   const [pdf, setPdf] = useState<PdfPick | null>(null);
+  const [dxf, setDxf] = useState<DxfPick | null>(null);
+  const [dwg, setDwg] = useState(false);
   const closePdf = () => {
     void pdf?.doc.destroy();
     setPdf(null);
@@ -70,7 +133,10 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
   async function picked(file: File) {
     setError(null);
     setNotice(null);
+    setDwg(false);
     if (input.current) input.current.value = "";
+    if (isDwgFile(file)) return setDwg(true);
+    if (isDxfFile(file)) return dxfPicked(file);
     if (!isPdf(file)) return upload(file);
     try {
       if (file.size > 95 * 1024 * 1024) throw new Error(`${file.name} is over 95 MB.`);
@@ -159,6 +225,102 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
     if (input.current) input.current.value = "";
   }
 
+  // ---------- DXF drawings
+  async function dxfPicked(file: File) {
+    setDxf(null);
+    try {
+      if (!crs?.proj4) throw new Error(NO_SYSTEM_MESSAGE);
+      if (file.size > MAX_BYTES) throw new Error(`${file.name} is over 95 MB.`);
+      setBusy(`${file.name}: opening…`);
+      const text = await file.text();
+      const { linework, meta } = await readDxfInWorker(text, (step) =>
+        setBusy(`${file.name}: ${step === "reading" ? "reading the drawing…" : "drawing it…"}`),
+      );
+      // Where it goes: the site's project coordinates, as it is, or lined up on the map.
+      let current: ProjectCoords | null = null;
+      const res = await fetch(`/data/${code.toLowerCase()}/project-coords`, { cache: "no-store" });
+      if (res.ok) current = ((await res.json()) as { current: ProjectCoords | null }).current;
+      const choice = crs.bounds
+        ? choosePlacement(meta.bbox, siteBoxInSiteCoords(crs.bounds, crs.proj4), current)
+        : { placement: null, checkNeeded: false, message: NOT_ON_SITE_MESSAGE };
+      setDxf({
+        file,
+        linework,
+        meta,
+        on: Object.fromEntries(meta.layers.map((l) => [l.name, l.on])),
+        ...choice,
+        tooLarge: false,
+      });
+      setBusy(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "This drawing couldn't be read.");
+      setBusy(null);
+    }
+  }
+
+  async function uploadDxf(pick: DxfPick, leaveOut = false) {
+    setError(null);
+    setNotice(null);
+    let id: string | null = null;
+    const label = pick.file.name;
+    try {
+      const layers = pick.linework.layers.map((l) => ({ ...l, on: pick.on[l.name] !== false }));
+      let linework: Linework = { v: 1, layers };
+      const notes = [...pick.meta.notes];
+      if (leaveOut) {
+        const left = layers.filter((l) => !l.on).map((l) => l.name);
+        linework = dropOffLayers(linework);
+        if (left.length) notes.push(`Left out to fit: ${left.join(", ")}.`);
+      }
+      setBusy(`${label}: packing…`);
+      const packed = await gzipJson(linework);
+      if (packed.size > MAX_BYTES) {
+        if (leaveOut) throw new Error("Still too large: split the drawing in CAD and upload the parts.");
+        setDxf({ ...pick, tooLarge: true });
+        setBusy(null);
+        return;
+      }
+      const kept = new Set(linework.layers.map((l) => l.name));
+      const drawing: DrawingMeta = {
+        bbox: pick.meta.bbox,
+        layers: pick.meta.layers.filter((l) => kept.has(l.name)).map((l) => ({ ...l, on: pick.on[l.name] !== false })),
+        notes: notes.slice(0, 20).map((n) => n.slice(0, 300)),
+      };
+      const res = await fetch(base, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "dxf",
+          name: planName(pick.file.name).slice(0, 80),
+          drawing,
+          transform: pick.placement,
+          checkNeeded: pick.checkNeeded,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      id = ((await res.json()) as { id: string }).id;
+      const total = packed.size + pick.file.size;
+      const show = (sent: number) => setBusy(`${label}: uploading… ${Math.round((sent / total) * 100)}%`);
+      await putFile(`${base}/${id}/linework`, packed, "application/gzip", show);
+      await putFile(`${base}/${id}/original`, pick.file, "application/dxf", (sent) => show(packed.size + sent));
+      const ready = await fetch(`${base}/${id}/ready`, { method: "POST" });
+      if (!ready.ok) throw new Error(await ready.text());
+      const placed = id;
+      id = null;
+      setDxf(null);
+      await load();
+      setBusy(null);
+      setNotice(pick.message);
+      // Not placed, or placed with points that need a look: straight to the map.
+      if (!pick.placement || pick.checkNeeded) window.open(viewer(placed), "_blank");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That upload didn't work.");
+      if (id) await fetch(`${base}/${id}`, { method: "DELETE" }).catch(() => {});
+      await load();
+      setBusy(null);
+    }
+  }
+
   async function rename(o: Overlay, name: string) {
     const res = await fetch(`${base}/${o.id}`, {
       method: "PATCH",
@@ -188,7 +350,9 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
       <Text type="supporting" color="secondary">
         Plan sheets laid over the map on every date, with an opacity slider for everyone. Upload
         the plan as a PDF (pick the sheet from a set), PNG or JPG; a white background is made
-        clear. After the upload, line it up on the map by matching points or by dragging.
+        clear. After the upload, line it up on the map by matching points or by dragging. A design
+        drawing as a DXF is drawn as sharp lines, placed with the site's project coordinates (below)
+        when it has them.
         {closed && " This site is closed, so no plan can be added, placed, renamed or deleted until an owner reopens it."}
       </Text>
       {error && <p className="text-destructive">{error}</p>}
@@ -212,12 +376,22 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
                 }}
               />
               <p className="text-xs text-muted-foreground">
-                {!o.ready
-                  ? "Upload didn't finish"
-                  : o.transform
-                    ? `Placed · ${(1 / (o.transform.mpp * 3.28084)).toFixed(1)} px per ft · rotated ${o.transform.rotation.toFixed(1)}°`
-                    : "Not placed yet: clients don't see it"}
-                {` · ${o.width} × ${o.height} px`}
+                {o.kind === "dxf"
+                  ? `DXF · ${
+                      !o.ready
+                        ? "Upload didn't finish"
+                        : !o.transform
+                          ? "Not placed: line it up on the map"
+                          : o.checkNeeded
+                            ? "Check on map: clients don't see it yet"
+                            : "Placed"
+                    } · ${o.drawing?.layers.length ?? 0} layers`
+                  : !o.ready
+                    ? "Upload didn't finish"
+                    : imagePlacement(o.transform)
+                      ? `Placed · ${(1 / (imagePlacement(o.transform)!.mpp * 3.28084)).toFixed(1)} px per ft · rotated ${imagePlacement(o.transform)!.rotation.toFixed(1)}°`
+                      : "Not placed yet: clients don't see it"}
+                {o.kind !== "dxf" && ` · ${o.width} × ${o.height} px`}
               </p>
             </div>
             {o.ready && !closed && (
@@ -227,7 +401,16 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
               >
-                <MapIcon className="size-4" /> {o.transform ? "Adjust" : "Place on map"}
+                <MapIcon className="size-4" />{" "}
+                {o.kind === "dxf"
+                  ? !o.transform
+                    ? "Line it up"
+                    : o.checkNeeded
+                      ? "Check on map"
+                      : "Adjust"
+                  : o.transform
+                    ? "Adjust"
+                    : "Place on map"}
               </a>
             )}
             <a
@@ -251,10 +434,76 @@ export function OverlaysSection({ code, closed = false }: { code: string; closed
       <input
         ref={input}
         type="file"
-        accept="application/pdf,.pdf,image/png,image/jpeg"
+        accept="application/pdf,.pdf,image/png,image/jpeg,.dxf,.dwg"
         hidden
         onChange={(e) => e.target.files?.[0] && void picked(e.target.files[0])}
       />
+      {dwg && (
+        <p className="rounded-lg border border-amber-500 px-3 py-2 text-sm">
+          {DWG_MESSAGE}{" "}
+          <a href="/guide#dxf" target="_blank" rel="noreferrer" className="text-primary hover:underline">
+            How to convert
+          </a>
+        </p>
+      )}
+      {dxf && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <p className="font-medium break-all">{dxf.file.name}</p>
+          <p className="text-sm">{dxf.message}</p>
+          {dxf.meta.notes.map((n, i) => (
+            <p key={i} className="text-xs text-muted-foreground">
+              {n}
+            </p>
+          ))}
+          <details open={dxf.meta.layers.length <= 12}>
+            <summary className="cursor-pointer text-sm">Layers ({dxf.meta.layers.length})</summary>
+            <div className="mt-1 grid gap-x-4 gap-y-0.5 text-sm sm:grid-cols-2">
+              {dxf.meta.layers.map((l) => (
+                <label key={l.name} className="flex min-w-0 items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={dxf.on[l.name] !== false}
+                    disabled={!!busy}
+                    onChange={(e) => setDxf({ ...dxf, on: { ...dxf.on, [l.name]: e.target.checked } })}
+                  />
+                  <span className="inline-block size-2.5 shrink-0 rounded-sm border border-black/40" style={{ background: l.color }} />
+                  <span className="truncate">{l.name}</span>
+                  <span className="text-xs text-muted-foreground">{l.count}</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Switched-off layers start hidden on the map; anyone can turn them on there.
+            </p>
+          </details>
+          {dxf.tooLarge && (
+            <p className="text-sm text-destructive">
+              This drawing is too large to show as it is. Switch off the layers you don't need, then leave them out.
+            </p>
+          )}
+          <div className="flex gap-2">
+            {dxf.tooLarge ? (
+              <Button
+                size="sm"
+                disabled={!!busy || dxf.meta.layers.every((l) => dxf.on[l.name] !== false)}
+                onClick={() => void uploadDxf(dxf, true)}
+              >
+                <Upload /> Leave out the switched-off layers
+              </Button>
+            ) : (
+              <Button size="sm" disabled={!!busy} onClick={() => void uploadDxf(dxf)}>
+                <Upload /> Upload
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setDxf(null)}>
+              Cancel
+            </Button>
+          </div>
+          {dxf.tooLarge && (
+            <p className="text-xs text-muted-foreground">Layers left out are gone from this plan; upload again to get them back.</p>
+          )}
+        </div>
+      )}
       {pdf && (
         <div className="flex flex-wrap items-start gap-3 rounded-lg border border-border p-3">
           <div className="grid size-[180px] place-items-center overflow-hidden rounded bg-muted">

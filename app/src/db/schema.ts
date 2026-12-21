@@ -230,6 +230,17 @@ export const overlays = sqliteTable(
     ready: integer("ready", { mode: "boolean" }).notNull().default(false),
     // The tiles' upload in pieces that is under way, if any (src/server/uploadPieces.ts).
     uploadId: text("upload_id"),
+    // "image" (a PDF, PNG or JPG cut into tiles) or "dxf" (CAD linework, WET-75). A DXF plan
+    // has width and height 0, tiles "{}", its linework in R2 `.../overlays/<id>/linework`
+    // (gzipped JSON, drawing coordinates), and `transform` holding its placement: JSON
+    // { a, b, tx, ty, source, coordsId? }, a similarity from drawing coordinates to the site's
+    // coordinate system (src/client/lib/dxf/types.ts).
+    kind: text("kind").notNull().default("image"),
+    // DXF only: JSON { bbox, layers: [{ name, color, on, count }], notes }, for the plan list.
+    drawing: text("drawing"),
+    // DXF only: placed by eye or by weak project coordinates, so an admin must look at it on
+    // the map before anyone else sees it.
+    checkNeeded: integer("check_needed", { mode: "boolean" }).notNull().default(false),
     createdBy: text("created_by").notNull(),
     createdAt: text("created_at")
       .notNull()
@@ -241,6 +252,35 @@ export const overlays = sqliteTable(
     deletedBy: text("deleted_by"),
   },
   (t) => [index("overlays_site_code").on(t.siteCode)],
+);
+
+// A site's project coordinates (WET-75, src/server/projectCoords.ts): the fit from the
+// surveyor's coordinates to the site's coordinate system, worked out from the surveyor's
+// control points and the pilot's shots of the same points (or pairs picked by eye). DXF
+// plans placed "by the site's project coordinates" use the current one. Saving new ones
+// keeps the old as history: `replacedAt` is null on the current row only.
+export const projectCoords = sqliteTable(
+  "project_coords",
+  {
+    id: text("id").primaryKey(),
+    siteCode: text("site_code").notNull(),
+    // "points" (two point files) or "eye" (picked on the map)
+    kind: text("kind").notNull(),
+    // JSON [{ name, from: [x, y, z|null], to: [x, y, z|null], on }]: surveyor → site
+    pairs: text("pairs").notNull(),
+    // JSON { a, b, tx, ty, scale, rotationDeg, residuals, rms }, fitted by the server
+    fit: text("fit").notNull(),
+    // 3+ pairs from point files, each within 0.2 ft
+    strong: integer("strong", { mode: "boolean" }).notNull(),
+    // "state-plane" | "modified" | "local" | "units-meters" | "units-feet" | "poor"
+    verdict: text("verdict").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+    replacedAt: text("replaced_at"),
+  },
+  (t) => [index("project_coords_site").on(t.siteCode, t.replacedAt)],
 );
 
 // A flight upload and its conversion in the cloud converter. Raw files go to R2 under

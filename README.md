@@ -46,6 +46,50 @@ A copy is four things in your Cloudflare account, all made by one command: the a
 Worker at your own address), a D1 database, an R2 bucket, and a flight converter (a second
 Worker that runs a container).
 
+### Installing with an AI agent
+
+A coding agent (Claude Code, Codex, Cursor and the like) can do most of this install by
+following this README. Point it at this section first.
+
+**To the agent:** before you run anything, get the values and steps below from the person,
+and wait until each step is done. The steps need the person's own accounts, card or
+browser, so you cannot do them, and the install command stops partway without them. Never
+ask the person to paste a password, card number or API token into the chat; they put the
+token into GitHub themselves (step 5).
+
+Ask the person for: a short copy name (for example `acme`), the address (for example
+`sites.example.com`), the sign-in sender on that domain (for example
+`signin@example.com`), the company name, and the owner's email address.
+
+1. **Cloudflare account and domain.** Make the account, turn on two-factor sign-in, and
+   put their domain in it (if it was bought elsewhere, switch to Cloudflare's nameservers
+   at the registrar). Wait for Cloudflare's email saying the domain is active, which can
+   take up to a day; the deploy fails before then. See "Setting up Cloudflare (once)".
+2. **Workers Paid plan and R2.** Upgrade to the Workers Paid plan ($5 a month) and switch
+   on R2. Both ask for a card.
+3. **Their own copy of this repository on GitHub.** The person forks it (or pushes it to
+   a repository of theirs) and, on a fork, enables workflows on the Actions tab. Clone
+   that repository, not this one, and check that `git remote get-url origin` points at
+   theirs: the converter is built and deployed from it.
+4. **Sign-ins on this computer.** You run `gh auth login` (GitHub) and, in `app/` after
+   `pnpm install`, `pnpm exec wrangler login` (Cloudflare); the person approves each in
+   the browser that opens. Instead of the GitHub CLI, git's own github.com sign-in or a
+   `GITHUB_TOKEN` also works.
+5. **API token and GitHub secrets.** The person creates the Cloudflare token described
+   under "Before you start" and adds it and the account id as the two repository secrets
+   in their GitHub repository.
+6. **Email sending.** The domain of the sign-in sender must be set up for sending, see
+   "Email". The install works without it; the owner then gets in with a one-time code:
+   `cd app && pnpm account code you@example.com --config wrangler.<name>.jsonc`.
+
+Once 1 to 5 are done, you can: check Node 22, pnpm and git; run `pnpm install` and the
+`pnpm copy:new` command under "Install" with the person's values; if it stops, fix what it
+names and run the same command again (add `--reuse` only if it says the database or bucket
+already exists); and check that `https://<their address>/health` answers. If you changed
+any files, push them first: the converter is built from what is on GitHub. After the
+install, the person turns off Real user monitoring for the domain in the Cloudflare
+dashboard (see "After the install").
+
 ### Setting up Cloudflare (once)
 
 Skip this if you already have a Cloudflare account with your domain in it and the Workers

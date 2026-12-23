@@ -344,7 +344,7 @@ Each site also shows how much it stores and its average new data a month: what i
 divided by its age in months (a site under a month old counts as one month). An additional
 site above 10 GB a month on that average is marked `OVER`; the copy's oldest active site is
 its first site and is never marked. The amount is not changed for a marked site. The app
-recounts storage daily, and the line says when. It is always the latest count, even when
+recounts storage in its daily sweep, up to 20 sites a day, and the line says when. It is always the latest count, even when
 you count a past month, and it includes anything still in the 30-day trash and the raw files
 of uploads that are unfinished or failed.
 

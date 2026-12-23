@@ -25,7 +25,7 @@ export const RULE: string;
 export const RULE_PERIOD: string;
 export const PRICING: Readonly<Pricing>;
 export const GB_PER_MONTH: number;
-export function addStorage(counted: Counted, rows: SiteRow[], usage: UsageRow[] | null, limit?: number): Counted;
+export function addStorage(counted: Counted, rows: SiteRow[], usage: UsageRow[] | null): Counted;
 export function amountOf(n: number, pricing?: Pricing): number;
 export function pricingText(pricing?: Pricing): string;
 export function monthRange(month: unknown, timeZone?: string): { month: string; start: Date; end: Date };
@@ -46,4 +46,4 @@ export function keepSnapshot(
   snap: Snapshot,
 ): { file: string; written: true } | { file: string; written: false; before: Partial<Snapshot> | null; same: boolean; lines: string[] };
 export function rowsFromWrangler(text: string): Record<string, unknown>[];
-export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null; period?: boolean; limit?: number }): string[];
+export function copyReport(name: string, counted: Counted, options: { pricing?: Pricing; timeZone?: string; note?: string; end?: Date | null; period?: boolean }): string[];

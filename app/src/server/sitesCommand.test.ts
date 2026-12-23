@@ -407,6 +407,14 @@ describe("addStorage", () => {
     ];
     const counted = addStorage(countSites(anew, range, events), anew, [at(12 * GB, "BBBB", "2026-12-05 12:00:00")]);
     expect(counted.active.find((s) => s.code === "BBBB")?.storage?.gbPerMonth).toBe(12);
+    // It is the newer site now, so AAAA is the first one.
+    expect(counted.active.map((s) => [s.code, s.over])).toEqual([["AAAA", false], ["BBBB", true]]);
+  });
+
+  it("never takes a site with no date for the oldest", () => {
+    const undated = [{ code: "CCCC", name: "Undated", created_at: null }, ...rows];
+    const { active } = count([at(300 * GB, "AAAA")], undated);
+    expect(active.map((s) => [s.code, s.over])).toEqual([["CCCC", false], ["AAAA", false], ["BBBB", false]]);
   });
 
   it("shows on the report and the snapshot, and leaves the amount alone", () => {

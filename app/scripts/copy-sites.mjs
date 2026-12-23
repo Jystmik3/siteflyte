@@ -28,7 +28,7 @@
 // closed_at alone, and a note says so.
 //
 // Each site also shows what it stores and its average new data a month over its life, from the
-// count the app makes daily (the owner's Usage panel shows the same one). An additional site
+// count the app makes in its daily sweep (the owner's Usage panel shows the same one). An additional site
 // above 10 GB a month is marked OVER. The amounts are not changed for it: that follows a talk
 // with the client (Michael 2026-12-18).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -82,14 +82,20 @@ function readSites(file, local) {
   return { rows, events: rowsFromWrangler(e.out), old };
 }
 
-/** What each site stores, as the app last counted it; null on a copy from before it kept that. */
+/**
+ * What each site stores, as the app last counted it: { usage } or, when it cannot be read,
+ * { usage: null, problem }. That never stops the count of sites: it is said on the copy's lines.
+ */
 function readUsage(file, local) {
   const r = wrangler(
     `d1 execute DB ${local ? "--local" : "--remote"} --json --config "${file}" --command "SELECT site_code, bytes, computed_at FROM usage_cache"`,
   );
-  if (!r.ok && /no such table: usage_cache/i.test(r.out)) return null;
-  if (!r.ok) throw new Error(said(r.out));
-  return rowsFromWrangler(r.out);
+  if (!r.ok) return { usage: null, problem: said(r.out) };
+  try {
+    return { usage: rowsFromWrangler(r.out), problem: "" };
+  } catch (e) {
+    return { usage: null, problem: e.message };
+  }
 }
 
 async function main() {
@@ -148,7 +154,8 @@ async function main() {
     const name = file.slice("wrangler.".length, -".jsonc".length);
     try {
       const { rows, events, old } = readSites(file, opts.local);
-      const counted = addStorage(countSites(rows, range, events), rows, readUsage(file, opts.local));
+      const { usage, problem } = readUsage(file, opts.local);
+      const counted = addStorage(countSites(rows, range, events), rows, usage);
       over += counted.active.filter((s) => s.over).length;
       total += counted.active.length;
       owed += amountOf(counted.active.length, pricing);
@@ -158,6 +165,7 @@ async function main() {
           ? ""
           : "this copy is on older code with no history of closing and reopening: a site that was reopened counts for every month since it was added. Update the copy.";
       console.log(copyReport(name, counted, { pricing, timeZone, note, end: range.end, period }).join("\n"));
+      if (problem) console.log(`    Storage could not be read, so no site was checked against the data limit: ${problem}`);
       if (outDir) {
         const snap = snapshotOf(name, counted, { month: range.month, timeZone, pricing, history: Boolean(events), rule: period ? RULE_PERIOD : RULE });
         const kept = keepSnapshot(outDir, snap);

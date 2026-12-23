@@ -240,10 +240,10 @@ const MONTH_MS = (365.25 / 12) * 86_400_000;
  * history: a code used anew after its site was removed starts over.
  *
  * On each active site, `over` is true when it is an additional site (not the copy's oldest
- * active one, which has no limit) above `limit` GB a month. Nothing here changes the amount:
+ * active one, which has no limit) above GB_PER_MONTH. Nothing here changes the amount:
  * moving a site to the higher price follows a talk with the client.
  */
-export function addStorage(counted, rows, usage, limit = GB_PER_MONTH) {
+export function addStorage(counted, rows, usage) {
   const createdAt = new Map(rows.map((r) => [String(r.code).toUpperCase(), dbInstant(r.created_at)]));
   const stored = new Map((usage ?? []).map((u) => [String(u.site_code).toUpperCase(), u]));
   const withStorage = (s) => {
@@ -256,11 +256,13 @@ export function addStorage(counted, rows, usage, limit = GB_PER_MONTH) {
     const months = Math.max(1, (countedAt - from) / MONTH_MS);
     return { ...s, storage: { bytes, countedAt, gbPerMonth: bytes / 1e9 / months } };
   };
-  const oldest = counted.active.reduce((a, s) => (!a || (s.created ?? 0) < (a.created ?? 0) ? s : a), null);
+  // The same date as the age above (a removed site has only its history); no date at all: newest.
+  const born = (s) => createdAt.get(s.code.toUpperCase()) ?? s.created ?? Infinity;
+  const oldest = counted.active.reduce((a, s) => (!a || born(s) < born(a) ? s : a), null);
   return {
     active: counted.active.map((s) => {
       const site = withStorage(s);
-      return { ...site, over: s !== oldest && (site.storage?.gbPerMonth ?? 0) > limit };
+      return { ...site, over: s !== oldest && (site.storage?.gbPerMonth ?? 0) > GB_PER_MONTH };
     }),
     closed: counted.closed.map(withStorage),
     later: counted.later.map(withStorage),
@@ -388,14 +390,14 @@ function storageText(s, timeZone) {
  * One copy's lines for the report. `end` is the month's end: a site closed after it was still
  * open that month.
  */
-export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null, period = false, limit = GB_PER_MONTH }) {
+export function copyReport(name, counted, { pricing = PRICING, timeZone = "America/Denver", note = "", end = null, period = false }) {
   const span = period ? "period" : "month";
   const n = counted.active.length;
   const lines = [`${name}: ${n} active site${n === 1 ? "" : "s"} = $${amountOf(n, pricing).toFixed(2)}${note ? `   (${note})` : ""}`];
   for (const s of counted.active) {
     lines.push(`    active  ${s.code}  ${s.name}  (added ${day(s.created, timeZone)}${s.closedAt && (!end || s.closedAt < end) ? `, closed ${day(s.closedAt, timeZone)}: ${s.reopenedAt ? `reopened ${day(s.reopenedAt, timeZone)}` : `last ${span} it counts`}` : ""})${storageText(s, timeZone)}`);
     if (s.over)
-      lines.push(`            OVER ${limit} GB a month: talk with the client, then bill it at $${Number(pricing.first).toFixed(2)} if it keeps up. The amount above has it at $${Number(pricing.extra).toFixed(2)}.`);
+      lines.push(`            OVER ${GB_PER_MONTH} GB a month: talk with the client, then bill it at $${Number(pricing.first).toFixed(2)} if it keeps up. The amount above has it at $${Number(pricing.extra).toFixed(2)}.`);
   }
   for (const s of counted.closed)
     lines.push(`    closed  ${s.code}  ${s.name}  (${s.closedAt ? `closed since ${day(s.closedAt, timeZone)}` : `closed when the ${span} began`}, not counted${s.reopenedAt ? `; reopened ${day(s.reopenedAt, timeZone)}` : ""})${storageText(s, timeZone)}`);

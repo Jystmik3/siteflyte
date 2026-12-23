@@ -18,6 +18,7 @@ import {
   rowsFromWrangler,
   snapshotOf,
 } from "../../scripts/sites-lib.mjs";
+import type { SiteRow } from "../../scripts/sites-lib.d.mts";
 
 describe("monthRange", () => {
   it("runs from midnight on the 1st to midnight on the next 1st, Mountain time", () => {
@@ -360,7 +361,7 @@ describe("addStorage", () => {
     { code: "BBBB", name: "Second", created_at: "2026-11-01 12:00:00", closed_at: null },
   ];
   const at = (bytes: number, code: string, computed_at = "2026-12-31 21:00:00") => ({ site_code: code, bytes, computed_at });
-  const count = (usage: Parameters<typeof addStorage>[2], r = rows) => addStorage(countSites(r, range), r, usage);
+  const count = (usage: Parameters<typeof addStorage>[2], r: SiteRow[] = rows) => addStorage(countSites(r, range), r, usage);
 
   it("averages what a site stores over its life", () => {
     const { active } = count([at(30 * GB, "AAAA"), at(10 * GB, "BBBB")]);
@@ -412,7 +413,7 @@ describe("addStorage", () => {
   });
 
   it("never takes a site with no date for the oldest", () => {
-    const undated = [{ code: "CCCC", name: "Undated", created_at: null }, ...rows];
+    const undated = [{ code: "CCCC", name: "Undated", created_at: null, closed_at: null }, ...rows];
     const { active } = count([at(300 * GB, "AAAA")], undated);
     expect(active.map((s) => [s.code, s.over])).toEqual([["CCCC", false], ["AAAA", false], ["BBBB", false]]);
   });

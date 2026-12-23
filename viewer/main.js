@@ -11,6 +11,7 @@ import VectorSource from 'ol/source/Vector.js';
 import Draw from 'ol/interaction/Draw.js';
 import Modify from 'ol/interaction/Modify.js';
 import Collection from 'ol/Collection.js';
+import { defaults as defaultInteractions } from 'ol/interaction/defaults.js';
 import Feature from 'ol/Feature.js';
 import Point from 'ol/geom/Point.js';
 import { renderProfile } from './profile.js';
@@ -33,7 +34,7 @@ import { setupOverlays } from './overlays.js';
 import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
-import { setupMarkupLayer, HIDDEN_NOTE } from './markuplayer.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -209,13 +210,39 @@ const inkOn = (hex) => {
 // The label stays solid at any opacity so it can always be read.
 let selected = null; // the measurement open in the details panel
 const halo = new Style({ stroke: new Stroke({ color: '#ffffff', width: 7 }) });
-const finishedStyle = (f) => [...(f === selected ? [halo] : []), lineStyle(colorOf(f), opacityOf(f)), new Style({
-  text: new Text({
-    text: `${f.get('n')}  ${f.get('name') ? `${f.get('name')} · ` : ''}${f.get('label')}`, font: 'bold 13px system-ui, sans-serif', overflow: true,
-    fill: new Fill({ color: inkOn(colorOf(f)) }), backgroundFill: new Fill({ color: colorOf(f) }), padding: [2, 5, 1, 5],
-    offsetY: f.getGeometry().getType() === 'LineString' ? -14 : 0,
-  }),
-})];
+// The number sits in its own circle, in the contrasting color, so "1" next to "30.94 ft" can't be
+// read as "130.94 ft". The circle and the label share one anchor (the line's middle, or the
+// area's inside point), the label running to the right of the circle.
+const labelPoint = (g) => {
+  const t = g.getType();
+  if (t === 'LineString') return new Point(g.getCoordinateAt(0.5));
+  if (t === 'Polygon') return g.getInteriorPoint();
+  return g;
+};
+// OpenLayers draws every circle (Image) before every label (Text), so the label box starts just
+// past the circle's edge: it must never sit over the circle. Styles are cached like lineStyle's.
+const labelGeometry = (feat) => labelPoint(feat.getGeometry());
+const labelCache = {};
+const finishedStyle = (f) => {
+  const c = colorOf(f), ink = inkOn(c), n = String(f.get('n'));
+  const dy = f.getGeometry().getType() === 'LineString' ? -14 : 0;
+  const r = n.length > 2 ? 11 : 9;
+  const text = `${f.get('name') ? `${f.get('name')} · ` : ''}${f.get('label')}`;
+  const key = `${c}|${n}|${dy}|${text}`;
+  labelCache[key] ??= [new Style({
+    geometry: labelGeometry,
+    text: new Text({
+      text, font: 'bold 13px system-ui, sans-serif', overflow: true,
+      fill: new Fill({ color: ink }), backgroundFill: new Fill({ color: c }), padding: [2, 5, 1, 4],
+      textAlign: 'left', offsetX: r + 6, offsetY: dy,
+    }),
+  }), new Style({
+    geometry: labelGeometry,
+    image: new CircleStyle({ radius: r, fill: new Fill({ color: ink }), stroke: new Stroke({ color: c, width: 2 }), displacement: [0, -dy] }),
+    text: new Text({ text: n, font: 'bold 11px system-ui, sans-serif', fill: new Fill({ color: c }), offsetY: dy + 1, overflow: true }),
+  })];
+  return [...(f === selected ? [halo] : []), lineStyle(c, opacityOf(f)), ...labelCache[key]];
+};
 const measures = new VectorLayer({ source: drawn, style: (f) => {
   if (!f.get('n')) return markupMode === 'view' ? scratchStyle : measureStyle;
   return markupLayer.shows(f === selected) ? finishedStyle(f) : null; // no style: not drawn, not clickable
@@ -231,6 +258,10 @@ const markupLayer = setupMarkupLayer({
 
 const map = new Map({
   target: 'map',
+  // OpenLayers' own default is "only when the map has focus", and #map is focusable (tabindex, so
+  // focus can come back to it from dialogs). Without this the wheel did nothing after any click in
+  // the side panel until the map was clicked again.
+  interactions: defaultInteractions({ onFocusOnly: false }),
   layers: [base, baseLabels, ortho, orthoB, dsm, dsmB, change, measures],
   controls: [new ScaleLine({ units: 'us' }), new Attribution({ collapsible: true })],
   view: new View({ center: [0, 0], zoom: 2, maxZoom: 24 }),
@@ -275,7 +306,23 @@ $('change-scale').onchange = (e) => {
   $('change-max').textContent = `+${ft} ft`;
   $('change-min').textContent = `−${ft} ft`;
 };
-$('lyr-ortho').onchange = syncLayers;
+// Ortho opacity: lower it to see plan lines or the basemap through the imagery. Remembered per site,
+// in this browser only; both dates of a comparison follow it.
+const ORTHO_OPACITY_KEY = `siteflyte-ortho-opacity:${DATA_BASE}`;
+const orthoOpacity = $('ortho-opacity');
+try { const v = Number(localStorage.getItem(ORTHO_OPACITY_KEY)); if (v >= 10 && v <= 100) orthoOpacity.value = String(v); } catch { /* private mode */ }
+const applyOrthoOpacity = () => {
+  const v = Number(orthoOpacity.value) / 100;
+  ortho.setOpacity(v); orthoB.setOpacity(v);
+  $('ortho-opacity-pct').textContent = `${orthoOpacity.value}%`;
+  orthoOpacity.disabled = !$('lyr-ortho').checked;
+};
+orthoOpacity.oninput = () => {
+  try { localStorage.setItem(ORTHO_OPACITY_KEY, orthoOpacity.value); } catch { /* private mode */ }
+  applyOrthoOpacity();
+};
+$('lyr-ortho').onchange = () => { syncLayers(); applyOrthoOpacity(); };
+applyOrthoOpacity();
 const BASEMAP_KEY = 'wdd-portal-basemap';
 function setBasemap(name) {
   if (!BASEMAPS[name] && name !== 'none') name = 'streets';
@@ -572,7 +619,7 @@ const byNumber = (a, b) => (Number(a.get('n')) || 1e9) - (Number(b.get('n')) || 
 // A saved markup changes only for its maker and signed-in staff (the app's `mine`;
 // a reply without it, as in dev, leaves every saved markup editable).
 const canEdit = (f) => (isSaved(f) ? markupMode === 'edit' && f.get('mine') !== false : true);
-const rowText = (f) => `${f.get('n')}  ${f.get('name') || f.get('kind')}: ${String(f.get('label')).replace('Volume · ', '')}`;
+const rowText = (f) => `${f.get('name') || f.get('kind')}: ${String(f.get('label')).replace('Volume · ', '')}`;
 
 function savedFeature(m) {
   const f = geojson.readFeature({ type: 'Feature', geometry: m.geometry, properties: {} });
@@ -618,7 +665,7 @@ function measureRow(f, canRemove) {
   row.classList.toggle('selected', f === selected);
   const txt = document.createElement('button');
   txt.className = 'row-open';
-  txt.textContent = rowText(f);
+  fillNumbered(txt, f.get('n'), rowText(f), colorOf(f), inkOn(colorOf(f)));
   txt.title = 'Show details';
   txt.onclick = () => openDetails(f);
   row.append(txt);

@@ -32,3 +32,22 @@ export function setupMarkupLayer({ dataBase, toggle, count, changed, storage = (
 
 /** The list's note while they are off, so a new or saved one never looks lost. */
 export const HIDDEN_NOTE = 'Hidden on the map. Click one to see it, or turn them on under Layers.';
+
+/**
+ * A markup's number as its own round badge, so it never reads as part of the measurement next to it
+ * ("1" beside "30.94 ft" is not "130.94 ft"). `bg` and `fg` are the badge's fill and text colors.
+ */
+export function numberBadge(n, bg, fg, doc = document) {
+  const b = doc.createElement('span');
+  b.className = 'mnum';
+  b.textContent = String(n);
+  b.style.background = bg;
+  b.style.color = fg;
+  b.setAttribute('aria-label', `Number ${n}`);
+  return b;
+}
+
+/** Fills a label or list button: the number badge, then the text. */
+export function fillNumbered(el, n, text, bg, fg, doc = document) {
+  el.replaceChildren(numberBadge(n, bg, fg, doc), doc.createTextNode(text));
+}

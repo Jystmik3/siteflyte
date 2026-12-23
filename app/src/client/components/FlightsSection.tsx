@@ -890,7 +890,22 @@ export function FlightsSection({
             </p>
           )}
           {picked.found.error && (
-            <p className="text-destructive">{picked.found.error}</p>
+            <p className="text-destructive">
+              {picked.found.error}
+              {picked.found.error.includes("the limit is 7 GB") && (
+                <>
+                  {" "}
+                  <a
+                    href="/guide#big-flights"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary hover:underline"
+                  >
+                    How to fit a big flight
+                  </a>
+                </>
+              )}
+            </p>
           )}
           {only &&
             !picked.found.error &&

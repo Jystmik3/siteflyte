@@ -14,7 +14,7 @@ import { sampleHeights, profileAlong } from './volume.js';
 import { renderProfile } from './profile.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
-import { setupMarkupLayer, HIDDEN_NOTE } from './markuplayer.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
@@ -144,7 +144,8 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       m.labelEl.onclick = () => openDetails(m);
       labelLayer.append(m.labelEl);
     }
-    m.labelEl.textContent = `${m.n}  ${m.name ? `${m.name} · ` : ''}${m.label}`;
+    // The number in its own circle, in the contrasting color (as on the 2D map).
+    fillNumbered(m.labelEl, m.n, `${m.name ? `${m.name} · ` : ''}${m.label}`, inkOn(colorOf(m)), colorOf(m));
     m.labelEl.style.background = colorOf(m);
     m.labelEl.style.color = inkOn(colorOf(m));
     m.labelEl.classList.toggle('selected', m === selected);
@@ -495,7 +496,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
 
   // ---------- list and details (as in 2D)
   const canEdit = (m) => (m.saved ? mode === 'edit' && m.mine !== false : true); // `mine`: see main.js
-  const rowText = (m) => `${m.n}  ${m.name || m.kind}: ${String(m.label).replace('Volume · ', '')}`;
+  const rowText = (m) => `${m.name || m.kind}: ${String(m.label).replace('Volume · ', '')}`;
   const byNumber = (a, b) => (Number(a.n) || 1e9) - (Number(b.n) || 1e9);
   function row(m, canRemove) {
     const li = document.createElement('li');
@@ -503,7 +504,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     li.style.borderLeftColor = colorOf(m);
     li.classList.toggle('selected', m === selected);
     const t = document.createElement('button');
-    t.className = 'row-open'; t.textContent = rowText(m); t.title = 'Show details';
+    t.className = 'row-open'; fillNumbered(t, m.n, rowText(m), colorOf(m), inkOn(colorOf(m))); t.title = 'Show details';
     t.onclick = () => openDetails(m);
     li.append(t);
     if (canRemove) {

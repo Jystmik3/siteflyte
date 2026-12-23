@@ -191,14 +191,11 @@ function Guide() {
             <li>
               <UI>Large sites.</UI> What counts is the size of the files, not
               the acres. A site of 100 acres or more, exported at full
-              resolution, can go past 7 GB. To fit: export the orthomosaic and
-              DSM at a coarser resolution (about 1 in per pixel is plenty for
-              most site work), lower the point cloud density, and upload the
-              mesh by itself afterward (pick the mesh folder alone on the
-              date's page; it has its own 7 GB). If it still does not fit,
-              split the site into areas and add each area as its own site.
-              Flights near the limit have not been tried much: test one before
-              you promise it to a client.
+              resolution, can go past 7 GB. See{" "}
+              <a href="#big-flights" className="text-primary hover:underline">
+                Fitting a big flight under 7 GB
+              </a>{" "}
+              below.
             </li>
             <li>
               <UI>Finished sites.</UI> When a site&apos;s work is done, an owner
@@ -281,8 +278,8 @@ function Guide() {
               cloud. You can close the tab now. The steps are:{" "}
               <UI>Check the files</UI> (coordinate systems and heights),{" "}
               <UI>Orthomosaic</UI>, <UI>Elevation model</UI>,{" "}
-              <UI>Point cloud</UI>, <UI>3D mesh</UI>, <UI>Publish</UI>. A 3–4 GB
-              flight takes about 20 minutes.
+              <UI>Point cloud</UI>, <UI>3D mesh</UI>, <UI>Publish</UI>. Most
+              flights take 10 to 20 minutes.
             </li>
             <li>
               The flight goes live for clients in two stages:{" "}
@@ -307,8 +304,60 @@ function Guide() {
           </p>
         </Section>
 
+        <section id="big-flights" className="space-y-3">
+          <H2 n={5}>Fitting a big flight under 7 GB</H2>
+          <p>
+            The 7 GB limit is for one upload, not for the site. It comes from
+            the conversion: each upload is converted in the cloud in one go,
+            with a fixed amount of memory, disk and time, and 7 GB is the limit
+            we set to stay inside that. A 5.4 GB flight took about 10 minutes.
+            Flights near the limit have not been tried much, so test one
+            before you promise it to a client.
+          </p>
+          <p>
+            Look at the file sizes in your exports folder first: the point
+            cloud and the mesh are often the biggest. Then work down this list
+            until it fits:
+          </p>
+          <ol className={steps}>
+            <li>
+              <UI>Upload the mesh by itself.</UI> Move the mesh folder out of
+              the exports folder (or use <UI>Pick files</UI> for the
+              orthomosaic, DSM and point cloud) and upload the rest first.
+              Once that flight has finished converting, pick the mesh folder
+              alone (with its <code>offset.xyz</code>) on the same date&apos;s
+              page. Each upload gets its own 7 GB.
+            </li>
+            <li>
+              <UI>Export the point cloud at a lower density</UI> (a larger
+              point spacing). For site work you rarely need every point.
+            </li>
+            <li>
+              <UI>Export the orthomosaic and DSM coarser.</UI> Doubling the
+              pixel size (for example from 0.4 in to 0.8 in) makes the file
+              about a quarter of the size. About 1 in per pixel is plenty for most site work.
+            </li>
+            <li>
+              <UI>Fly higher where you can.</UI> Pixel size grows with height,
+              so the whole export shrinks. If one part needs more detail, such
+              as a roof, fly the site higher (say 150 ft) and fly that part
+              lower (say 100 ft, covering a little past its edges). For now,
+              add that part as its own site: one date holds one flight.
+            </li>
+            <li>
+              <UI>Split the site.</UI> As a last step, add each area as its own
+              site.
+            </li>
+          </ol>
+          <Note>
+            An example: a store remodel flown at about 0.4 in per pixel came
+            to 17 GB. The plan to bring it under: 150 ft over the lot, 100 ft
+            over the roof, and the mesh uploaded by itself.
+          </Note>
+        </section>
+
         <Section>
-          <H2 n={5}>Photos, 360° panoramas and videos</H2>
+          <H2 n={6}>Photos, 360° panoramas and videos</H2>
           <p>
             Add these on a date's page. Each one is pinned on the map where it
             was taken and filed under that date, whatever day the camera
@@ -343,7 +392,7 @@ function Guide() {
         </Section>
 
         <Section>
-          <H2 n={6}>Plans</H2>
+          <H2 n={7}>Plans</H2>
           <ol className={steps}>
             <li>
               Under <UI>Plan overlays</UI>, click <UI>Add a plan</UI>: a PDF
@@ -365,7 +414,7 @@ function Guide() {
         </Section>
 
         <section id="dxf" className="space-y-3">
-          <H2 n={7}>Design drawings (DXF) and project coordinates</H2>
+          <H2 n={8}>Design drawings (DXF) and project coordinates</H2>
           <p>
             Under <UI>Plan overlays</UI>, <UI>Add a plan</UI> also takes a
             DXF. The drawing is read in your browser and drawn on the map as
@@ -403,7 +452,7 @@ function Guide() {
         </section>
 
         <Section>
-          <H2 n={8}>Giving a client access</H2>
+          <H2 n={9}>Giving a client access</H2>
           <p>
             Clients don't sign in. You send them a <UI>share link</UI>. Under{" "}
             <UI>Share links</UI>:
@@ -462,7 +511,7 @@ function Guide() {
         </Section>
 
         <Section>
-          <H2 n={9}>What your client sees</H2>
+          <H2 n={10}>What your client sees</H2>
           <ul className={list}>
             <li>
               The site map with the orthomosaic over a satellite or topo
@@ -494,7 +543,7 @@ function Guide() {
         </Section>
 
         <Section>
-          <H2 n={10}>When something goes wrong</H2>
+          <H2 n={11}>When something goes wrong</H2>
           <ul className={list}>
             <li>
               <UI>A conversion fails:</UI> the date's page shows the reason in

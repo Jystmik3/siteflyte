@@ -18,6 +18,7 @@
   <aside class="panel">
     <h2>Layers</h2>
     <label><input type="checkbox" id="lyr-ortho" checked /> Orthomosaic</label>
+    <div class="plan-controls" title="Lower it to see plans or the basemap through the ortho"><input type="range" id="ortho-opacity" min="10" max="100" step="5" value="100" aria-label="Opacity of the orthomosaic" /><span class="plan-pct" id="ortho-opacity-pct">100%</span></div>
     <label><input type="checkbox" id="lyr-dsm" /> DSM (elevation)</label>
     <label id="markups-label"><input type="checkbox" id="lyr-markups" checked /> Markups and measurements<span id="markup-count"></span></label>
     <label hidden><input type="checkbox" id="lyr-panos" checked /> 360° panoramas<span id="pano-count"></span></label>

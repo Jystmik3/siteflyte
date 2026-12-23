@@ -39,3 +39,21 @@ test('blocked storage still switches, and starts on', () => {
   toggle.checked = false; toggle.onchange();
   assert.equal(layer.on, false);
 });
+
+test('numberBadge: the number in its own element, apart from the value', async () => {
+  const { fillNumbered } = await import('./markuplayer.js');
+  const made = [];
+  const doc = {
+    createElement: (tag) => { const el = { tag, style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }; made.push(el); return el; },
+    createTextNode: (text) => ({ text }),
+  };
+  let children;
+  const target = { replaceChildren: (...c) => { children = c; } };
+  fillNumbered(target, 1, '30.94 ft', '#14171c', '#ffcc00', doc);
+  assert.equal(children.length, 2);
+  assert.equal(children[0].className, 'mnum');
+  assert.equal(children[0].textContent, '1');
+  assert.equal(children[0].style.background, '#14171c');
+  assert.equal(children[0].style.color, '#ffcc00');
+  assert.equal(children[1].text, '30.94 ft');
+});

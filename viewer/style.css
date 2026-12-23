@@ -214,3 +214,6 @@ body.no-measure #markups-label, body.no-measure #measure-list, body.no-measure #
 /* A flight replaced while the page is open (site.js watchFlightUpdates): one banner, not blocking. */
 .flight-updated { position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:50; display:flex; gap:12px; align-items:center; padding:8px 12px; background:var(--panel); color:var(--text); border:1px solid #ffcc00; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,.4); font-size:13px; }
 .flight-updated button { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:5px 12px; cursor:pointer; }
+/* A markup's number in its own circle, so it can't be read as part of the value beside it. */
+.mnum { display:inline-block; box-sizing:border-box; min-width:18px; height:18px; padding:0 4px; margin:0 6px 0 0; border-radius:9px; font:700 11px/18px system-ui, sans-serif; text-align:center; vertical-align:middle; font-variant-numeric:tabular-nums; }
+.m3-label .mnum { margin-left:-4px; }

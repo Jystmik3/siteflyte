@@ -253,6 +253,7 @@ export function addStorage(counted, rows, usage) {
     const from = createdAt.get(code);
     if (!countedAt || !from) return { ...s, storage: null };
     const bytes = Number(u.bytes);
+    if (!Number.isFinite(bytes) || bytes < 0 || u.bytes === null) return { ...s, storage: null };
     const months = Math.max(1, (countedAt - from) / MONTH_MS);
     return { ...s, storage: { bytes, countedAt, gbPerMonth: bytes / 1e9 / months } };
   };

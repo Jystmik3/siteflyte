@@ -136,8 +136,9 @@ In Cloudflare:
 
 On GitHub, once per repository, so the workflow can deploy the converter:
 
-1. In Cloudflare, My Profile, API Tokens, create a token from the **"Edit Cloudflare
-   Workers"** template. Add the account permission **"Containers: Edit"**. Under Zone
+1. In Cloudflare, open [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens)
+   (or profile icon, top right, then Settings, User settings, API credentials, API tokens)
+   and create a token from the **"Edit Cloudflare Workers"** template. Add the account permission **"Containers: Edit"**. Under Zone
    Resources choose **all zones in your account**, and limit the token to that one account.
 2. In your GitHub repository, Settings, Secrets and variables, Actions, add two repository
    secrets: `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (the account id

@@ -46,6 +46,9 @@ A copy is four things in your Cloudflare account, all made by one command: the a
 Worker at your own address), a D1 database, an R2 bucket, and a flight converter (a second
 Worker that runs a container).
 
+If a step below doesn't work or doesn't match what you see, open an issue with the
+"Install or docs problem" template (see Getting help).
+
 ### Installing with an AI agent
 
 A coding agent (Claude Code, Codex, Cursor and the like) can do most of this install by
@@ -751,6 +754,9 @@ build and are not pinned; the scan watches them.
 
 - **Something is broken:** open an issue on GitHub. Say what you did, what you expected
   and what happened, and leave out keys, share links and client data.
+- **An install step didn't work or the README is out of date:** use the "Install or docs
+  problem" issue template. AI agents doing the install can file these too: one issue per
+  problem, every section filled in, nothing secret pasted.
 - **A security problem:** please do not open a public issue. Report it privately (see
   `SECURITY.md`).
 - Help here is from the community, with no promised response time. One-to-one help is what

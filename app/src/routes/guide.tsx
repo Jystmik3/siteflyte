@@ -533,6 +533,12 @@ function Guide() {
               Turning it off clears them from your own screen; nothing is deleted
               and nobody else's view changes.
             </li>
+            <li>
+              <UI>Circle</UI> and <UI>Rectangle</UI> tools (2D) to ring an area
+              that needs attention, and <UI>Markup report (PDF)</UI>: a page for each
+              markup with a picture of the map around it, its measurement and its
+              description.
+            </li>
             <li>A 3D view with the point cloud and textured mesh.</li>
             <li>
               Your photos, 360° panoramas, videos with their flight path, and

@@ -8,7 +8,7 @@ import OSM from 'ol/source/OSM.js';
 import XYZ from 'ol/source/XYZ.js';
 import GeoTIFF from 'ol/source/GeoTIFF.js';
 import VectorSource from 'ol/source/Vector.js';
-import Draw from 'ol/interaction/Draw.js';
+import Draw, { createBox, createRegularPolygon } from 'ol/interaction/Draw.js';
 import Modify from 'ol/interaction/Modify.js';
 import Collection from 'ol/Collection.js';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults.js';
@@ -22,7 +22,7 @@ import proj4 from 'proj4';
 import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
 import { computeVolume, computeChange, sampleHeights } from './volume.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, shapeText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
 import { siteCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
@@ -401,10 +401,27 @@ function shortLabel(geom) {
   return `${fmt(planarArea(toSite(geom.getCoordinates()[0]), crs.hToFt), 0)} ft²`;
 }
 
-function describe(geom) {
+// `shape`: 'circle' or 'box' while drawing with those tools, which adds the radius or the sides.
+function describe(geom, shape = '') {
   if (geom.getType() === 'LineString') return distanceText(toSite(geom.getCoordinates()), crs);
-  return areaText(toSite(geom.getCoordinates()[0]), crs);
+  return shapeText(shape, toSite(geom.getCoordinates()[0]), crs);
 }
+
+// Circle and Rectangle draw an ordinary Area (a polygon), so it saves, edits, shows in 3D and goes
+// in the report like any other. The circle is a 64-sided polygon; the rectangle is north-up.
+// OpenLayers would finish one on a second click at the same spot (no size at all, saved as 0 ft²),
+// so the second click only counts once it is at least 6 px from the first.
+let shapeStart = null; // map coordinate of the first click of the shape being drawn
+const startingAt = (fn) => (coords, geom, proj) => { shapeStart = coords[0]; return fn(coords, geom, proj); };
+const awayFromStart = (e) => {
+  if (!shapeStart) return true;
+  const p = map.getPixelFromCoordinate(shapeStart);
+  return !p || Math.hypot(e.pixel[0] - p[0], e.pixel[1] - p[1]) >= 6;
+};
+const SHAPES = {
+  Circle: { shape: 'circle', draw: { type: 'Circle', geometryFunction: startingAt(createRegularPolygon(64)), finishCondition: awayFromStart }, hint: 'Click the center, then click the edge.' },
+  Box: { shape: 'box', draw: { type: 'Circle', geometryFunction: startingAt(createBox()), finishCondition: awayFromStart }, hint: 'Click one corner, then the opposite corner. Rectangles are drawn north-up.' },
+};
 
 // --- Volume, change and profile runs, and the open DSMs: measurerun.js (shared with 3D).
 const runner = createMeasureRunner({ crs, flightFile });
@@ -461,15 +478,18 @@ function setTool(type) {
     return;
   }
   const isVol = type === 'Volume';
-  draw = new Draw({ source: drawn, type: isVol ? 'Polygon' : type, style: markupMode === 'view' ? scratchStyle : measureStyle });
+  const sh = SHAPES[type];
+  draw = new Draw({ source: drawn, ...(sh ? sh.draw : { type: isVol ? 'Polygon' : type }), style: markupMode === 'view' ? scratchStyle : measureStyle });
+  if (sh) $('result').textContent = sh.hint;
   draw.on('drawstart', (e) => {
-    e.feature.getGeometry().on('change', (ev) => { $('result').textContent = describe(ev.target); });
+    e.feature.getGeometry().on('change', (ev) => { $('result').textContent = describe(ev.target, sh?.shape); });
   });
   draw.on('drawend', (e) => {
     const geom = e.feature.getGeometry();
     if (isVol) { finishVolume(e.feature); return; }
-    finishMeasure(e.feature, { label: shortLabel(geom), detail: describe(geom), kind: type === 'LineString' ? 'Distance' : 'Area' });
-    $('result').textContent = describe(geom);
+    const detail = describe(geom, sh?.shape);
+    finishMeasure(e.feature, { label: shortLabel(geom), detail, kind: type === 'LineString' ? 'Distance' : 'Area' });
+    $('result').textContent = detail;
   });
   map.addInteraction(draw);
   syncModify();
@@ -768,7 +788,7 @@ function openEmptyDetails() {
   $('d-title').textContent = 'Details';
   $('d-empty').textContent = finished().length
     ? 'Click a measurement on the map (with Pan) or in the list on the left to name it and add a description.'
-    : 'No measurements yet. Draw one with Distance, Area or Volume, then name it and add a description here.';
+    : 'No measurements yet. Draw one with Distance, Area, Circle, Rectangle or Volume, then name it and add a description here.';
   $('d-empty').hidden = false;
   $('d-body').hidden = true;
   showPanel(true);

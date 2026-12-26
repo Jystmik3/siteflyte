@@ -114,7 +114,9 @@ export async function handleData(
     return serve(request, env, code, parts.slice(2), manage, "edit");
   }
 
-  if (parts[0] === "s" && parts[1]) return withShareHeaders(await handleShare(request, env, url, parts, after));
+  // The share link is checked on every request (handleShare → findShare) before any answer,
+  // a 304 included, so a revoked or expired link stops on its very next request (F07).
+  if (parts[0] === "s" && parts[1]) return withShareHeaders(await handleShare(request, env, url, parts, after), request);
   return null;
 }
 
@@ -129,16 +131,59 @@ export function shareRights(mode: ShareMode): {
   return { markups: mode, plans: true };
 }
 
-/** Keep bearer-link responses out of search indexes and caches, even for immutable media. */
-export function withShareHeaders(response: Response): Response {
+/**
+ * Whether an If-None-Match header names this ETag (RFC 9110 13.1.2: weak comparison, a list
+ * or "*").
+ */
+export function etagMatches(header: string | null, etag: string | null): boolean {
+  if (!header || !etag) return false;
+  const bare = (tag: string) => tag.trim().replace(/^W\//, "");
+  return header.split(",").some((tag) => tag.trim() === "*" || bare(tag) === bare(etag));
+}
+
+/**
+ * A file answer that a browser may keep (its handler gave it a lifetime) and can revalidate.
+ * Handlers must only put an ETag with a max-age on static file bytes, never on JSON or a page:
+ * that pair is what lets a share answer be kept (private, no-cache) instead of no-store.
+ */
+function heavyFile(response: Response): boolean {
+  if (![200, 206, 304].includes(response.status) || !response.headers.get("etag")) return false;
+  const policy = response.headers.get("cache-control") ?? "";
+  return /max-age=\d*[1-9]/.test(policy) && !/no-store|no-cache/.test(policy);
+}
+
+/**
+ * Share-link answers (F07, Neil's strict version). A share URL is a bearer credential, so no
+ * answer may be reused without asking the Worker, which checks the link first.
+ * - Heavy files (flight ranges, panorama and plan tiles, videos, the logo) that carry an ETag:
+ *   `private, no-cache`. The browser keeps the bytes but must revalidate every time; a
+ *   matching If-None-Match gets a body-less 304, and only while the link is still good.
+ * - Everything else (the share page's redirect, site.json, API JSON, errors): `private, no-store`.
+ * There is no freshness window, so a revoked link can't be served from cache even for a minute.
+ */
+export function withShareHeaders(response: Response, request?: Request): Response {
   const headers = new Headers(response.headers);
   headers.set("x-robots-tag", "noindex, nofollow");
-  headers.set("cache-control", "private, no-store");
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+  if (!heavyFile(response)) {
+    headers.set("cache-control", "private, no-store");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+  headers.set("cache-control", "private, no-cache");
+  if (response.status !== 304 && request && etagMatches(request.headers.get("if-none-match"), headers.get("etag"))) {
+    response.body?.cancel().catch(() => {});
+    return new Response(null, { status: 304, headers: notModifiedHeaders(headers) });
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** A 304 carries the validator and cache metadata but nothing about a body. */
+function notModifiedHeaders(from: Headers): Headers {
+  const headers = new Headers();
+  for (const name of ["etag", "cache-control", "x-robots-tag", "vary"]) {
+    const value = from.get(name);
+    if (value) headers.set(name, value);
+  }
+  return headers;
 }
 
 async function handleShare(
@@ -269,7 +314,7 @@ async function serve(
   for (const pack of flight.packs) {
     const entry = pack.files[path];
     if (entry)
-      return serveRange(request, env, prefix, pack, path, entry, cacheControl);
+      return serveRange(request, env, prefix, pack, path, entry, cacheControl, flight.version);
   }
   return notFound();
 }
@@ -454,14 +499,22 @@ async function serveRange(
   path: string,
   [offset, length]: [number, number],
   cacheControl: string,
+  version: string | null,
 ): Promise<Response> {
-  const range = parseRange(request.headers.get("range"), length);
   const headers = new Headers({
     "content-type": TYPES[path.split(".").pop() ?? ""] ?? "application/octet-stream",
     "accept-ranges": "bytes",
     "cache-control": cacheControl,
-    etag: `"${prefix.replace(/\W/g, "")}-${pack.pack}-${offset}-${length}"`,
+    etag: flightFileEtag(prefix, version, pack.pack, offset, length),
   });
+  // Preconditions come before Range (RFC 9110 13.2.2). The caller has already checked who is
+  // asking, so an unchanged file answers 304 without reading R2.
+  if (cacheControl !== "no-store" && etagMatches(request.headers.get("if-none-match"), headers.get("etag"))) {
+    headers.delete("accept-ranges");
+    headers.delete("content-type");
+    return new Response(null, { status: 304, headers });
+  }
+  const range = parseRange(request.headers.get("range"), length);
   if (range === "invalid") {
     headers.set("content-range", `bytes */${length}`);
     return new Response(null, { status: 416, headers });
@@ -507,6 +560,16 @@ async function serveRange(
     await writable.close();
   })().catch((e) => writable.abort(e));
   return new Response(readable, { status, headers });
+}
+
+/**
+ * A flight file's ETag: the flight's generation (publishedAt) plus where the file sits in its
+ * pack, so it is the same for every range of one file and changes when the flight is replaced,
+ * even if the new pack happens to put a file at the same offset and length. No token in it.
+ */
+export function flightFileEtag(prefix: string, version: string | null, pack: string, offset: number, length: number): string {
+  const clean = (v: string) => v.replace(/\W/g, "");
+  return `"${clean(prefix)}-${clean(version ?? "none")}-${pack}-${offset}-${length}"`;
 }
 
 function notFound(message = "Not found") {

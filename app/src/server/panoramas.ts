@@ -183,6 +183,7 @@ export async function handlePanoramas(
         headers: {
           "content-type": "image/jpeg",
           "content-length": String(length),
+          etag: `"pano-${id}-${offset}-${length}"`,
           // A panorama's files never change (a new upload gets a new id).
           "cache-control": "private, max-age=31536000, immutable",
         },

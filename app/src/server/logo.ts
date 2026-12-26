@@ -91,6 +91,7 @@ export async function handleLogo(
       headers: {
         "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
         "content-length": String(obj.size),
+        etag: obj.httpEtag,
         // The viewer asks for ?v=<upload time>, so a replaced logo is a new URL.
         "cache-control": "private, max-age=86400",
         "x-content-type-options": "nosniff",

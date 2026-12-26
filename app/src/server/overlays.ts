@@ -173,6 +173,7 @@ export async function handleOverlays(
         headers: {
           "content-type": "application/gzip",
           "content-length": String(obj.size),
+          etag: obj.httpEtag,
           // A plan's linework never changes (a new upload gets a new id); its placement is on the row.
           "cache-control": "private, max-age=31536000, immutable",
         },
@@ -192,6 +193,7 @@ export async function handleOverlays(
         headers: {
           "content-type": `image/${p.format}`,
           "content-length": String(length),
+          etag: `"plan-${id}-${offset}-${length}"`,
           // An overlay's tiles never change (a new upload gets a new id).
           "cache-control": "private, max-age=31536000, immutable",
         },

@@ -8,6 +8,7 @@
  *   - the job request (POST /jobs: JobRequest in flights.ts and converter/worker/src/job.ts)
  *   - the claim (POST /converter/claim: what is sent, what 409 means, the reply)
  *   - flight.json and status.json as the converter writes them
+ * 3: the job's `dir` may be a day's later flight, "20261223-02" … "-99" (WET-96).
  * 2: claims made only as a gate (no system: horizontal null), `heights` in flight.json,
  *    `partial` in status.json. 1 (never sent): everything before.
  *
@@ -20,7 +21,7 @@
  * scripts/deploy-copy.mjs (`wrangler deploy --var SITEFLYTE_REVISION:<commit>`).
  */
 
-export const CONVERTER_PROTOCOL = 2;
+export const CONVERTER_PROTOCOL = 3;
 export const PROTOCOL_HEADER = "x-siteflyte-protocol";
 
 export const CONVERTER_OLDER =

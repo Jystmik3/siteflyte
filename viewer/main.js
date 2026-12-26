@@ -32,7 +32,7 @@ import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js'
 import { setupPanoramas, closePanorama } from './panoramas.js';
 import { setupOverlays } from './overlays.js';
 import { showProjectPoints } from './drawinglayer.js';
-import { NO_FLIGHTS, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
+import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
 import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
 
@@ -1054,7 +1054,7 @@ function applyView(v) {
     cs.on('change', () => { if (cs.getState() === 'error') status(`Elevation change unavailable: ${cs.getError()?.message ?? 'the two DSMs are not on the same grid'}`); });
   }
   syncLayers();
-  panos.setFlight(flight.dir); // compare: flight 1's panoramas
+  panos.setFlight(dayOf(flight.dir)); // media are filed by day; compare: flight 1's day
   swipe.show(v.compare, v.compare ? v.split : undefined);
   $('timeline').hidden = v.compare;
   if (!v.compare) renderTimeline($('timeline'), site, flight, selectFlight);

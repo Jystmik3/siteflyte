@@ -5,7 +5,7 @@
 // ?data=/s/<token>/data (share links). Same-origin paths only. With none named there is no site to
 // show; only the viewer's own dev server falls back to /demo (Vite serves ../data there).
 import { hasHandover, handoverPanelHtml } from './handover.js';
-import { flightFileUrl, pickFlight, watchingFetch, markFlightUpdated, onFlightUpdated, flightsChanged, FLIGHT_UPDATED } from './flightfiles.js';
+import { flightFileUrl, pickFlight, nameSameDayFlights, watchingFetch, markFlightUpdated, onFlightUpdated, flightsChanged, FLIGHT_UPDATED } from './flightfiles.js';
 import { sourceUrl } from './settings.js';
 
 const want = new URLSearchParams(location.search).get('data');
@@ -23,6 +23,7 @@ export async function loadSite() {
   if (!res.ok) throw new Error(`site.json: HTTP ${res.status}`);
   const site = await res.json();
   site.flights.sort((a, b) => a.dir.localeCompare(b.dir));
+  nameSameDayFlights(site.flights);
   // Public share links (markups: "none"): hide the measuring tools and markup panels on both
   // pages (style.css), also when the site has no flights yet.
   if (site.markups === 'none') document.body.classList.add('no-measure');
@@ -83,7 +84,8 @@ const dirDate = (f) => {
   const m = /^(\d{4})(\d{2})(\d{2})/.exec(f.dir);
   return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
 };
-const longDate = (f) => dirDate(f)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? f.short ?? f.dir;
+const longDate = (f) =>
+  (dirDate(f)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? f.short ?? f.dir) + (f.nth ? ` (${f.nth})` : '');
 
 // Flight dates: a thin line across the top with a dot per flight, dates alternating above and below.
 export function renderTimeline(el, site, current, onPick) {

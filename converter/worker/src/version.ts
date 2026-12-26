@@ -10,7 +10,7 @@
  * (`wrangler deploy --var SITEFLYTE_REVISION:<commit>`).
  */
 
-export const CONVERTER_PROTOCOL = 2;
+export const CONVERTER_PROTOCOL = 3;
 export const PROTOCOL_HEADER = "x-siteflyte-protocol";
 
 export type VersionEnv = { SITEFLYTE_REVISION?: string };

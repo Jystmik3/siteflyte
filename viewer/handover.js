@@ -76,7 +76,7 @@ export function handoverModel(site, flight) {
   return {
     project: site?.name ?? site?.site ?? '',
     code: site?.site ?? '',
-    captured: [fmtDate(flight?.date), time].filter(Boolean).join(', '),
+    captured: [fmtDate(flight?.isoDate ?? flight?.date), time].filter(Boolean).join(', '),
     delivered: fmtDate(h.delivered),
     files,
     coords: coordinates(site, h),

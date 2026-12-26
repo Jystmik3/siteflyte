@@ -23,6 +23,34 @@ export const pickFlight = (flights, dir) => flights.find((f) => f.dir === dir) ?
 
 export const NO_FLIGHTS = 'No flights yet';
 
+/** The day a flight is filed under: "20261223" for its key "20261223" or "20261223-02". */
+export const dayOf = (dir) => String(dir).slice(0, 8);
+
+/**
+ * A day can hold several flights (RGB and thermal, say): keys "20261223", "20261223-02" …, in
+ * upload order. Those days' flights get "(1)", "(2)" … on their names (`date`, `short`) wherever
+ * the page shows them; `isoDate` keeps the plain date. A day with one flight is unchanged.
+ * `flights` must be sorted by key.
+ */
+export function nameSameDayFlights(flights) {
+  const byDay = new Map();
+  for (const f of flights) {
+    f.isoDate ??= f.date;
+    const d = dayOf(f.dir);
+    if (!byDay.has(d)) byDay.set(d, []);
+    byDay.get(d).push(f);
+  }
+  for (const list of byDay.values()) {
+    if (list.length < 2) continue;
+    list.forEach((f, i) => {
+      f.nth = i + 1;
+      f.date = `${f.isoDate} (${i + 1})`;
+      if (f.short) f.short = `${f.short} (${i + 1})`;
+    });
+  }
+  return flights;
+}
+
 // ---- A flight replaced while the viewer is open.
 // The portal answers 409 when a flight file is asked for under an old version (?v=). Any such reply,
 // or a site.json whose flights changed, marks the page's flights as out of date (once).

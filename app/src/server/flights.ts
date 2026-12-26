@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { outcomeOf, recordAttempt, STALLED } from "./attempts";
 import { startConversion } from "./converter";
 import { fromOwnPage, readJson } from "./http";
+import { dayOfKey, isFlightKey, nextFlightKey } from "@/client/lib/dates";
 import { dbTime } from "./siteClosed";
 import { releaseCrsClaim } from "./siteCrs";
 import {
@@ -23,9 +24,11 @@ export { isUniqueViolation };
  *
  *   GET    /data/<code>/flights/jobs                          → { jobs: JobView[] } (unfinished, failed,
  *                                                               and those finished in the last 7 days)
- *   POST   /data/<code>/flights/jobs                          { dir, label, replace, files } → JobView
+ *   POST   /data/<code>/flights/jobs                          { dir, label, replace, another, files } → JobView
  *                                                               (files that are only a 3D mesh: added to
- *                                                               the date's live flight, see parseNewJob)
+ *                                                               that live flight, see parseNewJob;
+ *                                                               another: one more flight on the day `dir`,
+ *                                                               whose key the server picks: 20261223-02 …)
  *   GET    /data/<code>/flights/jobs/<id>                     → JobView (reads the converter's status.json)
  *   PUT    /data/<code>/flights/jobs/<id>/files/<i>/parts/<n> one 50 MiB part (the last one the rest)
  *   POST   /data/<code>/flights/jobs/<id>/files/<i>/complete  finishes that file's upload → JobView
@@ -34,7 +37,7 @@ export { isUniqueViolation };
  *   POST   /data/<code>/flights/jobs/<id>/start               all files in: starts the converter → JobView
  *   POST   /data/<code>/flights/jobs/<id>/retry               a failed job again (attempt + 1) → JobView
  *   DELETE /data/<code>/flights/jobs/<id>                     cancels: aborts uploads, deletes raw files and the row
- *   DELETE /data/<code>/flights/<yyyymmdd>                    deletes a published flight: it goes to the
+ *   DELETE /data/<code>/flights/<key>                         deletes a published flight: it goes to the
  *                                                               trash for 30 days (src/server/trash.ts)
  *
  * Raw files go to R2 as multipart uploads under `sites/<code>/jobs/<id>/in/<role>/<name>`, in
@@ -122,6 +125,8 @@ export type NewJob = {
   dir: string;
   label: string;
   replace: boolean;
+  /** One more flight on the day `dir` (a plain day): createJob picks its key. */
+  another: boolean;
   /** Only a 3D mesh: it is added to the date's live flight, whose other layers stay. */
   meshOnly: boolean;
   files: { role: Role; name: string; size: number; fingerprint?: string }[];
@@ -195,7 +200,6 @@ const ROLE_NAME: Record<Role, string> = {
 };
 // Plain file names only: they become part of an R2 key and of the converter's local paths.
 const NAME = /^[A-Za-z0-9 _.+()-]{1,200}$/;
-const DIR = /^\d{8}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const JOB_ID = /^[a-z0-9]{26}$/;
 
@@ -212,9 +216,10 @@ const statusKey = (code: string, jobId: string) =>
 
 // ---------- pure (tested)
 
-/** A real calendar date, yyyymmdd. */
+/** A flight key on a real calendar date: yyyymmdd, or yyyymmdd-02 … -99 for more flights that day. */
 function isFlightDate(dir: string) {
-  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(dir);
+  if (!isFlightKey(dir)) return false;
+  const m = /^(\d{4})(\d{2})(\d{2})/.exec(dir);
   if (!m) return false;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   if (y < 2000 || y > 2100) return false;
@@ -246,6 +251,7 @@ export function parseNewJob(body: unknown): NewJob | string {
   )
     return "The label is at most 80 characters, on one line.";
   if (b.replace !== undefined && typeof b.replace !== "boolean") return bad;
+  if (b.another !== undefined && typeof b.another !== "boolean") return bad;
   if (!Array.isArray(b.files) || b.files.length === 0) return bad;
   if (b.files.length > MAX_FILES)
     return `A flight has at most ${MAX_FILES} files.`;
@@ -292,10 +298,13 @@ export function parseNewJob(body: unknown): NewJob | string {
   const total = files.reduce((s, f) => s + f.size, 0);
   if (total > MAX_FLIGHT_BYTES)
     return `This flight is ${formatGB(total)} GB; the limit is 7 GB.`;
+  const another = b.another === true;
+  if (another && (b.replace === true || meshOnly || b.dir !== dayOfKey(b.dir))) return bad;
   return {
     dir: b.dir,
     label: label.trim(),
     replace: b.replace === true,
+    another,
     meshOnly,
     files,
   };
@@ -583,8 +592,8 @@ export async function handleFlights(
   const db = drizzle(env.DB, { schema });
   const site = access.code.toUpperCase();
 
-  // DELETE /flights/<yyyymmdd>
-  if (rest.length === 1 && DIR.test(rest[0])) {
+  // DELETE /flights/<key>
+  if (rest.length === 1 && isFlightKey(rest[0])) {
     if (method !== "DELETE") return text("Method not allowed", 405);
     return deleteFlight(env, db, site, rest[0], access.by);
   }
@@ -851,16 +860,18 @@ export async function jobsSummary(
   };
 }
 
+/** "Dec 23, 2026" for 20261223; "Dec 23, 2026 (flight 2)" for 20261223-02. */
 function formatDir(dir: string) {
   const d = new Date(
     Date.UTC(+dir.slice(0, 4), +dir.slice(4, 6) - 1, +dir.slice(6, 8)),
   );
-  return d.toLocaleDateString("en-US", {
+  const day = d.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
   });
+  return dir.length > 8 ? `${day} (flight ${Number(dir.slice(9))})` : day;
 }
 
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
@@ -869,6 +880,34 @@ function newJobId() {
   return [...crypto.getRandomValues(new Uint8Array(26))]
     .map((b) => ID_ALPHABET[b & 31])
     .join("");
+}
+
+/**
+ * The key for one more flight on `day`: every key already used that day counts, live (its
+ * folder), in a job of any state, or in the trash, so a new flight never lands in a folder that
+ * something else may still write to or restore into.
+ */
+async function nextKey(env: Env, db: Db, site: string, day: string): Promise<string | null> {
+  const code = site.toLowerCase();
+  const taken: string[] = [];
+  const prefix = `sites/${code}/${day}`;
+  let cursor: string | undefined;
+  do {
+    const page = await env.files.list({ prefix, delimiter: "/", cursor });
+    for (const p of page.delimitedPrefixes) taken.push(p.slice(`sites/${code}/`.length, -1));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const like = `${day}%`;
+  const jobs = await db
+    .select({ dir: schema.flightJobs.dir })
+    .from(schema.flightJobs)
+    .where(and(eq(schema.flightJobs.siteCode, site), sql`${schema.flightJobs.dir} LIKE ${like}`));
+  const trashed = await db
+    .select({ dir: schema.deletedFlights.dir })
+    .from(schema.deletedFlights)
+    .where(and(eq(schema.deletedFlights.siteCode, site), sql`${schema.deletedFlights.dir} LIKE ${like}`));
+  taken.push(...jobs.map((j) => j.dir), ...trashed.map((t) => t.dir));
+  return nextFlightKey(day, taken);
 }
 
 async function createJob(
@@ -883,12 +922,22 @@ async function createJob(
   const input = parseNewJob(body);
   if (typeof input === "string") return text(input, 400);
   const code = site.toLowerCase();
+  if (input.another) {
+    const key = await nextKey(env, db, site, input.dir);
+    if (!key)
+      return text(`${formatDir(input.dir)} has no room for another flight.`, 409);
+    input.dir = key;
+  }
   if (await trashedFlight(db, site, input.dir))
     return text(TRASHED_MESSAGE(formatDir(input.dir)), 409);
   const live =
     input.replace && !input.meshOnly
       ? null
       : await env.files.head(`sites/${code}/${input.dir}/flight.json`);
+  // A later flight's key (-02 …) is only ever picked by the server: one named by the browser
+  // must already be there, so -NN always stays in upload order.
+  if (input.dir !== dayOfKey(input.dir) && !input.another && !(live ?? (await env.files.head(`sites/${code}/${input.dir}/flight.json`))))
+    return text(`That flight of ${formatDir(input.dir)} isn't there any more. Reload the page.`, 409);
   if (input.meshOnly && !live)
     return text(
       `There's no flight on ${formatDir(input.dir)} to add the 3D mesh to. Upload the whole flight first.`,
@@ -896,7 +945,7 @@ async function createJob(
     );
   if (!input.meshOnly && !input.replace && live)
     return text(
-      `There's already a flight on ${formatDir(input.dir)}. Confirm to replace it.`,
+      `There's already a flight on ${formatDir(input.dir)}. Replace it, or add this one as another flight on that date.`,
       409,
     );
   const jobs = await db
@@ -930,11 +979,14 @@ async function createJob(
       })
       .returning();
   } catch (e) {
-    // Two creates for one date at once both pass the check above; the unique index
-    // flight_jobs_one_active_per_date lets only one in.
+    // Two creates for one key at once both pass the check above; the unique index
+    // flight_jobs_one_active_per_date lets only one in. (Two "another" uploads at once can pick
+    // the same key: the second is refused here and can simply be sent again.)
     if (isUniqueViolation(e))
       return text(
-        `A flight for ${formatDir(input.dir)} is already uploading or converting. Finish or cancel it first.`,
+        input.another
+          ? `Another upload just started on ${formatDir(dayOfKey(input.dir))}. Try again.`
+          : `A flight for ${formatDir(input.dir)} is already uploading or converting. Finish or cancel it first.`,
         409,
       );
     throw e;

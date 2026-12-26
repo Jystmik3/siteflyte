@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONVERTER_PROTOCOL } from "./version";
 import { outcomeOf, recordAttempt, STALLED } from "./attempts";
 import { runSweep } from "./sweep";
 import { testDb } from "./testDb";
@@ -144,7 +145,7 @@ describe("conversion time, attempt by attempt", () => {
     expect(await attempts()).toEqual([{ job_id: id, attempt: 1, outcome: "failed", minutes: 3 }]);
 
     // Retry: the row forgets the first attempt's time; the record does not.
-    vi.stubGlobal("fetch", async () => Response.json({ started: "started", protocol: 2 }, { status: 202 }));
+    vi.stubGlobal("fetch", async () => Response.json({ started: "started", protocol: CONVERTER_PROTOCOL }, { status: 202 }));
     expect((await h.call("POST", `jobs/${id}/retry`)).status).toBe(200);
     expect(await h.row(id)).toMatchObject({ state: "converting", attempt: 2, minutes: null });
     expect(await attempts()).toHaveLength(1);

@@ -1,4 +1,5 @@
 import type { sites } from "@/db/schema";
+import { isFlightKey } from "@/client/lib/dates";
 import { CLOSED_MESSAGE, closedAtOf } from "./siteClosed";
 
 // What `site.json` tells the viewer about the site's coordinate system.
@@ -54,7 +55,7 @@ export async function hasLiveFlight(files: R2Bucket, code: string): Promise<bool
   do {
     const page = await files.list({ prefix, delimiter: "/", cursor });
     for (const folder of page.delimitedPrefixes)
-      if (/^\d{8}\/$/.test(folder.slice(prefix.length)) && (await files.head(`${folder}flight.json`))) return true;
+      if (isFlightKey(folder.slice(prefix.length, -1)) && (await files.head(`${folder}flight.json`))) return true;
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return false;

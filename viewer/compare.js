@@ -67,7 +67,7 @@ export function setupComparePanel(el, site, view, onChange) {
         <button id="cmp-exit">Exit compare</button>
       </div>
     </div>`;
-  const opts = site.flights.map((f) => `<option value="${f.dir}">${label(f)} (${f.date})</option>`).join('');
+  const opts = site.flights.map((f) => `<option value="${f.dir}">${label(f)} (${f.isoDate ?? f.date})</option>`).join('');
   el.querySelector('#cmp-a').innerHTML = opts;
   el.querySelector('#cmp-b').innerHTML = opts;
   const find = (d) => site.flights.find((f) => f.dir === d);

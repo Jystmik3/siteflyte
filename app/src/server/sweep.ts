@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, isNull, lt, lte } from "drizzle-orm";
+import { isFlightKey } from "@/client/lib/dates";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { deleteRow, itemFolder, removeFiles, retryRemovals } from "./fileRemoval";
@@ -280,7 +281,7 @@ async function removeOrphanPacks(env: Env, now: Date) {
     do {
       const page = await env.files.list({ prefix, delimiter: "/", cursor });
       for (const f of page.delimitedPrefixes)
-        if (/^\d{8}\/$/.test(f.slice(prefix.length))) folders.push(f);
+        if (isFlightKey(f.slice(prefix.length, -1))) folders.push(f);
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     folders.sort();

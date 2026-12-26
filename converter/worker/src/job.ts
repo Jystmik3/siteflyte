@@ -46,7 +46,7 @@ export function parseJob(v: unknown): JobRequest | null {
   if (!isStr(o.jobId) || !/^[a-z0-9]{26}$/.test(o.jobId)) return null;
   if (!Number.isInteger(o.attempt) || (o.attempt as number) < 1) return null;
   if (!isStr(o.site) || !/^[a-z0-9]{4}$/.test(o.site)) return null;
-  if (!isStr(o.dir) || !/^\d{8}$/.test(o.dir)) return null;
+  if (!isStr(o.dir) || !/^\d{8}(?:-(?:0[2-9]|[1-9]\d))?$/.test(o.dir)) return null;
   if (!isStr(o.label)) return null;
   const inputs = o.inputs as Record<string, unknown> | null;
   if (!inputs || typeof inputs !== "object") return null;

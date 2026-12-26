@@ -19,18 +19,18 @@ export function readableKey(site: string, key: string): string | null {
   return READABLE.test(key.slice(folder.length)) ? key : null;
 }
 
-const READABLE = /^\d{8}\/(flight\.json|[a-z0-9]{1,8}\.(json|\d{3}))$/;
+const READABLE = /^\d{8}(?:-(?:0[2-9]|[1-9]\d))?\/(flight\.json|[a-z0-9]{1,8}\.(json|\d{3}))$/;
 
-/** The flight folders (YYYYMMDD) among an R2 listing's delimited prefixes under `sites/<site>/`. */
+/** The flight folders (YYYYMMDD, or YYYYMMDD-02 … -99 for a day's later flights) among an R2 listing's delimited prefixes under `sites/<site>/`. */
 export function flightDirs(site: string, delimitedPrefixes: string[]): string[] {
   const folder = `sites/${site}/`;
   return delimitedPrefixes
     .filter((p) => p.startsWith(folder) && p.endsWith("/"))
     .map((p) => p.slice(folder.length, -1))
-    .filter((d) => /^\d{8}$/.test(d));
+    .filter((d) => /^\d{8}(?:-(?:0[2-9]|[1-9]\d))?$/.test(d));
 }
 
-const PREFIX = /^sites\/[a-z0-9]+\/(jobs\/[a-z0-9]{26}|\d{8})\/$/;
+const PREFIX = /^sites\/[a-z0-9]+\/(jobs\/[a-z0-9]{26}|\d{8}(?:-(?:0[2-9]|[1-9]\d))?)\/$/;
 
 /**
  * The R2 key the container may use, or null. The container reaches the bucket only through

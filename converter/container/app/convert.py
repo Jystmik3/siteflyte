@@ -196,9 +196,14 @@ def flight_heights(vertical, horizontal_unit):
             "displayFt": display_factor((vertical or {}).get("unit"), horizontal_unit)}
 
 
+# A flight's folder: the day, or the day and -02 … -99 for its later flights (upload order). Two
+# digits keep text order the same as upload order, so `d < dir` below is "flown or uploaded earlier".
+FLIGHT_KEY = re.compile(r"\d{8}(?:-(?:0[2-9]|[1-9]\d))?")
+
+
 def earlier_flights(dirs, dir):
     """The flight folders before `dir`, the most recent first."""
-    return sorted((d for d in dirs if isinstance(d, str) and re.fullmatch(r"\d{8}", d) and d < dir), reverse=True)
+    return sorted((d for d in dirs if isinstance(d, str) and FLIGHT_KEY.fullmatch(d) and d < dir), reverse=True)
 
 
 def fetch_head(gw, prefix, index, span, target, head=PREVIOUS_HEAD):
@@ -488,7 +493,7 @@ def validate(job):
         raise ValueError("bad attempt")
     if not re.fullmatch(r"[a-z0-9]{4}", str(job.get("site", ""))):
         raise ValueError("bad site")
-    if not re.fullmatch(r"\d{8}", str(job.get("dir", ""))):
+    if not FLIGHT_KEY.fullmatch(str(job.get("dir", ""))):
         raise ValueError("bad dir")
     if not isinstance(job.get("label", ""), str):
         raise ValueError("bad label")

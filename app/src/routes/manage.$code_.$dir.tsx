@@ -9,7 +9,7 @@ import { AppShell } from "@/client/components/AppShell";
 import { FlightsSection } from "@/client/components/FlightsSection";
 import { PageHeader } from "@/client/components/PageHeader";
 import { PanoramasSection } from "@/client/components/PanoramasSection";
-import { isDay, localDate, longDate } from "@/client/lib/dates";
+import { dayOfKey, isDay, isFlightKey, localDate, longDate } from "@/client/lib/dates";
 import { getSite } from "@/serverFunctions/sites";
 
 /*
@@ -45,8 +45,9 @@ function DatePage() {
   }
   const { site } = data;
   const code = site.code.toLowerCase();
-  const flight = data.flights.find((f) => f.dir === dir);
-  const deleted = data.trash.find((t) => t.dir === dir);
+  const onDay = (k: string) => isFlightKey(k) && dayOfKey(k) === dir;
+  const flight = data.flights.find((f) => onDay(f.dir));
+  const deleted = data.trash.filter((t) => onDay(t.dir));
   return (
     <AppShell
       nav={
@@ -67,8 +68,8 @@ function DatePage() {
         title={`${longDate(dir)} · ${site.name}`}
         description={
           site.closedAt
-            ? "This date's flight, photos, 360° panoramas and videos."
-            : "This date's flight, photos, 360° panoramas and videos. Everything uploaded here is filed under this date."
+            ? "This date's flights, photos, 360° panoramas and videos."
+            : "This date's flights, photos, 360° panoramas and videos. Everything uploaded here is filed under this date."
         }
         actions={
           <>
@@ -76,7 +77,7 @@ function DatePage() {
             {flight && (
               <Button
                 label="Open map"
-                href={`/sites/${code}#${dir}`}
+                href={`/sites/${code}#${flight.dir}`}
                 size="sm"
                 variant="primary"
                 icon={<Icon icon={MapIcon} />}
@@ -93,14 +94,14 @@ function DatePage() {
             description="It is read-only: nothing on this date can be added, changed or deleted until an owner reopens it on the site's Manage page."
           />
         )}
-        {deleted && !site.closedAt && (
+        {deleted.length > 0 && !site.closedAt && (
           <Banner
             status="warning"
-            title="This date's flight was deleted"
-            description={`It can be restored for ${deleted.daysLeft} more ${deleted.daysLeft === 1 ? "day" : "days"} under "Recently deleted" on the site's Manage page. A new flight can't be uploaded for this date until an owner restores it or deletes it permanently.`}
+            title={deleted.length === 1 ? "A flight of this date was deleted" : `${deleted.length} flights of this date were deleted`}
+            description={`An owner can restore ${deleted.length === 1 ? "it" : "them"} for ${Math.min(...deleted.map((d) => d.daysLeft))} more ${Math.min(...deleted.map((d) => d.daysLeft)) === 1 ? "day" : "days"} under "Recently deleted" on the site's Manage page. A new upload here is added as another flight.`}
           />
         )}
-        {!flight && !deleted && !site.closedAt && (
+        {!flight && deleted.length === 0 && !site.closedAt && (
           <Banner
             status="info"
             title="This date has no flight yet"

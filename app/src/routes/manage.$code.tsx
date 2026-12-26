@@ -31,7 +31,7 @@ import { DatesSection } from "@/client/components/DatesSection";
 import { OverlaysSection } from "@/client/components/OverlaysSection";
 import { ProjectCoordsSection } from "@/client/components/ProjectCoordsSection";
 import { PageHeader } from "@/client/components/PageHeader";
-import { localDate, longDate } from "@/client/lib/dates";
+import { keyDate, localDate } from "@/client/lib/dates";
 import {
   closeSite,
   createShare,
@@ -270,7 +270,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                   startContent={<Icon icon={Trash2} color="secondary" />}
                   label={
                     <Text weight="medium" maxLines={1}>
-                      {longDate(t.dir)}
+                      {keyDate(t.dir)}
                       {t.label ? ` · ${t.label}` : ""}
                     </Text>
                   }
@@ -294,7 +294,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                           clickAction={() =>
                             void (async () => {
                             const yes = await ask({
-                              title: `Delete the ${longDate(t.dir)} flight permanently?`,
+                              title: `Delete the ${keyDate(t.dir)} flight permanently?`,
                               description: "Its files are removed now. This can't be undone.",
                               confirmLabel: "Delete permanently",
                               destructive: true,

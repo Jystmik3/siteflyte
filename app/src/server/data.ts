@@ -1,4 +1,5 @@
 import { markupBy, siteAccess } from "./access";
+import { isFlightKey } from "@/client/lib/dates";
 import type { AppUser } from "./session";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -58,7 +59,6 @@ type Env = {
 };
 
 const CODE = /^[a-z0-9]{4}$/;
-const DIR = /^\d{8}$/;
 const FILE = /^[A-Za-z0-9_\-./]+$/;
 
 export async function handleData(
@@ -254,7 +254,7 @@ async function serve(
     return siteJson(env, code, manage, markups);
   const [dir, ...file] = rest;
   const path = file.join("/");
-  if (!dir || !DIR.test(dir) || !path || !FILE.test(path) || path.includes(".."))
+  if (!dir || !isFlightKey(dir) || !path || !FILE.test(path) || path.includes(".."))
     return notFound();
   const prefix = `sites/${code}/${dir}`;
   // The viewer asks for ?v=<flight version>. Another version than the cached pack list's
@@ -280,7 +280,7 @@ export async function listFlights(env: Pick<Env, "files">, code: string) {
   let cursor: string | undefined;
   do {
     const page = await env.files.list({ prefix, delimiter: "/", cursor });
-    const folders = page.delimitedPrefixes.filter((p) => p.startsWith(prefix) && /^\d{8}\/$/.test(p.slice(prefix.length)));
+    const folders = page.delimitedPrefixes.filter((p) => p.startsWith(prefix) && p.endsWith("/") && isFlightKey(p.slice(prefix.length, -1)));
     for (let i = 0; i < folders.length; i += 4) {
       const batch = await Promise.all(folders.slice(i, i + 4).map(async (folder) => {
         const obj = await env.files.get(`${folder}flight.json`);

@@ -28,7 +28,7 @@ import {
   type JobView,
   type Role,
 } from "@/client/lib/flightFiles";
-import { isoOf, longDate } from "@/client/lib/dates";
+import { dayOfKey, flightName, isFlightKey, isoOf, longDate, ownLabel } from "@/client/lib/dates";
 import {
   createPoller,
   flightsSignature,
@@ -49,7 +49,7 @@ import {
  * stop, then asks the converter to build the web version (src/server/flights.ts). Admin only.
  * A resumed upload only continues with the very same files: each file's fingerprint is read
  * again and compared (a changed file is started over), and every part goes up with its hash.
- * With `only` (a day, "YYYYMMDD") the section is that day's alone: its flight, its uploads,
+ * With `only` (a day, "YYYYMMDD") the section is that day's alone: its flights, its uploads,
  * and every upload is filed under it.
  */
 
@@ -120,9 +120,12 @@ const isMeshOnly = (job: Pick<JobView, "files">) =>
 const jobNoun = (job: Pick<JobView, "files"> | undefined) =>
   job && isMeshOnly(job) ? "3D mesh" : "flight";
 
-/** "Nov 17" from a yyyymmdd folder name. */
+/** "Nov 17" from a flight key; "Nov 17 (flight 2)" for one of the day's later flights. */
 const shortDate = (dir: string) =>
-  `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}`;
+  `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}` +
+  (dir.length > 8 ? ` (flight ${Number(dir.slice(9))})` : "");
+/** The flight key is on `day`. */
+const onDay = (key: string, day: string) => isFlightKey(key) && dayOfKey(key) === day;
 
 async function api<T>(
   url: string,
@@ -191,7 +194,8 @@ export function FlightsSection({
   closed?: boolean;
 }) {
   const router = useRouter();
-  const flights = only ? allFlights.filter((f) => f.dir === only) : allFlights;
+  const flights = only ? allFlights.filter((f) => onDay(f.dir, only)) : allFlights;
+  const allKeys = allFlights.map((f) => f.dir);
   const base = `/data/${code.toLowerCase()}/flights`;
   const [jobs, setJobs] = useState<PolledJob[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -199,6 +203,9 @@ export function FlightsSection({
   const [date, setDate] = useState("");
   const [label, setLabel] = useState("");
   const [confirmReplace, setConfirmReplace] = useState(false);
+  // Where the picked files go when the date already has flights: "new" adds one more flight;
+  // a flight key replaces that flight (or, for a mesh by itself, adds the mesh to it).
+  const [target, setTarget] = useState("new");
   const [deleting, setDeleting] = useState<Flight | null>(null);
   const [active, setActive] = useState<{ id: string; dir: string } | null>(
     null,
@@ -247,7 +254,7 @@ export function FlightsSection({
       const s = seen.current;
       const list = mergeJobs(
         s.jobs,
-        only ? all.filter((j) => j.dir === only) : all,
+        only ? all.filter((j) => onDay(j.dir, only)) : all,
       );
       const sig = jobsSignature(list);
       const flights = flightsSignature(list);
@@ -510,6 +517,7 @@ export function FlightsSection({
       setPicked(p);
       setDate(only ? isoOf(only) : (p.found.date ?? ""));
       setLabel("");
+      setTarget("new");
       return;
     }
     const job = jobs?.find((j) => j.id === target);
@@ -534,10 +542,18 @@ export function FlightsSection({
 
   const dir = date.replace(/-/g, "");
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(date);
-  const existing = dateOk ? flights.find((f) => f.dir === dir) : undefined;
   const meshOnly = !!picked?.found.meshOnly;
+  // The date's flights, in upload order. New files are added as one more flight unless the
+  // pilot picks one of them to replace; a mesh by itself goes onto one of them (the latest
+  // unless another is picked).
+  const sameDay = dateOk ? allFlights.filter((f) => onDay(f.dir, dir)).sort((a, b) => a.dir.localeCompare(b.dir)) : [];
+  const chosen = sameDay.find((f) => f.dir === target);
+  const existing = meshOnly ? (chosen ?? sameDay.at(-1)) : chosen;
   // A mesh alone has to land on a flight that is already there.
   const noFlightForMesh = meshOnly && dateOk && !existing;
+  const nameOf = (key: string) => flightName(key, allKeys);
+  // An upload or conversion is named as the flight it will be: counted with the date's live flights.
+  const jobName = (key: string) => flightName(key, allKeys.includes(key) ? allKeys : [...allKeys, key]);
 
   async function startNew() {
     if (!picked || picked.found.error || !dateOk) return;
@@ -549,9 +565,12 @@ export function FlightsSection({
         new Map(inputs.map((f) => [f.index, picked.files[f.source]])),
       );
       const job = await api<JobView>(`${base}/jobs`, "POST", {
-        dir,
+        // A new flight names the day and the server picks its key (the day itself when the day
+        // has none, else -02, -03 …); a replacement or a mesh names its flight.
+        dir: existing ? existing.dir : dir,
         label: label.trim(),
         replace: !!existing && !meshOnly,
+        another: !existing && !meshOnly,
         files: inputs.map(({ role, name, size, index }) => ({
           role,
           name,
@@ -622,8 +641,8 @@ export function FlightsSection({
         their names and converted
         for the web; clients see the flight when it is done.{" "}
         {only
-          ? `Everything uploaded here is filed under ${longDate(only)}. Uploading again replaces this date's flight.`
-          : "Uploading a date that already has a flight replaces it."}{" "}
+          ? `Everything uploaded here is filed under ${longDate(only)}. A date can hold several flights (for example RGB and thermal); uploading again adds one unless you pick a flight to replace.`
+          : "A date can hold several flights; uploading again adds one unless you pick a flight to replace."}{" "}
         To add or replace only the 3D mesh of a flight, pick the mesh folder by
         itself.
       </Text>
@@ -639,8 +658,8 @@ export function FlightsSection({
         {flights.map((f) => (
           <li key={f.dir} className="flex items-center gap-3 px-3 py-2">
             <div className="min-w-0 flex-1">
-              <span className="font-medium">{f.date}</span>
-              {f.label && <span> · {f.label}</span>}
+              <span className="font-medium">{nameOf(f.dir)}</span>
+              {ownLabel(f.label) && <span> · {ownLabel(f.label)}</span>}
               <span className="text-muted-foreground">
                 {" "}
                 · {f.layers.join(", ")}
@@ -658,7 +677,7 @@ export function FlightsSection({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={`Delete the ${shortDate(f.dir)} flight`}
+                aria-label={`Delete the ${nameOf(f.dir)} flight`}
                 onClick={() => setDeleting(f)}
               >
                 <Trash2 />
@@ -672,7 +691,7 @@ export function FlightsSection({
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="font-medium">
             {active || activeJob
-              ? `${shortDate((active?.dir ?? activeJob?.dir)!)} ${jobNoun(activeJob)}`
+              ? `${jobName((active?.dir ?? activeJob?.dir)!)} ${jobNoun(activeJob)}`
               : "Upload"}
             {failed ? " · Stopped" : " · Uploading"}
           </p>
@@ -732,7 +751,7 @@ export function FlightsSection({
           className="space-y-2 rounded-lg border border-border p-3"
         >
           <p className="font-medium">
-            {shortDate(j.dir)} {jobNoun(j)} · Upload not finished
+            {jobName(j.dir)} {jobNoun(j)} · Upload not finished
           </p>
           <p className="text-xs text-muted-foreground">
             {j.files.filter((f) => f.done).length} of {j.files.length} files
@@ -784,6 +803,7 @@ export function FlightsSection({
           key={j.id}
           job={j}
           flight={allFlights.find((f) => f.dir === j.dir)}
+          name={jobName(j.dir)}
           error={jobErrors[j.id]}
           working={working === j.id}
           closed={closed}
@@ -942,16 +962,48 @@ export function FlightsSection({
               )}
             </div>
           )}
-          {existing && !meshOnly && (
-            <p className="text-xs text-muted-foreground">
-              {existing.date} already has a flight. Uploading replaces it.
-            </p>
+          {sameDay.length > 0 && !picked.found.error && (
+            <fieldset className="space-y-1">
+              <legend className="text-xs font-medium">
+                {meshOnly
+                  ? "Add the 3D mesh to"
+                  : `${longDate(dir)} already has ${sameDay.length === 1 ? "a flight" : `${sameDay.length} flights`}`}
+              </legend>
+              {!meshOnly && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="flight-target"
+                    checked={!existing}
+                    onChange={() => setTarget("new")}
+                  />
+                  Add it as another flight on this date
+                </label>
+              )}
+              {sameDay.map((f) => (
+                <label key={f.dir} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="flight-target"
+                    checked={existing?.dir === f.dir}
+                    onChange={() => setTarget(f.dir)}
+                  />
+                  {meshOnly ? "" : "Replace "}
+                  {nameOf(f.dir)}
+                  {ownLabel(f.label) ? ` · ${ownLabel(f.label)}` : ""}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {f.layers.join(", ")}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
           )}
           {existing && meshOnly && !picked.found.error && (
             <p className="text-xs text-muted-foreground">
               {existing.layers.includes("mesh")
-                ? `The ${existing.date} flight already has a 3D mesh. This upload replaces it.`
-                : `The 3D mesh is added to the ${existing.date} flight.`}
+                ? `The ${nameOf(existing.dir)} flight already has a 3D mesh. This upload replaces it.`
+                : `The 3D mesh is added to the ${nameOf(existing.dir)} flight.`}
             </p>
           )}
           {noFlightForMesh && !picked.found.error && (
@@ -981,10 +1033,12 @@ export function FlightsSection({
       <Dialog open={confirmReplace} onOpenChange={setConfirmReplace}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Replace the {shortDate(dir)} flight?</DialogTitle>
+            <DialogTitle>
+              Replace the {existing ? nameOf(existing.dir) : shortDate(dir)} flight?
+            </DialogTitle>
             <DialogDescription>
-              The flight on that date is replaced by this upload. This
-              can&apos;t be undone.
+              That flight is replaced by this upload; the date&apos;s other
+              flights stay. This can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1003,7 +1057,7 @@ export function FlightsSection({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Delete the {deleting ? shortDate(deleting.dir) : ""} flight?
+              Delete the {deleting ? nameOf(deleting.dir) : ""} flight?
             </DialogTitle>
             <DialogDescription>
               Clients will no longer see it. An owner can restore it for 30
@@ -1055,6 +1109,7 @@ function ChangedFiles({
 function JobCard({
   job,
   flight,
+  name,
   error,
   working,
   onRetry,
@@ -1063,6 +1118,8 @@ function JobCard({
 }: {
   job: PolledJob;
   flight?: Flight;
+  /** How the flight is named on the page: "Dec 23, 2026 (2)". */
+  name: string;
   error?: string;
   working: boolean;
   onRetry: () => void;
@@ -1091,7 +1148,7 @@ function JobCard({
       <p className="flex items-center gap-2 font-medium">
         {job.state === "converting" && <Spinner />}
         <span>
-          {shortDate(job.dir)} {jobNoun(job)}
+          {name} {jobNoun(job)}
           {job.label ? ` · ${job.label}` : ""} ·{" "}
           <span className={job.state === "failed" ? "text-destructive" : ""}>
             {state}

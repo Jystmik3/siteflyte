@@ -254,8 +254,11 @@ function Guide() {
             <li>
               Check what it found and the <UI>Label (optional)</UI>, such as
               "Biweekly flight". If the file names carry a different date than
-              the page you are on, it warns you. If the date already has a
-              flight, it says so: uploading replaces that flight.
+              the page you are on, it warns you. A date can hold several
+              flights, such as an RGB and a thermal flight of the same day: if
+              the date already has one, you choose to add this upload as
+              another flight (the default) or to replace one of them. The map
+              names them "Dec 23, 2026 (1)", "(2)" and so on.
             </li>
             <li>
               To add or replace only the 3D mesh of a flight that is already
@@ -341,8 +344,8 @@ function Guide() {
               <UI>Fly higher where you can.</UI> Pixel size grows with height,
               so the whole export shrinks. If one part needs more detail, such
               as a roof, fly the site higher (say 150 ft) and fly that part
-              lower (say 100 ft, covering a little past its edges). For now,
-              add that part as its own site: one date holds one flight.
+              lower (say 100 ft, covering a little past its edges), as another
+              flight on the same date.
             </li>
             <li>
               <UI>Split the site.</UI> As a last step, add each area as its own

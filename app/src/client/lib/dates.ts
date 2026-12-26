@@ -14,6 +14,50 @@ export function isDay(s: unknown): s is string {
   return y >= 2000 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 }
 
+/*
+ * A flight's key (its folder name). The first flight of a day is the day itself, "20261223";
+ * more flights that day are "20261223-02", "-03" … "-99", numbered in upload order. Two digits
+ * keep plain text order the same as upload order, so every sort by key stays right.
+ */
+const KEY = /^(\d{8})(?:-(0[2-9]|[1-9]\d))?$/;
+
+/** True for a flight key: a real day, optionally followed by "-02" to "-99". */
+export function isFlightKey(s: unknown): s is string {
+  const m = typeof s === "string" ? KEY.exec(s) : null;
+  return !!m && isDay(m[1]);
+}
+
+/** The day a flight key is filed under: "20261223" from "20261223-02". */
+export const dayOfKey = (key: string) => key.slice(0, 8);
+
+/**
+ * The key for one more flight on `day`, given the keys already taken there (live, uploading,
+ * failed or in the trash): the day itself when none is, otherwise one past the highest number.
+ * null when all 99 are taken.
+ */
+export function nextFlightKey(day: string, taken: string[]): string | null {
+  let top = 0;
+  for (const k of taken) {
+    const m = KEY.exec(k);
+    if (!m || m[1] !== day) continue;
+    top = Math.max(top, m[2] ? Number(m[2]) : 1);
+  }
+  if (top === 0) return day;
+  if (top >= 99) return null;
+  return `${day}-${String(top + 1).padStart(2, "0")}`;
+}
+
+/**
+ * How a flight is named where a day can hold several: "Dec 23, 2026" when it is the day's only
+ * flight, "Dec 23, 2026 (2)" for the second of them (counting the day's flights in key order).
+ */
+export function flightName(key: string, keys: string[]): string {
+  const day = dayOfKey(key);
+  const same = keys.filter((k) => isFlightKey(k) && dayOfKey(k) === day).sort();
+  const n = same.indexOf(key) + 1;
+  return same.length > 1 && n > 0 ? `${longDate(day)} (${n})` : longDate(day);
+}
+
 /** "2026-12-01" from "20261201". */
 export const isoOf = (dir: string) => `${dir.slice(0, 4)}-${dir.slice(4, 6)}-${dir.slice(6, 8)}`;
 
@@ -27,12 +71,19 @@ export function dayOf(iso: string): string | null {
 export const longDate = (dir: string) =>
   `${MONTHS[Number(dir.slice(4, 6)) - 1] ?? dir.slice(4, 6)} ${Number(dir.slice(6, 8))}, ${dir.slice(0, 4)}`;
 
+/** A flight key in words where its day's other flights aren't at hand: "Dec 23, 2026 (flight 2)". */
+export const keyDate = (key: string) => (key.length > 8 ? `${longDate(key)} (flight ${Number(key.slice(9))})` : longDate(key));
+
+/** A flight's label, or "" for the one the converter writes when none was given ("Dec 23, 2026 flight"). */
+export const ownLabel = (label: string) => (/^[A-Z][a-z]{2} \d{1,2}, \d{4} flight$/.test(label) ? "" : label);
+
 export type DayFlight = { dir: string; label: string; layers: string[] };
 export type DayMedia = { flightDir: string; kind: "pano" | "photo" | "video" };
 export type DayJob = { dir: string; state: string };
 export type Day = {
   dir: string;
-  flight: DayFlight | null;
+  /** The day's flights in key order (upload order); empty when it has none yet. */
+  flights: DayFlight[];
   /** The newest unfinished upload or conversion for the day, if any. */
   job: "uploading" | "converting" | "failed" | null;
   photos: number;
@@ -45,10 +96,11 @@ export function siteDays(flights: DayFlight[], media: DayMedia[], jobs: DayJob[]
   const days = new Map<string, Day>();
   const day = (dir: string) => {
     let d = days.get(dir);
-    if (!d) days.set(dir, (d = { dir, flight: null, job: null, photos: 0, panos: 0, videos: 0 }));
+    if (!d) days.set(dir, (d = { dir, flights: [], job: null, photos: 0, panos: 0, videos: 0 }));
     return d;
   };
-  for (const f of flights) if (isDay(f.dir)) day(f.dir).flight = f;
+  for (const f of [...flights].sort((a, b) => a.dir.localeCompare(b.dir)))
+    if (isFlightKey(f.dir)) day(dayOfKey(f.dir)).flights.push(f);
   for (const m of media) {
     if (!isDay(m.flightDir)) continue;
     const d = day(m.flightDir);
@@ -58,8 +110,8 @@ export function siteDays(flights: DayFlight[], media: DayMedia[], jobs: DayJob[]
   }
   const rank = { uploading: 1, failed: 2, converting: 3 } as const;
   for (const j of jobs) {
-    if (!isDay(j.dir) || !(j.state in rank)) continue;
-    const d = day(j.dir);
+    if (!isFlightKey(j.dir) || !(j.state in rank)) continue;
+    const d = day(dayOfKey(j.dir));
     const s = j.state as keyof typeof rank;
     if (!d.job || rank[s] > rank[d.job]) d.job = s;
   }
@@ -70,7 +122,11 @@ export function siteDays(flights: DayFlight[], media: DayMedia[], jobs: DayJob[]
 export function daySummary(d: Day): string {
   const count = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : null);
   const parts = [
-    d.flight ? `Flight: ${d.flight.layers.join(", ") || "no layers"}` : null,
+    d.flights.length === 1
+      ? `Flight: ${d.flights[0].layers.join(", ") || "no layers"}`
+      : d.flights.length > 1
+        ? `${d.flights.length} flights`
+        : null,
     d.job === "converting" ? "converting" : d.job === "uploading" ? "upload not finished" : d.job === "failed" ? "conversion failed" : null,
     count(d.photos, "photo", "photos"),
     count(d.panos, "360° panorama", "360° panoramas"),

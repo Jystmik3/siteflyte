@@ -4,7 +4,7 @@ import { Heading, Text } from "@astryxdesign/core/Text";
 import { useEffect, useState } from "react";
 import { Button } from "@/client/components/ui/button";
 import { Input } from "@/client/components/ui/input";
-import { type DayJob, type DayMedia, dayOf, daySummary, longDate, siteDays } from "@/client/lib/dates";
+import { type DayJob, type DayMedia, dayOf, daySummary, longDate, ownLabel, siteDays } from "@/client/lib/dates";
 
 /*
  * Manage page: the site's dates. Each date has its own page (routes/manage.$code_.$dir.tsx)
@@ -70,10 +70,12 @@ export function DatesSection({ code, flights, closed = false }: { code: string; 
             >
               <div className="min-w-0 flex-1">
                 <span className="font-medium">{longDate(d.dir)}</span>
-                {d.flight?.label && <span> · {d.flight.label}</span>}
+                {d.flights.some((f) => ownLabel(f.label)) && (
+                  <span> · {d.flights.map((f) => ownLabel(f.label)).filter(Boolean).join(", ")}</span>
+                )}
                 <p className="text-xs text-muted-foreground">
                   {daySummary(d)}
-                  {!d.flight && " · no flight yet, so clients don't see this date"}
+                  {d.flights.length === 0 && " · no flight yet, so clients don't see this date"}
                 </p>
               </div>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

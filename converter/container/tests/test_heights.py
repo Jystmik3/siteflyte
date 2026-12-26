@@ -179,6 +179,11 @@ class PreviousDsmTest(unittest.TestCase):
         self.assertEqual(earlier_flights(["20261201", "20260115", "20261117", "jobs", "20261202", None], "20261201"),
                          ["20261117", "20260115"])
 
+    def test_earlier_flights_counts_a_days_later_flights_in_upload_order(self):
+        dirs = ["20261117", "20261117-02", "20261117-10", "20261118", "20261117-1"]
+        self.assertEqual(earlier_flights(dirs, "20261117-10"), ["20261117-02", "20261117"])
+        self.assertEqual(earlier_flights(dirs, "20261118"), ["20261117-10", "20261117-02", "20261117"])
+
     def test_the_most_recent_earlier_flight_with_a_dsm(self):
         gw = Bucket()
         body = os.urandom(150)

@@ -52,6 +52,24 @@ describe("scopeKey", () => {
   });
 });
 
+describe("a day's later flights (20261117-02 …)", () => {
+  it("scopes a job to its own flight folder, never the day's other flights", () => {
+    const Q = jobPrefixes("demo", JOB, "20261117-02");
+    expect(Q).toEqual([`sites/demo/jobs/${JOB}/`, "sites/demo/20261117-02/"]);
+    expect(scopeKey(Q, "sites/demo/20261117-02/flight.json")).toBe("sites/demo/20261117-02/flight.json");
+    expect(scopeKey(Q, "sites/demo/20261117/flight.json")).toBeNull();
+    expect(scopeKey(P, "sites/demo/20261117-02/flight.json")).toBeNull();
+    expect(scopeKey(jobPrefixes("demo", JOB, "20261117-01"), "sites/demo/20261117-01/x")).toBeNull();
+  });
+
+  it("lists and reads them as flights", () => {
+    expect(flightDirs("demo", ["sites/demo/20261117/", "sites/demo/20261117-02/", "sites/demo/20261117-1/", "sites/demo/jobs/"]))
+      .toEqual(["20261117", "20261117-02"]);
+    expect(readableKey("demo", "sites/demo/20261117-02/flight.json")).toBe("sites/demo/20261117-02/flight.json");
+    expect(readableKey("demo", "sites/demo/20261117-100/flight.json")).toBeNull();
+  });
+});
+
 describe("readableKey", () => {
   it("lets a job read the published files of its site's other flights", () => {
     for (const key of [

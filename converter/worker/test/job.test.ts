@@ -44,6 +44,8 @@ describe("parseJob", () => {
     expect(parseJob({ ...job, site: "DEMO" })).toBeNull();
     expect(parseJob({ ...job, site: "../x" })).toBeNull();
     expect(parseJob({ ...job, dir: "2026-11-17" })).toBeNull();
+    expect(parseJob({ ...job, dir: "20261117-01" })).toBeNull();
+    expect(parseJob({ ...job, dir: "20261117-100" })).toBeNull();
     expect(parseJob({ ...job, label: 3 })).toBeNull();
     expect(parseJob({ ...job, inputs: {} })).toBeNull();
     expect(parseJob({ ...job, inputs: { ortho: 3, mesh: [`${base}mesh/a.obj`] } })).toBeNull();

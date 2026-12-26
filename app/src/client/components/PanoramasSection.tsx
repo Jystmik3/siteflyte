@@ -12,7 +12,7 @@ import {
 } from "@/client/lib/panorama";
 import { readDroneTrack, readPlayable, videoCodecOf } from "@/client/lib/video";
 import { putFile, putInPieces, putPack } from "@/client/lib/uploadPieces";
-import { isDay, isoOf, longDate } from "@/client/lib/dates";
+import { dayOfKey, isDay, isoOf, longDate } from "@/client/lib/dates";
 import { useConfirm } from "@/client/components/useConfirm";
 
 /*
@@ -84,12 +84,14 @@ export function PanoramasSection({
   // Same day as a flight, else the nearest flight date.
   function flightFor(takenAt: string | null): string | null {
     if (only) return only;
-    if (flights.length === 0) return null;
+    // Media are filed under a day, whichever of the day's flights they go with.
+    const flightDays = [...new Set(flights.map((f) => dayOfKey(f.dir)))].sort();
+    if (flightDays.length === 0) return null;
     const day = flightDirOf(takenAt);
-    if (day && flights.some((f) => f.dir === day)) return day;
-    if (!day) return flights[flights.length - 1].dir;
+    if (day && flightDays.includes(day)) return day;
+    if (!day) return flightDays[flightDays.length - 1];
     const t = Number(day);
-    return [...flights].sort((a, b) => Math.abs(Number(a.dir) - t) - Math.abs(Number(b.dir) - t))[0].dir;
+    return [...flightDays].sort((a, b) => Math.abs(Number(a) - t) - Math.abs(Number(b) - t))[0];
   }
 
   async function upload(files: FileList) {
@@ -264,7 +266,7 @@ export function PanoramasSection({
   const list = only ? (panos?.filter((p) => p.flightDir === only) ?? null) : panos;
   // Every day an item can be moved to: the site's flights, days that already hold media, this day.
   const days = [
-    ...new Set([...flights.map((f) => f.dir), ...(panos ?? []).map((p) => p.flightDir), ...(only ? [only] : [])]),
+    ...new Set([...flights.map((f) => dayOfKey(f.dir)), ...(panos ?? []).map((p) => p.flightDir), ...(only ? [only] : [])]),
   ]
     .filter(isDay)
     .sort();

@@ -74,3 +74,20 @@ test('site.json flights changed: replaced or removed, not just added', async () 
   assert.equal(flightsChanged([a, b], [a, { ...b, publishedAt: 't9' }]), true);
   assert.equal(flightsChanged([a, b], [a]), true);
 });
+
+test('a day with several flights names them (1), (2) …; a day with one is unchanged (WET-96)', async () => {
+  const { nameSameDayFlights, dayOf, pickFlight } = await import('./flightfiles.js');
+  const flights = nameSameDayFlights([
+    { dir: '20261222', date: '2026-12-22', short: 'Dec 22' },
+    { dir: '20261223', date: '2026-12-23', short: 'Dec 23' },
+    { dir: '20261223-02', date: '2026-12-23', short: 'Dec 23' },
+    { dir: '20261223-04', date: '2026-12-23', short: 'Dec 23' },
+  ]);
+  assert.deepEqual(flights.map((f) => f.date), ['2026-12-22', '2026-12-23 (1)', '2026-12-23 (2)', '2026-12-23 (3)']);
+  assert.deepEqual(flights.map((f) => f.short), ['Dec 22', 'Dec 23 (1)', 'Dec 23 (2)', 'Dec 23 (3)']);
+  assert.equal(flights[0].nth, undefined);
+  assert.ok(flights.every((f) => /^\d{4}-\d{2}-\d{2}$/.test(f.isoDate)));
+  assert.equal(dayOf('20261223-02'), '20261223');
+  // The URL hash names one flight of the day exactly.
+  assert.equal(pickFlight(flights, '20261223-02').dir, '20261223-02');
+});

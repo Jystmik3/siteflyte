@@ -22,6 +22,7 @@
     "@photo-sphere-viewer/equirectangular-tiles-adapter": "5.15.1",
     "delaunator": "5.1.0",
     "geotiff": "3.0.5",
+    "jspdf": "4.2.1",
     "ol": "10.8.0",
     "proj4": "2.23.0"
   },

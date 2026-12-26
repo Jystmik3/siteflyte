@@ -35,6 +35,7 @@ import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
 import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
+import { createEmpty, extend } from 'ol/extent.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -209,6 +210,7 @@ const inkOn = (hex) => {
 // Finished measurements keep a number and a short label, drawn on the map and listed in the panel.
 // The label stays solid at any opacity so it can always be read.
 let selected = null; // the measurement open in the details panel
+let reporting = false; // the markup report is copying the map: every markup drawn, hidden or not
 const halo = new Style({ stroke: new Stroke({ color: '#ffffff', width: 7 }) });
 // The number sits in its own circle, in the contrasting color, so "1" next to "30.94 ft" can't be
 // read as "130.94 ft". The circle and the label share one anchor (the line's middle, or the
@@ -245,7 +247,7 @@ const finishedStyle = (f) => {
 };
 const measures = new VectorLayer({ source: drawn, style: (f) => {
   if (!f.get('n')) return markupMode === 'view' ? scratchStyle : measureStyle;
-  return markupLayer.shows(f === selected) ? finishedStyle(f) : null; // no style: not drawn, not clickable
+  return reporting || markupLayer.shows(f === selected) ? finishedStyle(f) : null; // no style: not drawn, not clickable
 } });
 const markupLayer = setupMarkupLayer({
   dataBase: DATA_BASE, toggle: $('lyr-markups'), count: $('markup-count'),
@@ -697,6 +699,7 @@ function renderMeasureList() {
     rows.push(...mine.map((f) => measureRow(f, true)));
   }
   markupLayer.setCount(saved.length + mine.length);
+  $('report').hidden = saved.length + mine.length === 0;
   if (!markupLayer.on && rows.length) { const n = document.createElement('li'); n.className = 'note'; n.textContent = HIDDEN_NOTE; rows.unshift(n); }
   list.hidden = rows.length === 0;
   list.replaceChildren(...rows);
@@ -1063,6 +1066,140 @@ function applyView(v) {
   runVolume(); // same polygon, this view's surface(s)
   if (profileOf) openProfile(profileOf); // the new date(s)
 }
+// --- Markup report (WET-98): a PDF with an overview, then each markup with a picture of the map around
+// it. The map is moved to each one in turn, every markup drawn (the reported one with its halo), and
+// what is on screen copied; the view, the open markup and the layer switch come back afterwards.
+// Copying the map's canvases as OpenLayers' own export example does: each layer canvas drawn into
+// one with its CSS transform and opacity.
+function copyMap() {
+  const size = map.getSize();
+  if (!size || !size[0] || !size[1]) return null;
+  const [w, h] = size;
+  const pr = window.devicePixelRatio || 1;
+  // Drawn straight at the final size (at most 1600 px across), so a large screen never needs one
+  // huge canvas first; that also keeps the PDF small.
+  const k = Math.min(1, 1600 / (w * pr));
+  const s = pr * k;
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(w * s));
+  out.height = Math.max(1, Math.round(h * s));
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  for (const c of map.getViewport().querySelectorAll('.ol-layer canvas, canvas.ol-layer')) {
+    if (!c.width || !c.height) continue;
+    const op = c.parentNode.style.opacity || c.style.opacity;
+    ctx.globalAlpha = op === '' ? 1 : Number(op);
+    const m = c.style.transform.match(/^matrix\(([^)]*)\)$/);
+    const [a, b, cc, d, e, f] = m ? m[1].split(',').map(Number) : [w / c.width, 0, 0, h / c.height, 0, 0];
+    ctx.setTransform(s * a, s * b, s * cc, s * d, s * e, s * f);
+    ctx.drawImage(c, 0, 0);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  try {
+    return { dataUrl: out.toDataURL('image/jpeg', 0.85), width: out.width, height: out.height };
+  } catch { return null; } // a basemap without CORS taints the canvas: the page says "No picture"
+}
+
+// Moves the map to `extent`, waits for every tile (at most 20 s), then copies it. Never rejects:
+// a picture that could not be made is null, and one taken before all tiles came is marked partial.
+function snapshotAt(extent) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (partial) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      let pic = null;
+      try {
+        if (partial) map.renderSync();
+        pic = copyMap();
+      } catch (e) { console.warn('Markup report: map copy failed', e); }
+      if (pic && partial) pic.partial = true;
+      resolve(pic);
+    };
+    const timer = setTimeout(() => finish(true), 20000);
+    map.once('rendercomplete', () => finish(false));
+    map.getView().fit(extent, { padding: [70, 70, 70, 70], maxZoom: 21, duration: 0 });
+    map.render();
+  });
+}
+
+// While the report copies the map, a cover over the page keeps clicks, drags and the wheel from
+// moving it, changing the flight or editing a markup, and says how far along it is.
+function reportCover() {
+  const el = document.createElement('div');
+  el.className = 'report-cover';
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
+  const box = document.createElement('div');
+  box.className = 'report-cover-box';
+  el.append(box);
+  document.body.append(el);
+  return { say: (t) => { box.textContent = t; }, remove: () => el.remove() };
+}
+
+async function makeReport() {
+  const btn = $('report');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const cover = reportCover();
+  cover.say('Getting the markup report ready…');
+  const v = map.getView();
+  const keep = { center: v.getCenter(), resolution: v.getResolution(), rotation: v.getRotation(), selected, draw };
+  let moved = false;
+  try {
+    await Promise.all([flushDetails(), flushStyle()]); // a name typed just now goes in the report
+    const report = await import('./report.js');
+    const items = report.reportItems(finished());
+    if (!items.length) return;
+    const { jsPDF } = await import('jspdf');
+    if (keep.draw) map.removeInteraction(keep.draw);
+    reporting = true;
+    moved = true;
+    selected = null; syncModify(); measures.changed();
+    const all = createEmpty();
+    for (const it of items) extend(all, it.feature.getGeometry().getExtent());
+    cover.say('Copying the overview map…');
+    const overview = await snapshotAt(all);
+    for (const [i, it] of items.entries()) {
+      cover.say(`Copying markup ${i + 1} of ${items.length}…`);
+      selected = it.feature; measures.changed();
+      it.image = await snapshotAt(it.feature.getGeometry().getExtent());
+      it.madeText = it.createdAt ? localDateTime(it.createdAt) : '';
+    }
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const day = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    const siteName = site.name ?? site.site;
+    const doc = report.buildReport(jsPDF, {
+      siteName,
+      flightText: view.compare ? `Comparing ${view.a.date} and ${view.b.date} (pictures show the map as on screen)` : `Flight: ${flight.date}`,
+      madeText: localDateTime(now.toISOString()),
+      overview, items,
+    });
+    doc.save(report.reportFileName(siteName, day));
+    status(`Markup report saved: ${items.length} markup${items.length === 1 ? '' : 's'}.`);
+  } catch (e) {
+    status(`Markup report failed: ${e.message}`);
+  } finally {
+    reporting = false;
+    if (moved) {
+      // The open markup comes back only if it is still there.
+      selected = keep.selected && drawn.hasFeature(keep.selected) ? keep.selected : null;
+      if (keep.draw && draw === keep.draw && !map.getInteractions().getArray().includes(keep.draw)) map.addInteraction(keep.draw);
+      v.setCenter(keep.center); v.setResolution(keep.resolution); v.setRotation(keep.rotation);
+      syncModify();
+      measures.changed();
+    }
+    cover.remove();
+    btn.disabled = false;
+  }
+}
+$('report').onclick = makeReport;
+
 const selectFlight = (f) => applyView({ compare: false, flight: f });
 $('site-name').textContent = site.name ?? site.site;
 decorateHeader(site);

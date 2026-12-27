@@ -606,7 +606,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       lastVolume = { ring: m.pts.map((p) => [p[0], p[1]]), z: m.picked ? vertexZFt(m.pts, siteDef) : null };
       $('vol-opts').hidden = false;
       runVolume();
-    } else result(m.detail ?? '');
+    } else result(isNote(m.kind) ? 'Name it and describe what needs attention.' : m.detail ?? '');
   }
   // Escape, closing the details panel or a new run stops a running volume; it shows no error.
   function stopVolume() { if (runner.cancelVolume()) result('Volume canceled.'); }
@@ -627,7 +627,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (m) openDetails(m);
     else {
       $('d-title').textContent = 'Details';
-      $('d-empty').textContent = 'No measurements yet. Draw one with Distance, Area or Volume, then name it and add a description here.';
+      $('d-empty').textContent = 'No markups yet. Measure with Distance, Area or Volume, or mark an area with Shape, then name it and add a description here.';
       $('d-empty').hidden = false;
       $('d-body').hidden = true;
       showPanel(true);

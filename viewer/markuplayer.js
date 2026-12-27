@@ -52,7 +52,7 @@ export function fillNumbered(el, n, text, bg, fg, doc = document) {
   el.replaceChildren(numberBadge(n, bg, fg, doc), doc.createTextNode(text));
 }
 
-// Notes (drawn with Circle or Rectangle) mark an area that needs attention: they carry no
+// Notes (drawn with Circle, Rectangle or Shape) mark an area that needs attention: they carry no
 // measurement, only a number, a name and a description.
 export const isNote = (kind) => kind === 'Note';
 

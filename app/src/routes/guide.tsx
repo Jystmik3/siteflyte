@@ -8,6 +8,10 @@ import { Button } from "@/client/components/ui/button";
  * The guide for people who run sites. Written against what is built: if a Manage-page
  * label, limit or message changes, change it here too. Printable, so it can be saved as a
  * PDF and sent with an invite.
+ *
+ * Signing in, exporting, adding a site, uploading, sharing and troubleshooting live on the
+ * public help pages (siteflyte.com/help, repo siteflyte-site): here they are only a summary
+ * and a link, so the instructions exist once. Change those steps there.
  */
 
 export const Route = createFileRoute("/guide")({
@@ -29,6 +33,7 @@ const PRINT_CSS = `
   main { padding-top: 0 !important; padding-bottom: 0 !important; }
   section { break-inside: avoid-page; }
   a { color: #111 !important; text-decoration: none !important; }
+  a.help-link::after { content: " (" attr(href) ")"; }
 }`;
 
 function H2({ n, children }: { n: number; children: ReactNode }) {
@@ -49,6 +54,20 @@ function Note({ children }: { children: ReactNode }) {
     <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
       {children}
     </p>
+  );
+}
+
+/** A link to a public help page; printed with its address. */
+function HelpLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <a
+      href={`https://siteflyte.com/help/${to}`}
+      target="_blank"
+      rel="noreferrer"
+      className="help-link text-primary hover:underline"
+    >
+      {children}
+    </a>
   );
 }
 
@@ -80,7 +99,9 @@ function Guide() {
           How to run your sites in SiteFlyte: set up
           a site, upload flights from your photogrammetry software, add photos, videos and plans,
           and give your clients a link. Everything happens in your web browser;
-          there is nothing to install.
+          there is nothing to install. Some steps are on the public{" "}
+          <HelpLink to="">SiteFlyte help pages</HelpLink>, which open in a new
+          tab.
         </p>
       </div>
 
@@ -88,275 +109,88 @@ function Guide() {
         <Section>
           <H2 n={1}>Getting in</H2>
           <p>
-            Accounts are for the owner and staff of this copy. To sign in,
-            enter your email address and you are sent a 6-digit code; there
-            is no password. The code works once, for 10 minutes, in the
-            browser you asked from. A sign-in lasts 30 days on that device.
+            Accounts are for the owner and staff of this copy. You sign in with
+            a 6-digit code sent to your email; there is no password. Clients
+            never need an account: they open their site with the share link you
+            send them.
           </p>
           <p>
-            Your mailbox is the key to your account, so turn on two-step
-            sign-in for your email. The owner adds and removes people on the
-            Accounts page and can read the sign-in log there.
-          </p>
-          <p>
-            Clients never need an account: they open their site with the
-            share link you send them.
+            How to sign in, and what to do if the code doesn't arrive:{" "}
+            <HelpLink to="sign-in">Signing in</HelpLink>.
           </p>
         </Section>
 
         <Section>
           <H2 n={2}>Exporting from your photogrammetry software</H2>
           <p>
-            The portal reads the standard exports of photogrammetry software
-            (PIX4Dmatic, Metashape, DroneDeploy, OpenDroneMap and others).
-            Before you export, set:
+            Export in a projected coordinate system, with heights on NAVD88
+            where you can, and use the same system for every flight on a site.
+            Only the orthomosaic is required; a DSM, point cloud and 3D mesh add
+            elevations, volumes and the 3D view.
           </p>
-          <ul className={list}>
-            <li>
-              <UI>A projected coordinate system</UI> with a horizontal and
-              vertical datum, such as your State Plane zone or UTM.
-              Latitude/longitude (for example WGS 84 with no projection) is
-              refused. Units can be meters, feet or US survey feet.
-            </li>
-            <li>
-              <UI>Heights on NAVD88</UI> (with a geoid, such as GEOID18) where
-              you can. Ellipsoidal heights are accepted only if the site's first
-              flight was ellipsoidal too, and the site then shows a standing
-              note that its heights are ellipsoidal.
-            </li>
-            <li>
-              <UI>The same system for every output</UI> of a flight, and for
-              every flight on a site.
-            </li>
-          </ul>
-          <p>Export these (only the orthomosaic is required):</p>
-          <ul className={list}>
-            <li>
-              Orthomosaic, GeoTIFF, with <code>ortho</code> or{" "}
-              <code>mosaic</code> in its name (<code>…-orthomosaic.tiff</code>,{" "}
-              <code>…-orthophoto.tif</code>), as one whole file, not tiles
-            </li>
-            <li>
-              DSM, GeoTIFF, with <code>dsm</code>, <code>dem</code> or{" "}
-              <code>elevation</code> in its name: elevation coloring and volumes
-            </li>
-            <li>
-              Dense point cloud, LAZ (not LAS), with <code>dense</code> or{" "}
-              <code>point cloud</code> in its name, or the only{" "}
-              <code>.laz</code> file you pick: the 3D view
-            </li>
-            <li>
-              3D mesh, OBJ, with its textures and an <code>offset.xyz</code>{" "}
-              file in the same folder: the 3D textured model. PIX4Dmatic writes
-              that file; without it the mesh is left out and the flight goes live
-              without it
-            </li>
-          </ul>
-          <Note>
-            <UI>
-              The site's first flight sets its coordinate system and height
-              datum.
-            </UI>{" "}
-            Every later flight must match exactly. A flight in a different
-            horizontal system, or with NAVD88 heights on an ellipsoidal site (or
-            the other way around), is refused with a message naming both
-            systems. Nothing on the site changes; export again in the site's
-            system and upload again. The drone's flying height is never checked.
-            If the very first upload was in the wrong system and it failed, was
-            canceled or was deleted for good, the site forgets that system and
-            the next flight sets it. An owner can also use{" "}
-            <UI>Reset coordinate system</UI> on the Manage page, which is
-            offered while the site has no flights.
-          </Note>
-          <ul className={list}>
-            <li>
-              Keep the software's file names. If they start with the date (
-              <code>20261201…</code>), the portal fills in the flight date for
-              you.
-            </li>
-            <li>
-              Pick one flight's files only. Two files that both look like the
-              orthomosaic, DSM or point cloud (for example a DSM and a DEM) stop
-              the upload; pick a narrower folder, or use <UI>Pick files</UI>.
-            </li>
-            <li>
-              File names may use letters, numbers, spaces and{" "}
-              <code>- _ . + ( )</code> only.
-            </li>
-            <li>
-              <UI>One flight can be up to 7 GB in total.</UI> The portal refuses
-              a bigger set before uploading anything. Leave out the mesh, or
-              lower the point cloud density, to fit.
-            </li>
-            <li>
-              <UI>Large sites.</UI> What counts is the size of the files, not
-              the acres. A site of 100 acres or more, exported at full
-              resolution, can go past 7 GB. See{" "}
-              <a href="#big-flights" className="text-primary hover:underline">
-                Fitting a big flight under 7 GB
-              </a>{" "}
-              below.
-            </li>
-            <li>
-              <UI>Finished sites.</UI> When a site&apos;s work is done, an owner
-              can close it at the bottom of its Manage page. A closed site
-              stays online and its share links keep working, but nothing can be
-              added or changed until an owner reopens it. Markups still work.
-            </li>
-            <li>
-              <UI>Sites added by mistake.</UI> An owner can remove a site for good
-              at the bottom of its Manage page, once it has no flights, photos,
-              videos or plans. This can&apos;t be undone.
-            </li>
-          </ul>
+          <p>
+            Settings, file names, and what to change if a flight is refused:{" "}
+            <HelpLink to="export">
+              Exporting from your photogrammetry software
+            </HelpLink>
+            .
+          </p>
         </Section>
 
         <Section>
           <H2 n={3}>Adding a site</H2>
           <p>
-            On <UI>Your sites</UI>, fill in <UI>Add a site</UI>:
-          </p>
-          <ul className={list}>
-            <li>
-              <UI>Code</UI>: 4 letters or digits, such as <code>DEMO</code>.
-              Codes are shared across the whole portal, so if yours is taken
-              you'll see "already exists": pick another. The code is part of the
-              site's address and can't be changed later.
-            </li>
-            <li>
-              <UI>Site name</UI>, and <UI>Client</UI> (optional).
-            </li>
-          </ul>
-          <p>
-            The site appears in your list with a <UI>Manage</UI> button. Manage
-            is where everything below happens; clicking the site's name opens
-            its map.
+            Fill in <UI>Add a site</UI> on <UI>Your sites</UI>, then click the
+            site's <UI>Manage</UI> button: most of what follows happens there.
+            Each date on the Manage page has its own page for that day's flight,
+            photos, 360° panoramas and videos.
           </p>
           <p>
-            The Manage page lists the site's <UI>Dates</UI>. Each date has its
-            own page for that day's flight, photos, 360° panoramas and videos,
-            and everything uploaded there is filed under that date. To start a
-            new one, pick the day under <UI>Add a date</UI> and click{" "}
-            <UI>Open this date</UI>. Share links, plan overlays and the client
-            logo belong to the whole site and stay on the Manage page.
+            Site codes, dates, and closing or removing a site:{" "}
+            <HelpLink to="add-a-site">Adding a site</HelpLink>.
           </p>
         </Section>
 
         <Section>
           <H2 n={4}>Uploading a flight</H2>
-          <ol className={steps}>
-            <li>
-              Open the flight's date from the Manage page. Under{" "}
-              <UI>Flight data</UI>, click <UI>Pick the export folder</UI> and choose the flight's{" "}
-              <code>exports</code> folder (or <UI>Pick files</UI> to choose
-              files yourself).
-            </li>
-            <li>
-              Check what it found and the <UI>Label (optional)</UI>, such as
-              "Biweekly flight". If the file names carry a different date than
-              the page you are on, it warns you. A date can hold several
-              flights, such as an RGB and a thermal flight of the same day: if
-              the date already has one, you choose to add this upload as
-              another flight (the default) or to replace one of them. The map
-              names them "Dec 23, 2026 (1)", "(2)" and so on.
-            </li>
-            <li>
-              To add or replace only the 3D mesh of a flight that is already
-              there, pick the mesh folder by itself (the folder with the{" "}
-              <code>.obj</code> file and <code>offset.xyz</code>). The
-              orthomosaic, elevation model and point cloud stay as they are.
-            </li>
-            <li>
-              Click <UI>Upload and convert</UI>. A progress bar shows how much
-              is sent. <UI>Keep the tab open while it uploads.</UI> If the
-              connection drops or you close the tab, open the date's page again:
-              the flight shows <UI>Upload not finished</UI>. Click{" "}
-              <UI>Pick the same files to continue</UI> and choose the same
-              export folder: it carries on where it stopped. If a file was
-              exported again in the meantime, the portal says so and offers to
-              start that file over, so two versions are never mixed.
-            </li>
-            <li>
-              When the files are in, the portal converts them for the web in the
-              cloud. You can close the tab now. The steps are:{" "}
-              <UI>Check the files</UI> (coordinate systems and heights),{" "}
-              <UI>Orthomosaic</UI>, <UI>Elevation model</UI>,{" "}
-              <UI>Point cloud</UI>, <UI>3D mesh</UI>, <UI>Publish</UI>. Most
-              flights take 10 to 20 minutes.
-            </li>
-            <li>
-              The flight goes live for clients in two stages:{" "}
-              <UI>Live in 2D</UI> (map and elevations) first, then 3D when the
-              point cloud and mesh are done.
-            </li>
-          </ol>
           <p>
-            To remove a flight, use the trash icon next to it under{" "}
-            <UI>Flight data</UI> on its date's page. Clients stop seeing it at
-            once. For 30 days it is listed under <UI>Recently deleted</UI> on
-            the site's Manage page, where an owner can <UI>Restore</UI> it or{" "}
-            <UI>Delete permanently</UI>; after 30 days it is removed for good.
-            A new upload for that date meanwhile is added as another flight.
+            Open the flight's date from the Manage page, click{" "}
+            <UI>Pick the export folder</UI> under <UI>Flight data</UI>, then{" "}
+            <UI>Upload and convert</UI>.{" "}
+            <UI>Keep the tab open while it uploads.</UI> Once the files are in
+            you can close it. Most flights take 10 to 20 minutes to convert.
           </p>
           <p>
-            A photo, panorama, video, plan or markup you delete works the same
-            way: it disappears for everyone at once, and for 30 days an owner
-            can <UI>Restore</UI> it or <UI>Delete permanently</UI> under{" "}
-            <UI>Recently deleted</UI>. That includes a markup deleted by
-            someone with a "Can mark up" link.
+            All the steps, several flights on one date, adding only a mesh,
+            picking up a stopped upload and removing a flight:{" "}
+            <HelpLink to="upload-a-flight">Uploading a flight</HelpLink>.
+          </p>
+          <p>
+            A flight, photo, panorama, video, plan or markup you delete
+            disappears for everyone at once. For 30 days an owner can{" "}
+            <UI>Restore</UI> it or <UI>Delete permanently</UI> under{" "}
+            <UI>Recently deleted</UI> on the site's Manage page; after 30 days it
+            is removed for good. That includes a markup deleted by someone with
+            a "Can mark up" link. If you upload a flight for the same date
+            meanwhile, it is added as another flight.
           </p>
         </Section>
 
         <section id="big-flights" className="space-y-3">
           <H2 n={5}>Fitting a big flight under 7 GB</H2>
           <p>
-            The 7 GB limit is for one upload, not for the site. It comes from
-            the conversion: each upload is converted in the cloud in one go,
-            with a fixed amount of memory, disk and time, and 7 GB is the limit
-            we set to stay inside that. A 5.4 GB flight took about 10 minutes.
-            Flights near the limit have not been tried much, so test one
-            before you promise it to a client.
+            One upload can be up to 7 GB. The limit is for each upload, not for
+            the site, so the first thing to try is uploading the mesh by itself.
+            Flights near the limit have not been tried much, so test one before
+            you promise it to a client.
           </p>
           <p>
-            Look at the file sizes in your exports folder first: the point
-            cloud and the mesh are often the biggest. Then work down this list
-            until it fits:
+            What to try, in order:{" "}
+            <HelpLink to="upload-a-flight#big-flights">
+              Fitting a big flight under 7 GB
+            </HelpLink>
+            .
           </p>
-          <ol className={steps}>
-            <li>
-              <UI>Upload the mesh by itself.</UI> Move the mesh folder out of
-              the exports folder (or use <UI>Pick files</UI> for the
-              orthomosaic, DSM and point cloud) and upload the rest first.
-              Once that flight has finished converting, pick the mesh folder
-              alone (with its <code>offset.xyz</code>) on the same date&apos;s
-              page. Each upload gets its own 7 GB.
-            </li>
-            <li>
-              <UI>Export the point cloud at a lower density</UI> (a larger
-              point spacing). For site work you rarely need every point.
-            </li>
-            <li>
-              <UI>Export the orthomosaic and DSM coarser.</UI> Doubling the
-              pixel size (for example from 0.4 in to 0.8 in) makes the file
-              about a quarter of the size. About 1 in per pixel is plenty for most site work.
-            </li>
-            <li>
-              <UI>Fly higher where you can.</UI> Pixel size grows with height,
-              so the whole export shrinks. If one part needs more detail, such
-              as a roof, fly the site higher (say 150 ft) and fly that part
-              lower (say 100 ft, covering a little past its edges), as another
-              flight on the same date.
-            </li>
-            <li>
-              <UI>Split the site.</UI> As a last step, add each area as its own
-              site.
-            </li>
-          </ol>
-          <Note>
-            An example: a store remodel flown at about 0.4 in per pixel came
-            to 17 GB. The plan to bring it under: 150 ft over the lot, 100 ft
-            over the roof, and the mesh uploaded by itself.
-          </Note>
         </section>
 
         <Section>
@@ -457,60 +291,20 @@ function Guide() {
         <Section>
           <H2 n={9}>Giving a client access</H2>
           <p>
-            Clients don't sign in. You send them a <UI>share link</UI>. Under{" "}
-            <UI>Share links</UI>:
+            Clients don't sign in. You make them a link under{" "}
+            <UI>Share links</UI> on the Manage page: <UI>Public</UI>,{" "}
+            <UI>View only</UI> or <UI>Can mark up</UI>.{" "}
+            <UI>Copy the link right away: it's shown only once.</UI> Anyone with
+            a link can open the site, so treat links like keys.
           </p>
-          <ol className={steps}>
-            <li>Type a label for who it's for, such as "GC superintendent".</li>
-            <li>
-              Choose <UI>View only</UI>, <UI>Can mark up</UI> or{" "}
-              <UI>Public</UI>. "Can mark up"
-              links save measurements and notes that everyone on the site sees
-              (good for the superintendent's team). "View only" links see those
-              and can measure in their own browser, without saving (good for
-              subcontractors). "Public" links show only the maps, 3D views,
-              photos and videos for every date: no markups, no plans and no
-              measuring. Use one when the link may be passed around, and
-              remember that anyone who gets it can see the site.
-            </li>
-            <li>
-              Choose how long the link works: <UI>30 days</UI>,{" "}
-              <UI>90 days</UI>, <UI>1 year</UI> (the default) or{" "}
-              <UI>No expiry</UI>. Then <UI>Create link</UI>. The list shows the
-              day each link stops working. Links made before this choice
-              existed keep whatever they had.
-            </li>
-            <li>
-              <UI>Copy the link right away: it's shown only once.</UI> Send it
-              by email or text.
-            </li>
-          </ol>
-          <p>What each kind of link shows:</p>
-          <ul className={list}>
-            <li>
-              <UI>Public</UI>: the flights (maps and 3D views), photos,
-              panoramas, videos and the client logo. No plans and no markups.
-            </li>
-            <li>
-              <UI>View only</UI>: all of that, plus the plans and the saved
-              markups, to look at but not change.
-            </li>
-            <li>
-              <UI>Can mark up</UI>: all of that, and it can add and change
-              markups.
-            </li>
-          </ul>
-          <ul className={list}>
-            <li>
-              Make one link per client or company. Each shows when it was last
-              used, and you can switch one <UI>Off</UI> (it stops working at
-              once; switch it <UI>On</UI> again any time) or delete it, without
-              affecting anyone else.
-            </li>
-            <li>
-              Anyone with a link can open the site, so treat links like keys.
-            </li>
-          </ul>
+          <p>
+            What each kind of link shows, how long it lasts and how to switch it
+            off:{" "}
+            <HelpLink to="share-with-a-client">
+              Sharing a site with a client
+            </HelpLink>
+            .
+          </p>
         </Section>
 
         <Section>
@@ -555,35 +349,16 @@ function Guide() {
 
         <Section>
           <H2 n={11}>When something goes wrong</H2>
-          <ul className={list}>
-            <li>
-              <UI>A conversion fails:</UI> the date's page shows the reason in
-              plain words and a <UI>Retry</UI> button. The files stay uploaded,
-              so retrying doesn't upload them again. If the reason is a
-              coordinate system or height mismatch, retrying won't help: export
-              again in the site's system and upload again.
-            </li>
-            <li>
-              <UI>An upload stopped:</UI> while the page is still open, click{" "}
-              <UI>Retry</UI>. After closing the tab, the flight shows{" "}
-              <UI>Upload not finished</UI>: click{" "}
-              <UI>Pick the same files to continue</UI>. To start over, click{" "}
-              <UI>Cancel</UI> there.
-            </li>
-            <li>
-              <UI>Nothing seems to happen</UI> after you click a button: look
-              for a red message near it, or at the top of that section.
-            </li>
-            <li>
-              <UI>A part is missing</UI> (for example no 3D mesh): the flight
-              still goes live with what worked, and the page says what was
-              skipped and why.
-            </li>
-            <li>
-              Still stuck? Contact whoever runs this copy with the site code, the flight
-              date and the message you saw.
-            </li>
-          </ul>
+          <p>
+            Look for a message near the button you clicked, or on the date's
+            page: it says what happened and what to do next. For a refused
+            flight, a failed conversion, a stopped upload or a missing part, see{" "}
+            <HelpLink to="troubleshooting">When something goes wrong</HelpLink>.
+          </p>
+          <p>
+            Still stuck? Contact whoever runs this copy with the site code, the
+            flight date and the message you saw.
+          </p>
         </Section>
       </div>
     </AppShell>

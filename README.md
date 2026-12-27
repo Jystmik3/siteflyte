@@ -206,9 +206,10 @@ options are described at the top of `app/scripts/copy-new.mjs`.
 ### First use
 
 Open your copy's address and sign in with the owner's email address. Add a site, then open
-its Manage page to upload a flight. The **Guide** page inside the app says what to export
-from your photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy, OpenDroneMap and
-others), which coordinate system and height datum a site needs, and how share links work.
+its Manage page to upload a flight. The **Guide** page inside the app and the
+[help pages](https://siteflyte.com/help/) it links to say what to export from your
+photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy, OpenDroneMap and others),
+which coordinate system and height datum a site needs, and how share links work.
 A flight whose heights are on the wrong datum is refused with a message that says why.
 
 ### How big a site can be

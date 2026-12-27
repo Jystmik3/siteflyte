@@ -916,7 +916,7 @@ export function FlightsSection({
                 <>
                   {" "}
                   <a
-                    href="/guide#big-flights"
+                    href="https://siteflyte.com/help/upload-a-flight#big-flights"
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary hover:underline"

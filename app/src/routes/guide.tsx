@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Printer } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppShell } from "@/client/components/AppShell";
+import { HelpLink } from "@/client/components/HelpLink";
 import { Button } from "@/client/components/ui/button";
 
 /*
@@ -54,20 +55,6 @@ function Note({ children }: { children: ReactNode }) {
     <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
       {children}
     </p>
-  );
-}
-
-/** A link to a public help page; printed with its address. */
-function HelpLink({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <a
-      href={`https://siteflyte.com/help/${to}`}
-      target="_blank"
-      rel="noreferrer"
-      className="help-link text-primary hover:underline"
-    >
-      {children}
-    </a>
   );
 }
 

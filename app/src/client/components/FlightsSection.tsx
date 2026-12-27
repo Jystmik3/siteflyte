@@ -2,6 +2,7 @@ import { useRouter } from "@tanstack/react-router";
 import { Heading, Text } from "@astryxdesign/core/Text";
 import { FolderOpen, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { HelpLink, WithHelp } from "@/client/components/HelpLink";
 import { Button } from "@/client/components/ui/button";
 import {
   Dialog,
@@ -28,6 +29,7 @@ import {
   type JobView,
   type Role,
 } from "@/client/lib/flightFiles";
+import { FAILED_HELP, STOPPED_HELP } from "@/client/lib/helpLinks";
 import { dayOfKey, flightName, isFlightKey, isoOf, longDate, ownLabel } from "@/client/lib/dates";
 import {
   createPoller,
@@ -647,7 +649,11 @@ export function FlightsSection({
         itself.
       </Text>
       )}
-      {error && <p className="text-destructive">{error}</p>}
+      {error && (
+        <p className="text-destructive">
+          <WithHelp message={error} />
+        </p>
+      )}
 
       <ul className="divide-y divide-border rounded-lg border border-border">
         {flights.length === 0 && (
@@ -708,7 +714,11 @@ export function FlightsSection({
             {formatSize(progress.sent)} of {formatSize(progress.total)} ({pct}%)
             {!failed && ". Keep this page open until it finishes."}
           </p>
-          {failed && <p className="text-destructive">{failed.message}</p>}
+          {failed && (
+            <p className="text-destructive">
+              <WithHelp message={failed.message} fallback={STOPPED_HELP} />
+            </p>
+          )}
           {changed && changed.id === mine && (
             <ChangedFiles
               names={changed.names}
@@ -759,7 +769,9 @@ export function FlightsSection({
             all).
           </p>
           {jobErrors[j.id] && (
-            <p className="text-destructive">{jobErrors[j.id]}</p>
+            <p className="text-destructive">
+              <WithHelp message={jobErrors[j.id]} />
+            </p>
           )}
           {changed?.id === j.id && (
             <ChangedFiles
@@ -911,20 +923,7 @@ export function FlightsSection({
           )}
           {picked.found.error && (
             <p className="text-destructive">
-              {picked.found.error}
-              {picked.found.error.includes("the limit is 7 GB") && (
-                <>
-                  {" "}
-                  <a
-                    href="https://siteflyte.com/help/upload-a-flight#big-flights"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary hover:underline"
-                  >
-                    How to fit a big flight
-                  </a>
-                </>
-              )}
+              <WithHelp message={picked.found.error} />
             </p>
           )}
           {only &&
@@ -1010,7 +1009,8 @@ export function FlightsSection({
             <p className="text-destructive">
               There&apos;s no flight on that date to add the 3D mesh to. Upload
               the whole export folder first, or pick the date of the flight
-              this mesh belongs to.
+              this mesh belongs to.{" "}
+              <HelpLink to="upload-a-flight#more">How to add only a mesh</HelpLink>
             </p>
           )}
           <div className="flex gap-2">
@@ -1097,7 +1097,8 @@ function ChangedFiles({
         started, so {one ? "it" : "they"} can&apos;t be continued where{" "}
         {one ? "it" : "they"} stopped. Start {one ? "that file" : "those files"}{" "}
         over to upload {one ? "it" : "them"} again from the beginning, or pick
-        the original files.
+        the original files.{" "}
+        <HelpLink to="upload-a-flight#resume">How to continue an upload</HelpLink>
       </p>
       <Button size="sm" disabled={disabled} onClick={onStartOver}>
         Start {one ? "that file" : "those files"} over
@@ -1187,13 +1188,18 @@ function JobCard({
       )}
       {job.state === "failed" && (
         <p className="text-destructive">
-          {job.message ?? "The conversion failed."}
+          <WithHelp
+            message={job.message ?? "The conversion failed."}
+            fallback={FAILED_HELP}
+          />
         </p>
       )}
       {job.warnings.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
           {job.warnings.map((w, i) => (
-            <li key={i}>{w}</li>
+            <li key={i}>
+              <WithHelp message={w} />
+            </li>
           ))}
         </ul>
       )}

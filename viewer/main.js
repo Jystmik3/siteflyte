@@ -406,7 +406,7 @@ function describe(geom) {
   return areaText(toSite(geom.getCoordinates()[0]), crs);
 }
 
-// Circle and Rectangle draw a Note: a polygon that marks an area needing attention, with a number,
+// Circle, Rectangle and Shape (any outline) draw a Note: a polygon that marks an area needing attention, with a number,
 // name and description but no measurement. It saves, edits, shows in 3D and goes in the markup
 // report like any other markup. The circle is a 64-sided polygon; the rectangle is north-up.
 // OpenLayers would finish one on a second click at the same spot (no size at all, saved as 0 ft²),
@@ -421,6 +421,7 @@ const awayFromStart = (e) => {
 const SHAPES = {
   Circle: { draw: { type: 'Circle', geometryFunction: startingAt(createRegularPolygon(64)), finishCondition: awayFromStart }, hint: 'Click the center, then click the edge.' },
   Box: { draw: { type: 'Circle', geometryFunction: startingAt(createBox()), finishCondition: awayFromStart }, hint: 'Click one corner, then the opposite corner. Rectangles are drawn north-up.' },
+  Shape: { draw: { type: 'Polygon' }, hint: 'Click each corner of the shape; double-click the last one to finish.' },
 };
 
 // --- Volume, change and profile runs, and the open DSMs: measurerun.js (shared with 3D).
@@ -796,7 +797,7 @@ function openEmptyDetails() {
   $('d-title').textContent = 'Details';
   $('d-empty').textContent = finished().length
     ? 'Click a measurement on the map (with Pan) or in the list on the left to name it and add a description.'
-    : 'No markups yet. Measure with Distance, Area or Volume, or mark a spot with Circle or Rectangle, then name it and add a description here.';
+    : 'No markups yet. Measure with Distance, Area or Volume, or mark a spot with Circle, Rectangle or Shape, then name it and add a description here.';
   $('d-empty').hidden = false;
   $('d-body').hidden = true;
   showPanel(true);

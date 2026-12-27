@@ -534,10 +534,12 @@ function Guide() {
               and nobody else's view changes.
             </li>
             <li>
-              <UI>Circle</UI> and <UI>Rectangle</UI> tools (2D) to ring an area
-              that needs attention, and <UI>Markup report (PDF)</UI>: a page for each
-              markup with a picture of the map around it, its measurement (Circle
-              and Rectangle have none) and its description.
+              <UI>Circle</UI> and <UI>Rectangle</UI> tools (2D) and a{' '}
+              <UI>Shape</UI> tool (2D and 3D, any outline) to mark an area that
+              needs attention. They show the name you give them, not a measurement.
+              <UI>Markup report (PDF)</UI>: a page for each markup with a picture of
+              the map around it, its measurement (Circle, Rectangle and Shape have
+              none) and its description.
             </li>
             <li>A 3D view with the point cloud and textured mesh.</li>
             <li>

@@ -274,7 +274,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     draft.obj = makeShape(draft.pts, draft.kind !== 'Distance' && draft.pts.length > 2, DRAFT);
     instance.add(draft.obj);
     instance.notifyChange();
-    if (draft.pts.length >= 2) result(draft.kind === 'Distance' ? distanceText(draft.pts, siteDef) : draft.pts.length >= 3 ? areaText(draft.pts, siteDef) : `${draft.pts.length} points`);
+    if (draft.pts.length >= 2 && !isNote(draft.kind)) result(draft.kind === 'Distance' ? distanceText(draft.pts, siteDef) : draft.pts.length >= 3 ? areaText(draft.pts, siteDef) : `${draft.pts.length} points`);
   }
   function addPoint(p) {
     if (tool === 'Point') {
@@ -295,7 +295,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   async function finish() {
     if (!draft) return;
     const d = draft;
-    if (d.pts.length < MIN_PTS[d.kind]) { result(`${d.kind} needs at least ${MIN_PTS[d.kind]} points.`); return; }
+    if (d.pts.length < MIN_PTS[d.kind]) { result(`${isNote(d.kind) ? 'Shape' : d.kind} needs at least ${MIN_PTS[d.kind]} points.`); return; }
     draft = null;
     dispose(d.obj);
     const pts = d.pts;
@@ -318,7 +318,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
 
   /** Label and detail of a measurement from its points (a volume is computed on this flight's DSM). */
   async function measureOf(kind, pts) {
-    if (isNote(kind)) return { label: 'Note', detail: '' }; // drawn in 2D; a note has no measurement
+    if (isNote(kind)) return { label: 'Note', detail: '' }; // Shape in 3D, or Circle/Rectangle/Shape in 2D: no measurement
     if (kind === 'Distance') return { label: `${fmt(planarLength(pts, siteDef.hToFt))} ft`, detail: distanceText(pts, siteDef) };
     if (kind === 'Area') return { label: `${fmt(planarArea(pts, siteDef.hToFt), 0)} ft²`, detail: areaText(pts, siteDef) };
     result('Computing volume…');
@@ -388,7 +388,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     const before = m.pts.map((p) => [...p]);
     if (e.altKey) {
       if (hit.insert) return;
-      if (m.pts.length <= MIN_PTS[m.kind]) { result(`${m.kind} needs at least ${MIN_PTS[m.kind]} points.`); return; }
+      if (m.pts.length <= MIN_PTS[m.kind]) { result(`${isNote(m.kind) ? 'Shape' : m.kind} needs at least ${MIN_PTS[m.kind]} points.`); return; }
       m.pts.splice(hit.i, 1);
       paint(m);
       commitEdit(m, before);

@@ -14,14 +14,14 @@ import { sampleHeights, profileAlong } from './volume.js';
 import { renderProfile } from './profile.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
-import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, markupMapText, markupRowText } from './markuplayer.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
   ['#ffcc00', 'Yellow'], ['#ff8c1a', 'Orange'], ['#ff3b30', 'Red'], ['#ff4fd8', 'Pink'],
   ['#a970ff', 'Purple'], ['#4fd1ff', 'Blue'], ['#34c759', 'Green'], ['#ffffff', 'White'], ['#000000', 'Black'],
 ];
-const MIN_PTS = { Distance: 2, Area: 3, Volume: 3 };
+const MIN_PTS = { Distance: 2, Area: 3, Volume: 3, Note: 3 };
 
 export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile, dataBase, $ }) {
   const P = proj4(siteDef.proj4);
@@ -145,7 +145,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
       labelLayer.append(m.labelEl);
     }
     // The number in its own circle, in the contrasting color (as on the 2D map).
-    fillNumbered(m.labelEl, m.n, `${m.name ? `${m.name} · ` : ''}${m.label}`, inkOn(colorOf(m)), colorOf(m));
+    fillNumbered(m.labelEl, m.n, markupMapText(m.kind, m.name, m.label), inkOn(colorOf(m)), colorOf(m));
     m.labelEl.style.background = colorOf(m);
     m.labelEl.style.color = inkOn(colorOf(m));
     m.labelEl.classList.toggle('selected', m === selected);
@@ -318,6 +318,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
 
   /** Label and detail of a measurement from its points (a volume is computed on this flight's DSM). */
   async function measureOf(kind, pts) {
+    if (isNote(kind)) return { label: 'Note', detail: '' }; // drawn in 2D; a note has no measurement
     if (kind === 'Distance') return { label: `${fmt(planarLength(pts, siteDef.hToFt))} ft`, detail: distanceText(pts, siteDef) };
     if (kind === 'Area') return { label: `${fmt(planarArea(pts, siteDef.hToFt), 0)} ft²`, detail: areaText(pts, siteDef) };
     result('Computing volume…');
@@ -414,7 +415,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     else d.m.pts[d.i] = p;
     d.moved = true;
     paint(d.m);
-    result(d.m.kind === 'Distance' ? distanceText(d.m.pts, siteDef) : areaText(d.m.pts, siteDef));
+    result(isNote(d.m.kind) ? '' : d.m.kind === 'Distance' ? distanceText(d.m.pts, siteDef) : areaText(d.m.pts, siteDef));
   }
   const endDrag = (e) => {
     if (!drag) return;
@@ -496,7 +497,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
 
   // ---------- list and details (as in 2D)
   const canEdit = (m) => (m.saved ? mode === 'edit' && m.mine !== false : true); // `mine`: see main.js
-  const rowText = (m) => `${m.name || m.kind}: ${String(m.label).replace('Volume · ', '')}`;
+  const rowText = (m) => markupRowText(m.kind, m.name, m.label);
   const byNumber = (a, b) => (Number(a.n) || 1e9) - (Number(b.n) || 1e9);
   function row(m, canRemove) {
     const li = document.createElement('li');
@@ -583,6 +584,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     $('d-read-name').textContent = m.name || 'Untitled';
     $('d-read-desc').textContent = m.description || 'No description.';
     $('d-detail').textContent = m.detail ?? '';
+    $('d-detail').hidden = $('d-measure-h').hidden = isNote(m.kind); // a note has no measurement
     const when = m.createdAt ? ` on ${localDateTime(m.createdAt)}` : '';
     $('d-meta').textContent = (m.saved
       ? `Saved by ${m.by ?? 'unknown'}${when}. ${mode === 'edit' ? 'Everyone with access sees it.' : 'Read-only on this link.'}`

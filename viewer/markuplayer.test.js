@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markupShown, readMarkupsOn, setupMarkupLayer } from './markuplayer.js';
+import { markupShown, readMarkupsOn, setupMarkupLayer, isNote, markupMapText, markupRowText } from './markuplayer.js';
 
 const store = () => {
   const m = new Map();
@@ -56,4 +56,17 @@ test('numberBadge: the number in its own element, apart from the value', async (
   assert.equal(children[0].style.background, '#14171c');
   assert.equal(children[0].style.color, '#ffcc00');
   assert.equal(children[1].text, '30.94 ft');
+});
+
+test('notes show only their name; measurements show the measurement', () => {
+  assert.equal(isNote('Note'), true);
+  assert.equal(isNote('Area'), false);
+  assert.equal(markupMapText('Note', '', 'Note'), '');
+  assert.equal(markupMapText('Note', 'Crack', 'Note'), 'Crack');
+  assert.equal(markupMapText('Area', '', '120 ft²'), '120 ft²');
+  assert.equal(markupMapText('Area', 'Pile', '120 ft²'), 'Pile · 120 ft²');
+  assert.equal(markupRowText('Note', '', 'Note'), 'Note');
+  assert.equal(markupRowText('Note', 'Crack', 'Note'), 'Crack');
+  assert.equal(markupRowText('Volume', '', 'Volume · 4.0 yd³ cut'), 'Volume: 4.0 yd³ cut');
+  assert.equal(markupRowText('Distance', 'Curb', '30.94 ft'), 'Curb: 30.94 ft');
 });

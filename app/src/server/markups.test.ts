@@ -24,6 +24,15 @@ describe("parseMarkup", () => {
     expect(m?.geometry.coordinates).toEqual([ring2]);
   });
 
+  it("takes a Note as a polygon only", () => {
+    const n = parseMarkup({ kind: "Note", label: "Note", detail: "", geometry: { type: "Polygon", coordinates: [ring2] } });
+    expect(n?.kind).toBe("Note");
+    expect(n?.geometry.coordinates).toEqual([ring2]);
+    const line = [[-100.0, 40.0], [-99.99, 40.0]];
+    expect(parseMarkup({ kind: "Note", label: "Note", detail: "", geometry: { type: "LineString", coordinates: line } })).toBeNull();
+    expect(parseMarkup({ kind: "Pin", label: "Note", detail: "", geometry: { type: "Polygon", coordinates: [ring2] } })).toBeNull();
+  });
+
   it("rejects bad heights and extra coordinates", () => {
     const geom = (c: unknown[]) => ({ kind: "Distance", label: "a", detail: "", geometry: { type: "LineString", coordinates: c } });
     expect(parseMarkup(geom([[-100.0, 40.0, "5800"], [-99.99, 40.0, 1]]))).toBeNull();

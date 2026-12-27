@@ -126,7 +126,7 @@ export const markups = sqliteTable(
     id: text("id").primaryKey(),
     siteCode: text("site_code").notNull(),
     n: integer("n").notNull(),
-    kind: text("kind", { enum: ["Distance", "Area", "Volume"] }).notNull(),
+    kind: text("kind", { enum: ["Distance", "Area", "Volume", "Note"] }).notNull(),
     geometry: text("geometry").notNull(),
     label: text("label").notNull(),
     detail: text("detail").notNull(),

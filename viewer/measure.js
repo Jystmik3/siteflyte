@@ -51,26 +51,6 @@ export function areaText(ring, crs) {
   return `Area: ${fmt(sqft, 0)} ft²  (${fmt(sqft / 43560, 3)} ac)\nPerimeter: ${fmt(planarLength(closed, crs.hToFt))} ft`;
 }
 
-/**
- * An Area drawn with the Circle or Rectangle tool: the usual area text, plus the radius and
- * diameter of a circle (the mean distance from its center to the edge) or the two sides of a
- * rectangle (its first two edges). `shape` is 'circle', 'box', or anything else for a plain area.
- */
-export function shapeText(shape, ring, crs) {
-  const base = areaText(ring, crs);
-  const last = ring.at(-1);
-  if (ring.length > 1 && last[0] === ring[0][0] && last[1] === ring[0][1]) ring = ring.slice(0, -1); // closed ring
-  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) * crs.hToFt;
-  if (shape === 'circle' && ring.length >= 3) {
-    const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length;
-    const cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-    const r = ring.reduce((s, p) => s + len([cx, cy], p), 0) / ring.length;
-    return `${base}\nRadius: ${fmt(r)} ft (diameter ${fmt(2 * r)} ft)`;
-  }
-  if (shape === 'box' && ring.length >= 3) return `${base}\nSides: ${fmt(len(ring[0], ring[1]))} ft × ${fmt(len(ring[1], ring[2]))} ft`;
-  return base;
-}
-
 function coverageText(result, covered, footprintName) {
   const gaps = [result.outsideFootprint ? `polygon extends beyond ${footprintName}` : '',
     result.nodataPixels ? `${fmt(result.nodataPixels, 0)} NoData sample(s) inside the footprint` : ''].filter(Boolean);

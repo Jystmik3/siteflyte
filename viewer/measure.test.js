@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shapeText, planarLength, planarArea, slopeLength, distanceText, areaText, vertexZFt, pointText, suspectText, datumCautionText, heightsCaution, volumeText, compareVolumeText } from './measure.js';
+import { planarLength, planarArea, slopeLength, distanceText, areaText, vertexZFt, pointText, suspectText, datumCautionText, heightsCaution, volumeText, compareVolumeText } from './measure.js';
 
 const ftUS = { hToFt: 1, vToFt: 1 };
 const metres = { hToFt: 1 / 0.3048, vToFt: 1 / 0.3048 };
@@ -80,18 +80,4 @@ test('single date: a suspect flight gets one caution line', () => {
   assert.equal(suspectText({ date: 'C', heights: H({ suspect: true, offsetFromPreviousFt: null }) }), 'Caution: heights on C may not match the previous flight.');
   assert.match(volumeText(vol, sus), /^Caution: heights on B differ[^\n]*\nVolume · B/);
   assert.equal(heightsCaution([sus]), suspectText(sus));
-});
-
-test('shapeText: a circle adds its radius and diameter, a rectangle its sides', () => {
-  const ftUS = { hToFt: 1, vToFt: 1 };
-  const circle = Array.from({ length: 64 }, (_, i) => [10 * Math.cos((2 * Math.PI * i) / 64), 10 * Math.sin((2 * Math.PI * i) / 64)]);
-  const c = shapeText('circle', circle, ftUS);
-  assert.match(c, /^Area: 31\d ft²/);
-  assert.match(c, /\nRadius: 10\.00 ft \(diameter 20\.00 ft\)$/);
-  const box = [[0, 0], [30, 0], [30, 12.5], [0, 12.5]];
-  assert.equal(shapeText('box', box, ftUS), 'Area: 375 ft²  (0.009 ac)\nPerimeter: 85.00 ft\nSides: 30.00 ft × 12.50 ft');
-  assert.equal(shapeText('box', [...box, box[0]], ftUS), shapeText('box', box, ftUS)); // closed ring as OpenLayers gives it
-  assert.match(shapeText('circle', [...circle, circle[0]], ftUS), /Radius: 10\.00 ft/);
-  assert.equal(shapeText('', box, ftUS), 'Area: 375 ft²  (0.009 ac)\nPerimeter: 85.00 ft');
-  assert.equal(shapeText('box', box, { hToFt: 2, vToFt: 1 }).split('\n')[2], 'Sides: 60.00 ft × 25.00 ft');
 });

@@ -80,3 +80,10 @@ test('buildReport: long names are shortened to fit, long words wrap inside the p
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   for (const line of doc.splitTextToSize(url, 528)) assert.ok(doc.getTextWidth(line) <= 528.5);
 });
+
+test('buildReport: a note has no measurement line', () => {
+  const items = reportItems([feat({ n: 1, kind: 'Note', label: 'Note', detail: '', name: 'Crack', description: 'North edge.' })]);
+  const pdf = buildReport(PlainPDF, { siteName: 'S', flightText: 'F', madeText: 'M', items }).output();
+  assert.ok(pdf.includes('Crack') && pdf.includes('North edge.'));
+  assert.ok(!pdf.includes('Note: Note'));
+});

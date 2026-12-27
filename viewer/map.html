@@ -53,8 +53,8 @@
       <button data-tool="Point">Point</button>
       <button data-tool="LineString">Distance</button>
       <button data-tool="Polygon">Area</button>
-      <button data-tool="Circle" title="Click the center, then the edge">Circle</button>
-      <button data-tool="Box" title="Click one corner, then the opposite corner (drawn north-up)">Rectangle</button>
+      <button data-tool="Circle" title="Mark an area with a circle: click the center, then the edge">Circle</button>
+      <button data-tool="Box" title="Mark an area with a rectangle: click one corner, then the opposite corner (drawn north-up)">Rectangle</button>
       <button data-tool="Volume">Volume</button>
       <button id="clear">Clear</button>
     </div>
@@ -105,7 +105,7 @@
       <input id="d-opacity" class="d-opacity" type="range" min="10" max="100" step="5" />
     </div>
     <div id="d-status" class="d-status" aria-live="polite"></div>
-    <h3>Measurement</h3>
+    <h3 id="d-measure-h">Measurement</h3>
     <div id="d-detail" class="result"></div>
     <button id="d-profile" class="d-profile" hidden>Elevation profile</button>
     <p id="d-meta" class="d-meta"></p>

@@ -536,8 +536,8 @@ function Guide() {
             <li>
               <UI>Circle</UI> and <UI>Rectangle</UI> tools (2D) to ring an area
               that needs attention, and <UI>Markup report (PDF)</UI>: a page for each
-              markup with a picture of the map around it, its measurement and its
-              description.
+              markup with a picture of the map around it, its measurement (Circle
+              and Rectangle have none) and its description.
             </li>
             <li>A 3D view with the point cloud and textured mesh.</li>
             <li>

@@ -22,7 +22,7 @@ import proj4 from 'proj4';
 import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
 import { computeVolume, computeChange, sampleHeights } from './volume.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, shapeText, vertexZFt, pointText } from './measure.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
 import { siteCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
@@ -34,7 +34,7 @@ import { setupOverlays } from './overlays.js';
 import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
-import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered } from './markuplayer.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, markupMapText, markupRowText } from './markuplayer.js';
 import { createEmpty, extend } from 'ol/extent.js';
 
 const $ = (id) => document.getElementById(id);
@@ -229,16 +229,16 @@ const finishedStyle = (f) => {
   const c = colorOf(f), ink = inkOn(c), n = String(f.get('n'));
   const dy = f.getGeometry().getType() === 'LineString' ? -14 : 0;
   const r = n.length > 2 ? 11 : 9;
-  const text = `${f.get('name') ? `${f.get('name')} · ` : ''}${f.get('label')}`;
+  const text = markupMapText(f.get('kind'), f.get('name'), f.get('label'));
   const key = `${c}|${n}|${dy}|${text}`;
-  labelCache[key] ??= [new Style({
+  labelCache[key] ??= [...(text ? [new Style({
     geometry: labelGeometry,
     text: new Text({
       text, font: 'bold 13px system-ui, sans-serif', overflow: true,
       fill: new Fill({ color: ink }), backgroundFill: new Fill({ color: c }), padding: [2, 5, 1, 4],
       textAlign: 'left', offsetX: r + 6, offsetY: dy,
     }),
-  }), new Style({
+  })] : []), new Style({
     geometry: labelGeometry,
     image: new CircleStyle({ radius: r, fill: new Fill({ color: ink }), stroke: new Stroke({ color: c, width: 2 }), displacement: [0, -dy] }),
     text: new Text({ text: n, font: 'bold 11px system-ui, sans-serif', fill: new Fill({ color: c }), offsetY: dy + 1, overflow: true }),
@@ -401,14 +401,14 @@ function shortLabel(geom) {
   return `${fmt(planarArea(toSite(geom.getCoordinates()[0]), crs.hToFt), 0)} ft²`;
 }
 
-// `shape`: 'circle' or 'box' while drawing with those tools, which adds the radius or the sides.
-function describe(geom, shape = '') {
+function describe(geom) {
   if (geom.getType() === 'LineString') return distanceText(toSite(geom.getCoordinates()), crs);
-  return shapeText(shape, toSite(geom.getCoordinates()[0]), crs);
+  return areaText(toSite(geom.getCoordinates()[0]), crs);
 }
 
-// Circle and Rectangle draw an ordinary Area (a polygon), so it saves, edits, shows in 3D and goes
-// in the report like any other. The circle is a 64-sided polygon; the rectangle is north-up.
+// Circle and Rectangle draw a Note: a polygon that marks an area needing attention, with a number,
+// name and description but no measurement. It saves, edits, shows in 3D and goes in the markup
+// report like any other markup. The circle is a 64-sided polygon; the rectangle is north-up.
 // OpenLayers would finish one on a second click at the same spot (no size at all, saved as 0 ft²),
 // so the second click only counts once it is at least 6 px from the first.
 let shapeStart = null; // map coordinate of the first click of the shape being drawn
@@ -419,8 +419,8 @@ const awayFromStart = (e) => {
   return !p || Math.hypot(e.pixel[0] - p[0], e.pixel[1] - p[1]) >= 6;
 };
 const SHAPES = {
-  Circle: { shape: 'circle', draw: { type: 'Circle', geometryFunction: startingAt(createRegularPolygon(64)), finishCondition: awayFromStart }, hint: 'Click the center, then click the edge.' },
-  Box: { shape: 'box', draw: { type: 'Circle', geometryFunction: startingAt(createBox()), finishCondition: awayFromStart }, hint: 'Click one corner, then the opposite corner. Rectangles are drawn north-up.' },
+  Circle: { draw: { type: 'Circle', geometryFunction: startingAt(createRegularPolygon(64)), finishCondition: awayFromStart }, hint: 'Click the center, then click the edge.' },
+  Box: { draw: { type: 'Circle', geometryFunction: startingAt(createBox()), finishCondition: awayFromStart }, hint: 'Click one corner, then the opposite corner. Rectangles are drawn north-up.' },
 };
 
 // --- Volume, change and profile runs, and the open DSMs: measurerun.js (shared with 3D).
@@ -482,12 +482,18 @@ function setTool(type) {
   draw = new Draw({ source: drawn, ...(sh ? sh.draw : { type: isVol ? 'Polygon' : type }), style: markupMode === 'view' ? scratchStyle : measureStyle });
   if (sh) $('result').textContent = sh.hint;
   draw.on('drawstart', (e) => {
-    e.feature.getGeometry().on('change', (ev) => { $('result').textContent = describe(ev.target, sh?.shape); });
+    if (sh) return; // a note shows no numbers while it is drawn
+    e.feature.getGeometry().on('change', (ev) => { $('result').textContent = describe(ev.target); });
   });
   draw.on('drawend', (e) => {
     const geom = e.feature.getGeometry();
     if (isVol) { finishVolume(e.feature); return; }
-    const detail = describe(geom, sh?.shape);
+    if (sh) {
+      finishMeasure(e.feature, { label: 'Note', detail: '', kind: 'Note' });
+      $('result').textContent = 'Note added. Name it and describe what needs attention.';
+      return;
+    }
+    const detail = describe(geom);
     finishMeasure(e.feature, { label: shortLabel(geom), detail, kind: type === 'LineString' ? 'Distance' : 'Area' });
     $('result').textContent = detail;
   });
@@ -573,7 +579,8 @@ async function commitModify(e) {
   const kind = f.get('kind');
   let label, detail;
   try {
-    if (kind === 'Distance') { label = `${fmt(planarLength(open, crs.hToFt))} ft`; detail = distanceText(open, crs); }
+    if (isNote(kind)) { label = 'Note'; detail = ''; }
+    else if (kind === 'Distance') { label = `${fmt(planarLength(open, crs.hToFt))} ft`; detail = distanceText(open, crs); }
     else if (kind === 'Volume') ({ label, detail } = await runner.volumeMarkup(flight, open, z ? vertexZFt(open, crs) : null));
     else { label = shortLabel(geom); detail = areaText(open, crs); }
   } catch (err) { if (before) f.setGeometry(before); $('result').textContent = `Not changed: ${err.message}`; return; }
@@ -641,7 +648,7 @@ const byNumber = (a, b) => (Number(a.get('n')) || 1e9) - (Number(b.get('n')) || 
 // A saved markup changes only for its maker and signed-in staff (the app's `mine`;
 // a reply without it, as in dev, leaves every saved markup editable).
 const canEdit = (f) => (isSaved(f) ? markupMode === 'edit' && f.get('mine') !== false : true);
-const rowText = (f) => `${f.get('name') || f.get('kind')}: ${String(f.get('label')).replace('Volume · ', '')}`;
+const rowText = (f) => markupRowText(f.get('kind'), f.get('name'), f.get('label'));
 
 function savedFeature(m) {
   const f = geojson.readFeature({ type: 'Feature', geometry: m.geometry, properties: {} });
@@ -752,6 +759,7 @@ function openDetails(f) {
   $('d-read-name').textContent = f.get('name') || 'Untitled';
   $('d-read-desc').textContent = f.get('description') || 'No description.';
   $('d-detail').textContent = f.get('detail') ?? '';
+  $('d-detail').hidden = $('d-measure-h').hidden = isNote(f.get('kind')); // a note has no measurement
   const when = f.get('createdAt') ? ` on ${localDateTime(f.get('createdAt'))}` : '';
   $('d-meta').textContent = isSaved(f)
     ? `Saved by ${f.get('by') ?? 'unknown'}${when}. ${markupMode === 'edit' ? 'Everyone with access sees it.' : 'Read-only on this link.'}`
@@ -788,7 +796,7 @@ function openEmptyDetails() {
   $('d-title').textContent = 'Details';
   $('d-empty').textContent = finished().length
     ? 'Click a measurement on the map (with Pan) or in the list on the left to name it and add a description.'
-    : 'No measurements yet. Draw one with Distance, Area, Circle, Rectangle or Volume, then name it and add a description here.';
+    : 'No markups yet. Measure with Distance, Area or Volume, or mark a spot with Circle or Rectangle, then name it and add a description here.';
   $('d-empty').hidden = false;
   $('d-body').hidden = true;
   showPanel(true);

@@ -51,3 +51,19 @@ export function numberBadge(n, bg, fg, doc = document) {
 export function fillNumbered(el, n, text, bg, fg, doc = document) {
   el.replaceChildren(numberBadge(n, bg, fg, doc), doc.createTextNode(text));
 }
+
+// Notes (drawn with Circle or Rectangle) mark an area that needs attention: they carry no
+// measurement, only a number, a name and a description.
+export const isNote = (kind) => kind === 'Note';
+
+/** The text after the number on the map (2D and 3D): a note shows only its name, if it has one. */
+export function markupMapText(kind, name, label) {
+  if (isNote(kind)) return name || '';
+  return `${name ? `${name} · ` : ''}${label}`;
+}
+
+/** The text after the number in the sidebar list. */
+export function markupRowText(kind, name, label) {
+  if (isNote(kind)) return name || 'Note';
+  return `${name || kind}: ${String(label).replace('Volume · ', '')}`;
+}

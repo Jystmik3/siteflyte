@@ -127,8 +127,9 @@ export function buildReport(JsPDF, data) {
   if (data.overview) image(data.overview, 330);
   rule();
   for (const it of data.items) {
+    const note = it.kind === 'Note';
     const title = `${it.n}.  ${it.name || it.kind}`;
-    const right = `${it.kind}: ${it.label}`;
+    const right = note ? (it.name ? 'Note' : '') : `${it.kind}: ${it.label}`; // an unnamed note already reads "Note"
     if (y + 14 > H - M - 20) { doc.addPage(); y = M; }
     // The measurement keeps its room (up to half the line); the name takes the rest.
     const rightW = Math.min(widthOf(right, 10, false), CW / 2);
@@ -149,8 +150,10 @@ export function buildReport(JsPDF, data) {
     text(it.name || it.kind, M + 30, y + 16, { size: 16, bold: true, maxW: CW - 30 });
     y += 34;
     image(it.image, 380);
-    para(it.detail || `${it.kind}: ${it.label}`, { size: 10 });
-    y += 8;
+    if (it.kind !== 'Note') { // a note has no measurement
+      para(it.detail || `${it.kind}: ${it.label}`, { size: 10 });
+      y += 8;
+    }
     para('Description', { size: 11, bold: true });
     para(it.description || 'No description.', { size: 10, color: it.description ? INK : GREY });
     if (it.by || it.madeText) {

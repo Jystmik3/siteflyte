@@ -45,7 +45,8 @@ export function publicBy(by: string): string {
 
 const NOT_YOURS = "Only the person who made this markup, or the site's staff can change it.";
 
-const KINDS = ["Distance", "Area", "Volume"] as const;
+// A Note (Circle or Rectangle in 2D) marks an area that needs attention: a polygon, no measurement.
+const KINDS = ["Distance", "Area", "Volume", "Note"] as const;
 const MAX_PER_SITE = 500;
 // A markup body: up to 2000 points plus text.
 const MAX_JSON_BYTES = 256 * 1024;

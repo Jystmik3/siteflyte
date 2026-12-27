@@ -10,13 +10,14 @@ import { releaseCrsClaim } from "./siteCrs";
  *   delete   flight.json's text goes into deleted_flights, then only flight.json is removed
  *            from R2. Every listing reads flight.json, so the flight is gone from all of them
  *            at once; its packs stay in `sites/<code>/<yyyymmdd>/`.
- *   restore  (owner) flight.json is written back, if no flight is live on that date and the
+ *   restore  (owner) flight.json is written back, if no flight is live under its key and the
  *            packs it names are still there.
  *   purge    (owner: "Delete permanently", or the daily sweep after 30 days) everything under
  *            the date's folder is removed.
  *
- * While a date has a flight in the trash, no new flight can be uploaded or converted for it
- * (flights.ts, converter.ts): other objects under the folder could collide.
+ * A flight in the trash keeps its key: no new upload or conversion may use that folder
+ * (flights.ts, converter.ts), since other objects under it could collide. A new upload for
+ * the same date gets the next free key instead ("-02" and so on).
  */
 
 type Env = { DB: D1Database; files: R2Bucket };
@@ -222,7 +223,7 @@ async function claim(
 
 /**
  * Puts a deleted flight back: writes its flight.json again. Refused on a closed site, when
- * the date has a live flight, or when a pack it names is no longer there.
+ * its key has a live flight, or when a pack it names is no longer there.
  */
 export async function restoreFlight(
   env: Env,

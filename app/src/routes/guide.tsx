@@ -296,7 +296,7 @@ function Guide() {
             once. For 30 days it is listed under <UI>Recently deleted</UI> on
             the site's Manage page, where an owner can <UI>Restore</UI> it or{" "}
             <UI>Delete permanently</UI>; after 30 days it is removed for good.
-            Until then no new flight can be uploaded for that date.
+            A new upload for that date meanwhile is added as another flight.
           </p>
           <p>
             A photo, panorama, video, plan or markup you delete works the same

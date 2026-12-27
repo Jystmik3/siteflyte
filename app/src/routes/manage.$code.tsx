@@ -201,7 +201,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
         <Block
           title="Recently deleted"
           description={
-            "A deleted flight, photo, panorama, video, plan or markup can be restored for 30 days; after that it is removed for good. Until a deleted flight is restored or removed, no new flight can be uploaded for its date." +
+            "A deleted flight, photo, panorama, video, plan or markup can be restored for 30 days; after that it is removed for good." +
             (data.owner ? "" : " An owner can restore these.") +
             (data.site.closedAt ? " While the site is closed, only markups can be restored." : "")
           }

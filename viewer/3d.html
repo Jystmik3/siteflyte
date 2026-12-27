@@ -28,16 +28,9 @@
       <button data-detail="normal" class="on">Normal</button>
       <button data-detail="high">High</button>
     </div>
-    <h2 id="measure-title">Measure</h2>
-    <div class="tools">
-      <button data-tool="none" class="on">Pan</button>
-      <button data-tool="Point">Point</button>
-      <button data-tool="Distance">Distance</button>
-      <button data-tool="Area">Area</button>
-      <button data-tool="Note" title="Mark an area with any outline: click each corner, double-click to finish. Shows its name, not a measurement">Shape</button>
-      <button data-tool="Volume">Volume</button>
-      <button id="clear">Clear</button>
-    </div>
+    <h2 id="measure-title">Markups</h2>
+    <p class="hint tools-where">Measure and mark up with the tools on the view's left edge.</p>
+    <div class="clear-row"><button id="clear" class="clear-btn">Clear</button></div>
     <div id="vol-opts" class="volopts" hidden>
       <label>Base surface
         <select id="vol-base">
@@ -60,6 +53,16 @@
     <div id="status" class="result">Loading…</div>
   </aside>
   <div id="view"></div>
+  <div class="tools maptools" id="maptools" role="toolbar" aria-label="Markup tools">
+      <button data-tool="none" class="on" data-label="Pan" aria-label="Pan" title="Pan: move the map and click a markup to open it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l13 7.5-5.5 1.5L11 18z"/></svg></button>
+      <span class="maptools-sep" aria-hidden="true"></span>
+      <button data-tool="Distance" data-label="Distance" aria-label="Distance" title="Distance: click points on the point cloud, double-click or Enter to finish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18L18 6"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg></button>
+      <button data-tool="Area" data-label="Area" aria-label="Area" title="Area: click corners, double-click or Enter to finish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9l7-5 9 5-3 11H7z"/></svg></button>
+      <button data-tool="Volume" data-label="Volume" aria-label="Volume" title="Volume: outline a pile or hole, double-click or Enter to finish"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.5 3.1 2.6 7 2.6s7-1.1 7-2.6V6"/></svg></button>
+      <span class="maptools-sep" aria-hidden="true"></span>
+      <button data-tool="Point" data-label="Point" aria-label="Point" title="Point: drop a pin; it keeps the spot's coordinates and elevation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-6-6-10.5a6 6 0 0 1 12 0C18 15 12 21 12 21z"/><circle cx="12" cy="10.5" r="2"/></svg></button>
+      <button data-tool="Note" data-label="Polygon" aria-label="Polygon" title="Polygon: mark an area with any outline. Click each corner, double-click or Enter to finish"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9l7-5 9 5-3 11H7z" stroke-dasharray="3.2 2.4"/></svg></button>
+  </div>
   <aside id="details" class="details" aria-label="Measurement details" hidden>
     <div class="details-head">
       <h2 id="d-title">Measurement</h2>

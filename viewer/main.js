@@ -34,8 +34,8 @@ import { setupOverlays } from './overlays.js';
 import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
-import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, markupMapText, markupRowText } from './markuplayer.js';
-import { createEmpty, extend } from 'ol/extent.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, isPin, pinLabel, markupMapText, markupRowText } from './markuplayer.js';
+import { createEmpty, extend, buffer } from 'ol/extent.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -212,6 +212,7 @@ const inkOn = (hex) => {
 let selected = null; // the measurement open in the details panel
 let reporting = false; // the markup report is copying the map: every markup drawn, hidden or not
 const halo = new Style({ stroke: new Stroke({ color: '#ffffff', width: 7 }) });
+const pinHalo = new Style({ image: new CircleStyle({ radius: 15, stroke: new Stroke({ color: '#ffffff', width: 3 }) }) }); // a selected pin
 // The number sits in its own circle, in the contrasting color, so "1" next to "30.94 ft" can't be
 // read as "130.94 ft". The circle and the label share one anchor (the line's middle, or the
 // area's inside point), the label running to the right of the circle.
@@ -243,7 +244,8 @@ const finishedStyle = (f) => {
     image: new CircleStyle({ radius: r, fill: new Fill({ color: ink }), stroke: new Stroke({ color: c, width: 2 }), displacement: [0, -dy] }),
     text: new Text({ text: n, font: 'bold 11px system-ui, sans-serif', fill: new Fill({ color: c }), offsetY: dy + 1, overflow: true }),
   })];
-  return [...(f === selected ? [halo] : []), lineStyle(c, opacityOf(f)), ...labelCache[key]];
+  const isPinGeom = f.getGeometry().getType() === 'Point';
+  return [...(f === selected ? [isPinGeom ? pinHalo : halo] : []), lineStyle(c, opacityOf(f)), ...labelCache[key]];
 };
 const measures = new VectorLayer({ source: drawn, style: (f) => {
   if (!f.get('n')) return markupMode === 'view' ? scratchStyle : measureStyle;
@@ -406,7 +408,7 @@ function describe(geom) {
   return areaText(toSite(geom.getCoordinates()[0]), crs);
 }
 
-// Circle, Rectangle and Shape (any outline) draw a Note: a polygon that marks an area needing attention, with a number,
+// Circle, Rectangle and Polygon (any outline; the 'Shape' tool) draw a Note: a polygon that marks an area needing attention, with a number,
 // name and description but no measurement. It saves, edits, shows in 3D and goes in the markup
 // report like any other markup. The circle is a 64-sided polygon; the rectangle is north-up.
 // OpenLayers would finish one on a second click at the same spot (no size at all, saved as 0 ft²),
@@ -421,7 +423,7 @@ const awayFromStart = (e) => {
 const SHAPES = {
   Circle: { draw: { type: 'Circle', geometryFunction: startingAt(createRegularPolygon(64)), finishCondition: awayFromStart }, hint: 'Click the center, then click the edge.' },
   Box: { draw: { type: 'Circle', geometryFunction: startingAt(createBox()), finishCondition: awayFromStart }, hint: 'Click one corner, then the opposite corner. Rectangles are drawn north-up.' },
-  Shape: { draw: { type: 'Polygon' }, hint: 'Click each corner of the shape; double-click the last one to finish.' },
+  Shape: { draw: { type: 'Polygon' }, hint: 'Click each corner of the polygon; double-click the last one to finish.' },
 };
 
 // --- Volume, change and profile runs, and the open DSMs: measurerun.js (shared with 3D).
@@ -442,26 +444,26 @@ $('vol-base').onchange = () => { $('vol-custom-wrap').hidden = $('vol-base').val
 $('vol-custom').onchange = runVolume;
 $('vol-full').onchange = runVolume;
 
-// --- Point: click the map to read one point's coordinates and its height on the surface model
-// (the full-detail one, like Volume). A readout only: nothing is saved. In compare, the height is
-// from the date on the clicked side of the divider.
-const pointSrc = new VectorSource();
-map.addLayer(new VectorLayer({ source: pointSrc, zIndex: 101, style: new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: SAVED }), stroke: new Stroke({ color: '#ffffff', width: 2 }) }) }) }));
-let pointRun = 0;
-async function readPoint(e) {
-  const run = ++pointRun;
+// --- Point: click the map to drop a numbered pin there. It is saved like any markup (named,
+// described, in the list and the report), and keeps the spot's coordinates and its height on the
+// surface model (the full-detail one, like Volume). In compare, the height is from the date on the
+// clicked side of the divider.
+let pointRun = 0; // bumped by a tool change or Clear: a pin still reading its height is dropped
+async function placePin(e) {
+  const run = pointRun; // a second click while this one reads its height drops a second pin
   const [x, y] = transform(e.coordinate, 'EPSG:3857', crs.key);
   const fl = view.compare ? (sideAt(e.pixel) === 1 ? view.a : view.b) : flight;
-  const show = (zFt, noZ) => { $('result').textContent = pointText(x, y, zFt, crs.label, noZ) + (view.compare ? `  (${fl.date})` : ''); };
-  pointSrc.clear();
-  pointSrc.addFeature(new Feature(new Point(e.coordinate)));
-  show(NaN, 'reading…');
-  try {
-    const [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]);
-    if (run === pointRun) show(zFt);
-  } catch (err) { if (run === pointRun) show(NaN, 'no surface model for this date'); console.warn(err); }
+  $('result').textContent = 'Reading the elevation…';
+  let zFt = NaN;
+  try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { console.warn(err); }
+  if (run !== pointRun) return; // the tool changed meanwhile
+  const detail = pointText(x, y, zFt, crs.label, 'no surface model for this date') + (view.compare ? `  (${fl.date})` : '');
+  const f = new Feature(new Point(e.coordinate));
+  finishMeasure(f, { label: pinLabel(zFt, fmt), detail, kind: 'Point' });
+  drawn.addFeature(f); // after its properties, as Draw does
+  $('result').textContent = detail;
 }
-function clearPoint() { pointRun++; pointSrc.clear(); }
+function clearPoint() { pointRun++; }
 
 let draw = null, tool = 'none';
 function setTool(type) {
@@ -475,7 +477,7 @@ function setTool(type) {
   if (type === 'none') return;
   if (type === 'Point') {
     map.getTargetElement().style.cursor = 'crosshair';
-    $('result').textContent = 'Click the map to read a point\'s coordinates and elevation.';
+    $('result').textContent = 'Click the map to drop a pin. It keeps the spot\'s coordinates and elevation.';
     return;
   }
   const isVol = type === 'Volume';
@@ -530,7 +532,7 @@ const modify = new Modify({ features: editTarget });
 map.addInteraction(modify);
 let editBusy = false; // one edit at a time: the next waits until this one is saved
 function syncModify() {
-  const want = !draw && selected && canEdit(selected) && drawn.hasFeature(selected) ? selected : null;
+  const want = !draw && tool === 'none' && selected && canEdit(selected) && drawn.hasFeature(selected) ? selected : null; // edits only with Pan
   if (editTarget.getLength() === (want ? 1 : 0) && (!want || editTarget.item(0) === want)) return;
   editTarget.clear();
   if (want) editTarget.push(want);
@@ -547,6 +549,7 @@ async function commitModify(e) {
   const before = modifyBefore;
   modifyBefore = null;
   const geom = f.getGeometry();
+  if (geom.getType() === 'Point') { await commitPin(f, before, e.mapBrowserEvent?.pixel); return; }
   const isLine = geom.getType() === 'LineString';
   const ringOf = (g) => (isLine ? g.getCoordinates() : g.getCoordinates()[0]);
   const old = before ? ringOf(before) : [];
@@ -585,20 +588,7 @@ async function commitModify(e) {
     else if (kind === 'Volume') ({ label, detail } = await runner.volumeMarkup(flight, open, z ? vertexZFt(open, crs) : null));
     else { label = shortLabel(geom); detail = areaText(open, crs); }
   } catch (err) { if (before) f.setGeometry(before); $('result').textContent = `Not changed: ${err.message}`; return; }
-  if (isSaved(f)) {
-    try {
-      const geometry = JSON.parse(geojson.writeGeometry(geom, { decimals: 9 }));
-      const m = await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'PATCH', body: JSON.stringify({ geometry, label, detail }) });
-      f.setProperties({ label: m.label, detail: m.detail });
-    } catch (err) {
-      if (before) f.setGeometry(before);
-      $('result').textContent = `Not saved: ${err.message}`;
-      measures.changed();
-      return;
-    }
-  } else { f.setProperties({ label, detail }); saveScratch(); }
-  renderMeasureList();
-  measures.changed();
+  if (!(await storeShape(f, before, label, detail))) return;
   if (profileOf === f) openProfile(f);
   if (f === selected) {
     $('d-detail').textContent = f.get('detail');
@@ -609,6 +599,50 @@ async function commitModify(e) {
       runVolume();
     } else $('result').textContent = f.get('detail');
   }
+}
+
+// Saves a reshaped (or moved) markup's geometry with its new label and detail; false when it could
+// not be saved, the shape then put back as it was.
+async function storeShape(f, before, label, detail) {
+  if (isSaved(f)) {
+    try {
+      const geometry = JSON.parse(geojson.writeGeometry(f.getGeometry(), { decimals: 9 }));
+      const m = await api(`${MARKUPS_URL}/${f.get('id')}`, { method: 'PATCH', body: JSON.stringify({ geometry, label, detail }) });
+      f.setProperties({ label: m.label, detail: m.detail });
+    } catch (err) {
+      if (before) f.setGeometry(before);
+      $('result').textContent = `Not saved: ${err.message}`;
+      measures.changed();
+      return false;
+    }
+  } else { f.setProperties({ label, detail }); saveScratch(); }
+  renderMeasureList();
+  measures.changed();
+  return true;
+}
+
+// A pin dragged to a new spot: its elevation is read again there. One placed in 3D keeps a height
+// (now the surface model's at the new spot).
+// In compare, the height is from the date on the side it was dropped on.
+async function commitPin(f, before, pixel) {
+  const c = f.getGeometry().getCoordinates();
+  const was = before?.getCoordinates();
+  if (was && was[0] === c[0] && was[1] === c[1]) return;
+  const [x, y] = transform(c, 'EPSG:3857', crs.key);
+  const fl = view.compare && pixel ? (sideAt(pixel) === 1 ? view.a : view.b) : flight;
+  let zFt = NaN, readFailed = false;
+  try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { readFailed = true; console.warn(err); }
+  const had3d = was && Number.isFinite(was[2]);
+  if (readFailed || (had3d && !Number.isFinite(zFt))) { // keep the good height rather than lose it
+    if (before) f.setGeometry(before);
+    $('result').textContent = readFailed ? 'Not moved: the elevation could not be read. Try again.' : 'Not moved: no surface height there. Move it onto the DSM.';
+    return;
+  }
+  if (had3d) f.getGeometry().setCoordinates([c[0], c[1], zFt / crs.vToFt], 'XYZ');
+  else f.getGeometry().setCoordinates([c[0], c[1]], 'XY');
+  const detail = pointText(x, y, zFt, crs.label) + (view.compare ? `  (${fl.date})` : '');
+  if (!(await storeShape(f, before, pinLabel(zFt, fmt), detail))) return;
+  if (f === selected) { $('d-detail').textContent = f.get('detail'); $('result').textContent = f.get('detail'); }
 }
 
 // --- Elevation profile of the selected Distance line: this date's DSM, or both dates in compare.
@@ -761,11 +795,14 @@ function openDetails(f) {
   $('d-read-desc').textContent = f.get('description') || 'No description.';
   $('d-detail').textContent = f.get('detail') ?? '';
   $('d-detail').hidden = $('d-measure-h').hidden = isNote(f.get('kind')); // a note has no measurement
+  $('d-measure-h').textContent = isPin(f.get('kind')) ? 'Location' : 'Measurement';
   const when = f.get('createdAt') ? ` on ${localDateTime(f.get('createdAt'))}` : '';
   $('d-meta').textContent = isSaved(f)
     ? `Saved by ${f.get('by') ?? 'unknown'}${when}. ${markupMode === 'edit' ? 'Everyone with access sees it.' : 'Read-only on this link.'}`
     : 'Only in this browser.';
-  if (editable) $('d-meta').textContent += ' To adjust it, use Pan: drag a corner, drag a line to add a corner, Alt+click a corner to remove it.';
+  if (editable) $('d-meta').textContent += isPin(f.get('kind'))
+    ? ' To move it, use Pan and drag the pin.'
+    : ' To adjust it, use Pan: drag a corner, drag a line to add a corner, Alt+click a corner to remove it.';
   $('d-delete').hidden = !editable;
   $('d-style').hidden = !editable;
   $('d-profile').hidden = f.get('kind') !== 'Distance';
@@ -797,7 +834,7 @@ function openEmptyDetails() {
   $('d-title').textContent = 'Details';
   $('d-empty').textContent = finished().length
     ? 'Click a measurement on the map (with Pan) or in the list on the left to name it and add a description.'
-    : 'No markups yet. Measure with Distance, Area or Volume, or mark a spot with Circle, Rectangle or Shape, then name it and add a description here.';
+    : 'No markups yet. Measure with Distance, Area or Volume, or mark something with Point, Circle, Rectangle or Polygon (the tools on the map), then name it and add a description here.';
   $('d-empty').hidden = false;
   $('d-body').hidden = true;
   showPanel(true);
@@ -965,7 +1002,7 @@ drawn.on('removefeature', (e) => {
 const markupAt = (pixel) => map.forEachFeatureAtPixel(pixel, (f) => (f.get('n') ? f : undefined), { layerFilter: (l) => l === measures, hitTolerance: 6 });
 map.on('singleclick', (e) => {
   if (draw || plans.editing()) return;
-  if (tool === 'Point') { readPoint(e); return; }
+  if (tool === 'Point') { placePin(e); return; }
   const p = panos.panoAt(e.pixel);
   if (p) { panos.open(p, e.coordinate, e.pixel); return; }
   if (e.originalEvent.altKey && selected) return; // Alt+click removes a corner of the selected markup (Modify)
@@ -1132,6 +1169,12 @@ function copyMap() {
   } catch { return null; } // a basemap without CORS taints the canvas: the page says "No picture"
 }
 
+// What a markup's picture shows: its shape, or about 100 ft around a pin.
+const picExtent = (f) => {
+  const g = f.getGeometry();
+  return g.getType() === 'Point' ? buffer(g.getExtent(), 30) : g.getExtent();
+};
+
 // Moves the map to `extent`, waits for every tile (at most 20 s), then copies it. Never rejects:
 // a picture that could not be made is null, and one taken before all tiles came is marked partial.
 function snapshotAt(extent) {
@@ -1190,13 +1233,13 @@ async function makeReport() {
     moved = true;
     selected = null; syncModify(); measures.changed();
     const all = createEmpty();
-    for (const it of items) extend(all, it.feature.getGeometry().getExtent());
+    for (const it of items) extend(all, picExtent(it.feature));
     cover.say('Copying the overview map…');
     const overview = await snapshotAt(all);
     for (const [i, it] of items.entries()) {
       cover.say(`Copying markup ${i + 1} of ${items.length}…`);
       selected = it.feature; measures.changed();
-      it.image = await snapshotAt(it.feature.getGeometry().getExtent());
+      it.image = await snapshotAt(picExtent(it.feature));
       it.madeText = it.createdAt ? localDateTime(it.createdAt) : '';
     }
     const now = new Date();

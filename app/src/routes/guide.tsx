@@ -328,12 +328,15 @@ function Guide() {
               and nobody else's view changes.
             </li>
             <li>
-              <UI>Circle</UI> and <UI>Rectangle</UI> tools (2D) and a{' '}
-              <UI>Shape</UI> tool (2D and 3D, any outline) to mark an area that
-              needs attention. They show the name you give them, not a measurement.
+              A tool bar on the left edge of the map (and the 3D view): Pan, then
+              the measure tools (Distance, Area, Volume), then the marking tools.{' '}
+              <UI>Point</UI> drops a numbered pin that keeps the spot's coordinates
+              and elevation. <UI>Circle</UI>, <UI>Rectangle</UI> (2D) and{' '}
+              <UI>Polygon</UI> (any outline) mark an area that needs attention and show
+              the name you give them, not a measurement. Hover a tool to see its name.{' '}
               <UI>Markup report (PDF)</UI>: a page for each markup with a picture of
-              the map around it, its measurement (Circle, Rectangle and Shape have
-              none) and its description.
+              the map around it, its measurement or location (Circle, Rectangle and
+              Polygon have none) and its description.
             </li>
             <li>A 3D view with the point cloud and textured mesh.</li>
             <li>

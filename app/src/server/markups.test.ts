@@ -33,6 +33,15 @@ describe("parseMarkup", () => {
     expect(parseMarkup({ kind: "Pin", label: "Note", detail: "", geometry: { type: "Polygon", coordinates: [ring2] } })).toBeNull();
   });
 
+  it("takes a Point as one spot only", () => {
+    const p = parseMarkup({ kind: "Point", label: "El. 5,280.12 ft", detail: "X", geometry: { type: "Point", coordinates: [-100.0, 40.0, 5280.12] } });
+    expect(p?.kind).toBe("Point");
+    expect(p?.geometry).toEqual({ type: "Point", coordinates: [-100.0, 40.0, 5280.12] });
+    expect(parseMarkup({ kind: "Point", label: "a", detail: "", geometry: { type: "Point", coordinates: [-100.0, 140.0] } })).toBeNull();
+    expect(parseMarkup({ kind: "Point", label: "a", detail: "", geometry: { type: "Polygon", coordinates: [ring2] } })).toBeNull();
+    expect(parseMarkup({ kind: "Area", label: "a", detail: "", geometry: { type: "Point", coordinates: [-100.0, 40.0] } })).toBeNull();
+  });
+
   it("rejects bad heights and extra coordinates", () => {
     const geom = (c: unknown[]) => ({ kind: "Distance", label: "a", detail: "", geometry: { type: "LineString", coordinates: c } });
     expect(parseMarkup(geom([[-100.0, 40.0, "5800"], [-99.99, 40.0, 1]]))).toBeNull();

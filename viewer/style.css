@@ -213,7 +213,7 @@ body.details-open .profile { margin-right:calc(min(300px, 85vw) + 8px); }
 .profile-stats .profile-caution { border-left-color:#ffcc00; color:#ffcc00; }
 
 /* Public share links (site.json markups: "none"): the map alone, no measuring or markups. */
-body.no-measure #measure-title, body.no-measure .tools:not(#pt-detail), body.no-measure #vol-opts, body.no-measure #measure-hint,
+body.no-measure #measure-title, body.no-measure .tools-where, body.no-measure .clear-row, body.no-measure .tools:not(#pt-detail), body.no-measure #vol-opts, body.no-measure #measure-hint,
 body.no-measure #markups-label, body.no-measure #measure-list, body.no-measure #result, body.no-measure #details, body.no-measure #details-handle { display:none !important; }
 
 /* A flight replaced while the page is open (site.js watchFlightUpdates): one banner, not blocking. */
@@ -222,3 +222,22 @@ body.no-measure #markups-label, body.no-measure #measure-list, body.no-measure #
 /* A markup's number in its own circle, so it can't be read as part of the value beside it. */
 .mnum { display:inline-block; box-sizing:border-box; min-width:18px; height:18px; padding:0 4px; margin:0 6px 0 0; border-radius:9px; font:700 11px/18px system-ui, sans-serif; text-align:center; vertical-align:middle; font-variant-numeric:tabular-nums; }
 .m3-label .mnum { margin-left:-4px; }
+
+/* Markup tools: a floating icon bar on the map's (or 3D view's) left edge. Pan, then the measure
+   tools, then the marking tools, each group split by a line. The name shows beside the icon on hover. */
+.maptools { grid-area:map; align-self:start; justify-self:start; z-index:7; margin:12px 0 0 26px; max-height:calc(100% - 24px); overflow-y:auto; scrollbar-width:none; display:flex; flex-direction:column; flex-wrap:nowrap; gap:2px; padding:4px; background:rgba(29,33,40,.94); border:1px solid var(--line); border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,.35); }
+.maptools button { position:relative; width:36px; height:36px; padding:0; display:grid; place-items:center; background:none; border:1px solid transparent; border-radius:8px; color:var(--text); }
+.maptools button:hover { background:#2c323c; }
+.maptools button.on { background:var(--accent); border-color:var(--accent); }
+.maptools button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.maptools svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.maptools-sep { display:block; height:1px; margin:3px 4px; background:var(--line); }
+.maptools button::after { content:attr(data-label); position:absolute; left:calc(100% + 8px); top:50%; transform:translateY(-50%); padding:3px 8px; border-radius:6px; background:#0d0f12; color:#fff; font-size:12px; white-space:nowrap; pointer-events:none; opacity:0; transition:opacity .12s; }
+.maptools button:hover::after, .maptools button:focus-visible::after { opacity:1; }
+@media (hover:none) { .maptools button::after { display:none; } }
+.clear-row { margin-top:6px; }
+.clear-btn { background:#262b33; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; }
+.tools-where { margin:0 0 4px; }
+.cmp-on .maptools { margin-top:12px; }
+/* The video panel opens beside the tool bar, not over it. */
+.vid { margin-left:72px; width:min(var(--vid-width, 440px), calc(100% - 84px)); }

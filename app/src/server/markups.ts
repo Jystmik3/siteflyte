@@ -45,8 +45,9 @@ export function publicBy(by: string): string {
 
 const NOT_YOURS = "Only the person who made this markup, or the site's staff can change it.";
 
-// A Note (Circle, Rectangle or Shape in 2D; Shape in 3D) marks an area that needs attention: a polygon, no measurement.
-const KINDS = ["Distance", "Area", "Volume", "Note"] as const;
+// A Note (Circle, Rectangle or Polygon in 2D; Polygon in 3D) marks an area that needs attention: a polygon, no measurement.
+// A Point is a numbered pin at one spot; its label and detail hold the spot's elevation and coordinates.
+const KINDS = ["Distance", "Area", "Volume", "Note", "Point"] as const;
 const MAX_PER_SITE = 500;
 // A markup body: up to 2000 points plus text.
 const MAX_JSON_BYTES = 256 * 1024;
@@ -222,6 +223,7 @@ function parseText(body: unknown): Editable | null {
 // [lon, lat] from the 2D map, or [lon, lat, z] picked in 3D (z: height in the site's vertical units).
 type Coord = [number, number] | [number, number, number];
 type Geometry =
+  | { type: "Point"; coordinates: Coord }
   | { type: "LineString"; coordinates: Coord[] }
   | { type: "Polygon"; coordinates: Coord[][] };
 
@@ -252,10 +254,13 @@ export function parseMarkup(body: unknown) {
     return pts.map((p) => (withZ ? [p[0], p[1], p[2]] : [p[0], p[1]]) as Coord);
   };
   let geometry: Geometry | null = null;
-  if (g.type === "LineString" && kind === "Distance") {
+  if (g.type === "Point" && kind === "Point") {
+    const c = line([g.coordinates], 1);
+    if (c) geometry = { type: "Point", coordinates: c[0] };
+  } else if (g.type === "LineString" && kind === "Distance") {
     const c = line(g.coordinates, 2);
     if (c) geometry = { type: "LineString", coordinates: c };
-  } else if (g.type === "Polygon" && kind !== "Distance") {
+  } else if (g.type === "Polygon" && kind !== "Distance" && kind !== "Point") {
     const rings = g.coordinates;
     const outer = Array.isArray(rings) && rings.length === 1 ? line(rings[0], 4) : null;
     if (outer) geometry = { type: "Polygon", coordinates: [outer] };

@@ -14,14 +14,14 @@ import { sampleHeights, profileAlong } from './volume.js';
 import { renderProfile } from './profile.js';
 import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
-import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, markupMapText, markupRowText } from './markuplayer.js';
+import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, isPin, pinLabel, markupMapText, markupRowText } from './markuplayer.js';
 
 const SAVED = '#ffcc00', SCRATCH = '#4fd1ff', DRAFT = '#ffffff';
 const PALETTE = [
   ['#ffcc00', 'Yellow'], ['#ff8c1a', 'Orange'], ['#ff3b30', 'Red'], ['#ff4fd8', 'Pink'],
   ['#a970ff', 'Purple'], ['#4fd1ff', 'Blue'], ['#34c759', 'Green'], ['#ffffff', 'White'], ['#000000', 'Black'],
 ];
-const MIN_PTS = { Distance: 2, Area: 3, Volume: 3, Note: 3 };
+const MIN_PTS = { Distance: 2, Area: 3, Volume: 3, Note: 3, Point: 1 };
 
 export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile, dataBase, $ }) {
   const P = proj4(siteDef.proj4);
@@ -129,7 +129,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     m.obj = null;
     if (!m.pts.every((p) => Number.isFinite(p[2]))) return; // heights still loading
     const key = ptsKey(m.pts);
-    if (m.pathKey !== key) { m.path = null; if (drag) m.pathKey = null; else drapeLine(m, key); } // re-drape once the drag ends, even if it is undone
+    if (m.pathKey !== key) { m.path = null; if (isPin(m.kind)) m.pathKey = key; else if (drag) m.pathKey = null; else drapeLine(m, key); } // a pin has no line to lay // re-drape once the drag ends, even if it is undone
     m.obj = makeShape(m.pts, m.kind !== 'Distance', colorOf(m), opacityOf(m), editing(m), m.path);
     instance.add(m.obj);
     // Label at the middle of a line's middle segment, or at the centroid of an area's vertices.
@@ -187,7 +187,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
     return res.json();
   }
-  const coordsOf = (g) => (g.type === 'LineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates[0] : []);
+  const coordsOf = (g) => (g.type === 'Point' ? [g.coordinates] : g.type === 'LineString' ? g.coordinates : g.type === 'Polygon' ? g.coordinates[0] : []);
   function fromSaved(s) {
     let c = coordsOf(s.geometry);
     if (s.geometry.type === 'Polygon' && c.length > 1 && c[0][0] === c.at(-1)[0] && c[0][1] === c.at(-1)[1]) c = c.slice(0, -1);
@@ -251,7 +251,6 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   // ---------- tools
   let tool = 'none';
   let draft = null; // { kind, pts, obj }
-  let marker = null; // Point readout
   let lastVolume = null; // { ring, z } of the volume shown in the result box
   const result = (t) => { $('result').textContent = t; };
   const ft = (z) => z * siteDef.vToFt;
@@ -265,7 +264,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (selected && markups.includes(selected)) paint(selected);
     if (t === 'none') return;
     result(t === 'Point'
-      ? 'Click the point cloud to read a point\'s coordinates and elevation.'
+      ? 'Click the point cloud to drop a pin. It keeps the spot\'s coordinates and elevation.'
       : 'Click points on the point cloud. Double-click or press Enter to finish; Backspace removes the last point; Esc cancels.');
   }
   function cancelDraft() { if (draft) { dispose(draft.obj); draft = null; instance.notifyChange(); } }
@@ -277,12 +276,10 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (draft.pts.length >= 2 && !isNote(draft.kind)) result(draft.kind === 'Distance' ? distanceText(draft.pts, siteDef) : draft.pts.length >= 3 ? areaText(draft.pts, siteDef) : `${draft.pts.length} points`);
   }
   function addPoint(p) {
-    if (tool === 'Point') {
-      dispose(marker);
-      marker = makeShape([p], false, DRAFT);
-      instance.add(marker);
-      instance.notifyChange();
-      result(pointText(p[0], p[1], ft(p[2]), siteDef.label));
+    if (tool === 'Point') { // a pin: saved at once, like a finished markup
+      cancelDraft();
+      draft = { kind: 'Point', pts: [p], obj: null };
+      finish();
       return;
     }
     if (!draft) draft = { kind: tool, pts: [], obj: null };
@@ -295,7 +292,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   async function finish() {
     if (!draft) return;
     const d = draft;
-    if (d.pts.length < MIN_PTS[d.kind]) { result(`${isNote(d.kind) ? 'Shape' : d.kind} needs at least ${MIN_PTS[d.kind]} points.`); return; }
+    if (d.pts.length < MIN_PTS[d.kind]) { result(`${isNote(d.kind) ? 'Polygon' : d.kind} needs at least ${MIN_PTS[d.kind]} points.`); return; }
     draft = null;
     dispose(d.obj);
     const pts = d.pts;
@@ -319,6 +316,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   /** Label and detail of a measurement from its points (a volume is computed on this flight's DSM). */
   async function measureOf(kind, pts) {
     if (isNote(kind)) return { label: 'Note', detail: '' }; // Shape in 3D, or Circle/Rectangle/Shape in 2D: no measurement
+    if (isPin(kind)) { const [p] = pts; return { label: pinLabel(ft(p[2]), fmt), detail: pointText(p[0], p[1], ft(p[2]), siteDef.label) }; }
     if (kind === 'Distance') return { label: `${fmt(planarLength(pts, siteDef.hToFt))} ft`, detail: distanceText(pts, siteDef) };
     if (kind === 'Area') return { label: `${fmt(planarArea(pts, siteDef.hToFt), 0)} ft²`, detail: areaText(pts, siteDef) };
     result('Computing volume…');
@@ -328,6 +326,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   /** GeoJSON for the portal: [lon, lat, z], z in the site's vertical units; polygons closed. */
   function geometryOf(kind, pts) {
     const coordinates = pts.map((p) => { const [lon, lat] = toLonLat(p); return [round(lon, 9), round(lat, 9), round(p[2], 3)]; });
+    if (isPin(kind)) return { type: 'Point', coordinates: coordinates[0] };
     return kind === 'Distance' ? { type: 'LineString', coordinates } : { type: 'Polygon', coordinates: [[...coordinates, coordinates[0]]] };
   }
 
@@ -388,7 +387,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     const before = m.pts.map((p) => [...p]);
     if (e.altKey) {
       if (hit.insert) return;
-      if (m.pts.length <= MIN_PTS[m.kind]) { result(`${isNote(m.kind) ? 'Shape' : m.kind} needs at least ${MIN_PTS[m.kind]} points.`); return; }
+      if (m.pts.length <= MIN_PTS[m.kind]) { result(`${isNote(m.kind) ? 'Polygon' : m.kind} needs at least ${MIN_PTS[m.kind]} points.`); return; }
       m.pts.splice(hit.i, 1);
       paint(m);
       commitEdit(m, before);
@@ -415,7 +414,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     else d.m.pts[d.i] = p;
     d.moved = true;
     paint(d.m);
-    result(isNote(d.m.kind) ? '' : d.m.kind === 'Distance' ? distanceText(d.m.pts, siteDef) : areaText(d.m.pts, siteDef));
+    result(isNote(d.m.kind) ? '' : isPin(d.m.kind) ? pointText(p[0], p[1], ft(p[2]), siteDef.label) : d.m.kind === 'Distance' ? distanceText(d.m.pts, siteDef) : areaText(d.m.pts, siteDef));
   }
   const endDrag = (e) => {
     if (!drag) return;
@@ -448,7 +447,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     // The second click of a double-click finishes (dblclick) and adds no point.
     const again = lastUp && e.timeStamp - lastUp.t < 400 && Math.hypot(e.clientX - lastUp.x, e.clientY - lastUp.y) < 6;
     lastUp = { t: e.timeStamp, x: e.clientX, y: e.clientY };
-    if (again && draft) { down = null; lastUp = null; return; }
+    if (again && (draft || tool === 'Point')) { down = null; lastUp = null; return; } // a double-click drops one pin, not two
     down = null;
     const p = pickAt(e);
     if (p) addPoint(p); else result('No point there: click on the point cloud.');
@@ -585,11 +584,12 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     $('d-read-desc').textContent = m.description || 'No description.';
     $('d-detail').textContent = m.detail ?? '';
     $('d-detail').hidden = $('d-measure-h').hidden = isNote(m.kind); // a note has no measurement
+    $('d-measure-h').textContent = isPin(m.kind) ? 'Location' : 'Measurement';
     const when = m.createdAt ? ` on ${localDateTime(m.createdAt)}` : '';
     $('d-meta').textContent = (m.saved
       ? `Saved by ${m.by ?? 'unknown'}${when}. ${mode === 'edit' ? 'Everyone with access sees it.' : 'Read-only on this link.'}`
       : 'Only on this page.') + (m.picked ? ' Points picked in 3D.' : ' Drawn in 2D; shown on the surface here.') +
-      (editable ? ' To adjust it, use Pan: drag a corner, drag a middle dot to add a corner, Alt+click a corner to remove it.' : '');
+      (editable ? (isPin(m.kind) ? ' To move it, use Pan and drag the pin.' : ' To adjust it, use Pan: drag a corner, drag a middle dot to add a corner, Alt+click a corner to remove it.') : '');
     $('d-delete').hidden = !editable;
     $('d-style').hidden = !editable;
     $('d-profile').hidden = m.kind !== 'Distance';
@@ -627,7 +627,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
     if (m) openDetails(m);
     else {
       $('d-title').textContent = 'Details';
-      $('d-empty').textContent = 'No markups yet. Measure with Distance, Area or Volume, or mark an area with Shape, then name it and add a description here.';
+      $('d-empty').textContent = 'No markups yet. Measure with Distance, Area or Volume, or mark something with Point or Polygon (the tools on the view), then name it and add a description here.';
       $('d-empty').hidden = false;
       $('d-body').hidden = true;
       showPanel(true);
@@ -702,7 +702,7 @@ export function setupMeasure3d({ instance, site, siteDef, view, sets, flightFile
   };
 
   $('clear').onclick = async () => {
-    cancelDraft(); dispose(marker); marker = null; lastVolume = null;
+    cancelDraft(); lastVolume = null;
     if (mode === 'edit') {
       // Only the markups this person may change, as in 2D.
       const saved = markups.filter((m) => m.saved && canEdit(m));

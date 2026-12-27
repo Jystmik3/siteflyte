@@ -52,13 +52,19 @@ export function fillNumbered(el, n, text, bg, fg, doc = document) {
   el.replaceChildren(numberBadge(n, bg, fg, doc), doc.createTextNode(text));
 }
 
-// Notes (drawn with Circle, Rectangle or Shape) mark an area that needs attention: they carry no
+// Notes (drawn with Circle, Rectangle or Polygon) mark an area that needs attention: they carry no
 // measurement, only a number, a name and a description.
 export const isNote = (kind) => kind === 'Note';
+// A Point is a numbered pin at one spot. Its label is the spot's elevation ("El. 5,280.12 ft") and
+// its detail the full readout (coordinates and elevation).
+export const isPin = (kind) => kind === 'Point';
 
-/** The text after the number on the map (2D and 3D): a note shows only its name, if it has one. */
+/** Point's label from the spot's elevation in ft (NaN when there is no surface there). */
+export const pinLabel = (zFt, fmt) => (Number.isFinite(zFt) ? `El. ${fmt(zFt, 2)} ft` : 'No elevation');
+
+/** The text after the number on the map (2D and 3D): a note or a pin shows only its name, if it has one. */
 export function markupMapText(kind, name, label) {
-  if (isNote(kind)) return name || '';
+  if (isNote(kind) || isPin(kind)) return name || '';
   return `${name ? `${name} · ` : ''}${label}`;
 }
 

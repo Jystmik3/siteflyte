@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markupShown, readMarkupsOn, setupMarkupLayer, isNote, markupMapText, markupRowText } from './markuplayer.js';
+import { markupShown, readMarkupsOn, setupMarkupLayer, isNote, isPin, pinLabel, markupMapText, markupRowText } from './markuplayer.js';
 
 const store = () => {
   const m = new Map();
@@ -69,4 +69,15 @@ test('notes show only their name; measurements show the measurement', () => {
   assert.equal(markupRowText('Note', 'Crack', 'Note'), 'Crack');
   assert.equal(markupRowText('Volume', '', 'Volume · 4.0 yd³ cut'), 'Volume: 4.0 yd³ cut');
   assert.equal(markupRowText('Distance', 'Curb', '30.94 ft'), 'Curb: 30.94 ft');
+});
+
+test('a Point pin shows its name on the map and its elevation in the list', () => {
+  assert.ok(isPin('Point') && !isPin('Note') && !isNote('Point'));
+  const fmt = (v, d) => v.toFixed(d);
+  assert.equal(pinLabel(5280.123, fmt), 'El. 5280.12 ft');
+  assert.equal(pinLabel(NaN, fmt), 'No elevation');
+  assert.equal(markupMapText('Point', '', 'El. 5280.12 ft'), '');
+  assert.equal(markupMapText('Point', 'Manhole', 'El. 5280.12 ft'), 'Manhole');
+  assert.equal(markupRowText('Point', '', 'El. 5280.12 ft'), 'Point: El. 5280.12 ft');
+  assert.equal(markupRowText('Point', 'Manhole', 'El. 5280.12 ft'), 'Manhole: El. 5280.12 ft');
 });

@@ -243,6 +243,11 @@ first (on a fork: "Sync fork" on GitHub), and push any commits of your own: GitH
 the converter from what is on GitHub. Migrations only ever add to the database. The
 converter keeps its key.
 
+Before anything else it checks for uncommitted changes, and stops if there are any. The
+update builds from the files in your folder, not from the last commit, so an unfinished
+edit would go live. Commit your changes first. To deploy them anyway, add `--allow-changes`.
+New files outside `app/`, `viewer/` and `converter/` don't count.
+
 What an update does, for each copy:
 
 1. Builds and type checks the app. If that fails it stops, and the database is not touched.

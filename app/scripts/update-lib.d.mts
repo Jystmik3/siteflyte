@@ -61,3 +61,4 @@ export function releaseProblems(input: {
   converterDeployed: boolean;
 }): string[];
 export function newestMigration(fileNames: string[]): string | null;
+export function uncommittedProblem(porcelain: string | null | undefined): string | null;

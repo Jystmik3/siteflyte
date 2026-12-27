@@ -235,3 +235,30 @@ export function newestMigration(fileNames) {
   const sql = fileNames.filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
   return sql.at(-1) ?? null;
 }
+
+// Files an untracked (new, not git-ignored) file can ship from: the app, the viewer it bundles
+// and the converter. A new file elsewhere (docs, notes) is not deployed, so it does not count.
+const SHIPPED_DIRS = /^(app|viewer|converter)\//;
+
+/**
+ * Why the working tree must not be deployed, or null when it can be. `porcelain` is the output
+ * of `git status --porcelain` (git-ignored files never appear in it). The deploy builds from the
+ * files here, not from the last commit, so another session's unfinished edits would ship too.
+ */
+export function uncommittedProblem(porcelain) {
+  const files = String(porcelain ?? "")
+    .split("\n")
+    // Only status lines ("XY path"); git's warnings on stderr (line endings and such) are not files.
+    .filter((l) => /^[ MTADRCU?!]{2} \S/.test(l))
+    .map((l) => ({ code: l.slice(0, 2), path: l.slice(3).replace(/^"|"$/g, "") }))
+    .filter((f) => f.code !== "??" || SHIPPED_DIRS.test(f.path))
+    .map((f) => f.path);
+  if (!files.length) return null;
+  const shown = files.slice(0, 10).map((f) => `      ${f}`).join("\n");
+  const more = files.length > 10 ? `\n      and ${files.length - 10} more` : "";
+  return (
+    `Files here differ from the last commit, and the deploy builds from these files, not from the commit:\n${shown}${more}\n` +
+    "    Commit (or set aside) these changes first. If they belong to another session, wait for it to commit. " +
+    "To deploy them anyway, add --allow-changes."
+  );
+}

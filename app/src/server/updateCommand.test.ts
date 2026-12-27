@@ -13,6 +13,7 @@ import {
   startState,
   statePath,
   stateText,
+  uncommittedProblem,
   type UpdateState,
 } from "../../scripts/update-lib.mjs";
 
@@ -339,3 +340,32 @@ describe("newestMigration", () => {
 // Type check only: the state type accepts what startState returns.
 const _typed: UpdateState = startState(null, { revision: A, protocol: 2 });
 void _typed;
+
+describe("uncommittedProblem", () => {
+  it("lets a clean tree deploy", () => {
+    expect(uncommittedProblem("")).toBeNull();
+    expect(uncommittedProblem("\n")).toBeNull();
+  });
+  it("stops on a changed or staged tracked file anywhere", () => {
+    const p = uncommittedProblem(" M app/src/server/share.ts\nM  README.md\n");
+    expect(p).toContain("app/src/server/share.ts");
+    expect(p).toContain("README.md");
+    expect(p).toContain("--allow-changes");
+  });
+  it("stops on a new file in app, viewer or converter, but not in docs", () => {
+    expect(uncommittedProblem("?? viewer/new.js\n")).toContain("viewer/new.js");
+    expect(uncommittedProblem("?? docs/notes.md\n?? scratch.txt\n")).toBeNull();
+  });
+  it("ignores git's warnings mixed into the output", () => {
+    const out = "warning: in the working copy of 'viewer/a.js', CRLF will be replaced by LF\n";
+    expect(uncommittedProblem(out)).toBeNull();
+    expect(uncommittedProblem(`${out} M viewer/a.js\n`)).toContain("viewer/a.js");
+  });
+  it("lists at most ten files", () => {
+    const lines = Array.from({ length: 12 }, (_, i) => ` M app/f${i}.ts`).join("\n");
+    const p = uncommittedProblem(lines) ?? "";
+    expect(p).toContain("app/f9.ts");
+    expect(p).not.toContain("app/f10.ts");
+    expect(p).toContain("and 2 more");
+  });
+});

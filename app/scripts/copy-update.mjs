@@ -4,6 +4,9 @@
 //   pnpm copy:update --all       every copy that has a config file here
 //
 //   --no-pull        use the code as it is here, without `git pull`
+//   --allow-changes  deploy even though files here differ from the last commit (otherwise it
+//                    stops before anything: the build uses the files here, not the commit, so
+//                    another session's unfinished edits would ship)
 //   --converter      also rebuild and redeploy the converter (done by itself when it needs it:
 //                    its code changed since the revision it answers, its protocol differs,
 //                    it is too old to say, or an earlier update did not finish deploying it)
@@ -55,10 +58,11 @@ import {
   startState,
   statePath,
   stateText,
+  uncommittedProblem,
 } from "./update-lib.mjs";
 
 const USAGE =
-  "Usage: pnpm copy:update <name> | --all   [--no-pull] [--converter | --no-converter] [--ref <branch>]";
+  "Usage: pnpm copy:update <name> | --all   [--no-pull] [--allow-changes] [--converter | --no-converter] [--ref <branch>]";
 
 /** The protocol this code speaks (src/server/version.ts). */
 function localProtocol() {
@@ -79,7 +83,7 @@ function converterChangedSince(from, to) {
 async function main() {
   const { args, opts } = parseArgs(process.argv.slice(2), {
     values: ["ref"],
-    flags: ["all", "no-pull", "converter", "no-converter"],
+    flags: ["all", "no-pull", "allow-changes", "converter", "no-converter"],
   });
   if (opts.all ? args.length !== 0 : args.length !== 1) stop(USAGE);
   if (opts.converter && opts["no-converter"])
@@ -104,6 +108,15 @@ async function main() {
   });
   const flag = opts.converter ? "on" : opts["no-converter"] ? "off" : null;
 
+  if (!opts["allow-changes"]) {
+    step("Checking for uncommitted changes");
+    const status = sh("git status --porcelain", { cwd: repoDir });
+    if (!status.ok) stop("`git status` failed, so it can't tell what would be deployed.");
+    const problem = uncommittedProblem(status.out);
+    if (problem) stop(problem);
+    note("Nothing uncommitted: the deploy is exactly the last commit.");
+  }
+
   step("Checking sign-ins");
   needCloudflare();
   note("Cloudflare: Wrangler is signed in.");
@@ -124,7 +137,7 @@ async function main() {
   const migration = newestMigration(readdirSync(join(appDir, "drizzle")));
   if (revision.endsWith("+changes"))
     note(
-      "Files here differ from the last commit: the app is deployed with them, but GitHub builds the converter from what is pushed.",
+      "--allow-changes: files here differ from the last commit. The app is deployed with them, but GitHub builds the converter from what is pushed.",
     );
 
   step("Building the viewer");

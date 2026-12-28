@@ -1,10 +1,15 @@
 # SiteFlyte
 
-A site-data portal for drone pilots. You upload each flight's orthomosaic, elevation model,
-point cloud and textured mesh; SiteFlyte turns them into web formats and shows them by
-flight date: a 2D map and a 3D view with measurements and volumes, date compare, photos,
-360 panoramas, video and plan overlays. Your clients open a site with a share link; they
-never need an account.
+SiteFlyte is a site-data portal for drone pilots. You upload the orthomosaic, elevation
+model, point cloud and textured mesh of each flight. SiteFlyte converts them into web formats
+and shows them by flight date. It has these functions:
+
+- A 2D map and a 3D view, with measurements and volumes
+- Date compare
+- Photos, 360 panoramas and video
+- Plan overlays
+
+Your clients open a site with a share link. They never need an account.
 
 SiteFlyte is open source under the AGPL-3.0 (see "License and trademarks"). Each pilot or
 company runs their own copy, with their own data, in a Cloudflare account.
@@ -13,147 +18,179 @@ company runs their own copy, with their own data, in a Cloudflare account.
 
 | Route | What you get | Price |
 |---|---|---|
-| **Run it yourself** | Follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
-| **We set it up for you** | We install a copy in your Cloudflare account and hand it over. After that you run the update command yourself | $250, one time |
-| **Hosted** | Your own copy at `yourname.siteflyte.app`, run for you | 14-day free trial, no credit card; then $25 a month for the first active site and $5 for each additional site, sales tax included, billed monthly from the day after the trial ends. The $5 price covers up to 10 GB of new stored data a month for each additional site, averaged over the life of the site; an additional site that regularly runs over is $25 a month. The limit does not apply to the first site |
+| **Run it yourself** | You follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
+| **We set it up for you** | We install a copy in your Cloudflare account and give you control of it. After that, you run the update command yourself | $250, one time |
+| **Hosted** | You get your own copy at `yourname.siteflyte.app`. We run it for you | The 14-day free trial needs no credit card. After the trial, the first active site is $25 a month. Each additional site is $5 a month. Sales tax is included. We bill monthly from the day after the trial ends. The $5 price includes a maximum of 10 GB of new stored data a month for each additional site. This is an average for the life of the site. An additional site that is regularly above this limit is $25 a month. The limit does not apply to the first site |
 
-The hosted route is **invite-only**. Ask through the request form at
-[siteflyte.com](https://siteflyte.com). Everyone else is welcome to the free route.
+The hosted route is **invite-only**. To ask for an invitation, use the request form at
+[siteflyte.com](https://siteflyte.com). All other users are welcome to use the free route.
 
 ## What it costs to run yourself
 
-SiteFlyte runs on Cloudflare and nowhere else. A copy needs:
+SiteFlyte runs only on Cloudflare. A copy needs these items:
 
-- The **Workers Paid plan**, $5 a month. The flight converter runs in a container, which
-  the free plan does not offer.
-- **Storage and conversion**, billed by Cloudflare for what you use: R2 for the files, a
-  small D1 database, and container time while a flight converts. A flight is typically a
-  few GB. Check Cloudflare's current prices for R2 and Containers.
-- **A domain** in the same Cloudflare account, about $10 a year. The copy lives at an
-  address on it and sign-in emails are sent from it.
+- The **Workers Paid plan**, $5 a month. The flight converter runs in a container, and the
+  free plan does not include containers.
+- **Storage and conversion.** Cloudflare bills you for the quantity that you use. This
+  includes R2 for the files, a small D1 database, and container time while a flight converts.
+  A flight is typically a few GB. Look at the current Cloudflare prices for R2 and Containers.
+- **A domain** in the same Cloudflare account, approximately $10 a year. The copy has an
+  address on this domain. The copy also sends sign-in emails from this domain.
 
 ## What is here
 
-| Folder | What it is |
+| Folder | Contents |
 |---|---|
 | `app/` | The portal: a Cloudflare Worker (TanStack Start, React) with a D1 database and an R2 bucket |
-| `viewer/` | The map and 3D viewer, built with Vite into `app/public/viewer` |
+| `viewer/` | The map and 3D viewer. Vite builds it into `app/public/viewer` |
 | `converter/` | The flight converter: a Worker (`worker/`) that runs a container (`container/`) |
 
 ## Installing a copy
 
-A copy is four things in your Cloudflare account, all made by one command: the app (a
-Worker at your own address), a D1 database, an R2 bucket, and a flight converter (a second
-Worker that runs a container).
+A copy has four parts in your Cloudflare account. One command makes all of them:
 
-If a step below doesn't work or doesn't match what you see, open an issue with the
-"Install or docs problem" template (see Getting help).
+- The app (a Worker at your own address)
+- A D1 database
+- An R2 bucket
+- A flight converter (a second Worker, which runs a container)
+
+If a step does not work, or does not agree with what you see, open an issue. Use the "Install
+or docs problem" template (see "Getting help").
 
 ### Installing with an AI agent
 
-A coding agent (Claude Code, Codex, Cursor and the like) can do most of this install by
-following this README. Point it at this section first.
+A coding agent (for example Claude Code, Codex or Cursor) can do most of this installation
+with this README. Tell the agent to read this section first.
 
-**To the agent:** before you run anything, get the values and steps below from the person,
-and wait until each step is done. The steps need the person's own accounts, card or
-browser, so you cannot do them, and the install command stops partway without them. Never
-ask the person to paste a password, card number or API token into the chat; they put the
-token into GitHub themselves (step 5).
+**To the agent:** Before you run a command, get the values and steps below from the person.
+Wait until each step is complete. The steps need the person's own accounts, card or browser,
+so you cannot do them. Without them, the install command stops before it is complete. Never
+ask the person to paste a password, card number or API token into the chat. The person puts
+the token into GitHub themselves (step 5).
 
-Ask the person for: a short copy name (for example `acme`), the address (for example
-`sites.example.com`), the sign-in sender on that domain (for example
-`signin@example.com`), the company name, and the owner's email address.
+Ask the person for these values:
 
-1. **Cloudflare account and domain.** Make the account, turn on two-factor sign-in, and
-   put their domain in it (if it was bought elsewhere, switch to Cloudflare's nameservers
-   at the registrar). Wait for Cloudflare's email saying the domain is active, which can
-   take up to a day; the deploy fails before then. See "Setting up Cloudflare (once)".
-2. **Workers Paid plan and R2.** Upgrade to the Workers Paid plan ($5 a month) and switch
-   on R2. Both ask for a card.
-3. **Their own copy of this repository on GitHub.** The person forks it (or pushes it to
-   a repository of theirs) and, on a fork, enables workflows on the Actions tab. Clone
-   that repository, not this one, and check that `git remote get-url origin` points at
-   theirs: the converter is built and deployed from it.
-4. **Sign-ins on this computer.** You run `gh auth login` (GitHub) and, in `app/` after
-   `pnpm install`, `pnpm exec wrangler login` (Cloudflare); the person approves each in
-   the browser that opens. Instead of the GitHub CLI, git's own github.com sign-in or a
-   `GITHUB_TOKEN` also works.
-5. **API token and GitHub secrets.** The person creates the Cloudflare token described
-   under "Before you start" and adds it and the account id as the two repository secrets
-   in their GitHub repository.
-6. **Email sending.** The domain of the sign-in sender must be set up for sending, see
-   "Email". The install works without it; the owner then gets in with a one-time code:
+- A short copy name (for example `acme`)
+- The address (for example `sites.example.com`)
+- The sign-in sender on that domain (for example `signin@example.com`)
+- The company name
+- The email address of the owner
+
+These are the steps:
+
+1. **Cloudflare account and domain.** The person makes the account. They turn on
+   two-factor sign-in. They put their domain in the account. If they bought the domain from a
+   company other than Cloudflare, they change to the Cloudflare nameservers at that registrar. Wait for the
+   Cloudflare email that says the domain is active. This can take up to one day. The
+   deployment fails if the domain is not active. See "Setting up Cloudflare (once)".
+2. **Workers Paid plan and R2.** The person changes to the Workers Paid plan ($5 a month) and
+   turns on R2. The two steps ask for a card.
+3. **Their own repository on GitHub.** The person forks this repository, or pushes it to a
+   repository of their own. On a fork, the person enables workflows on the Actions tab. Clone
+   the person's repository, not this one. Make sure that `git remote get-url origin` shows
+   the person's repository. GitHub builds and deploys the converter from it.
+4. **Sign-ins on this computer.** You run `gh auth login` (GitHub). Then, in `app/`, you run
+   `pnpm install` and `pnpm exec wrangler login` (Cloudflare). The person approves each
+   sign-in in the browser that opens. As an alternative to the GitHub CLI, you can use the
+   github.com sign-in of git, or a `GITHUB_TOKEN`.
+5. **API token and GitHub secrets.** The person creates the Cloudflare token (see "Before you
+   start"). Then the person adds two repository secrets to their GitHub repository: the token
+   and the account id.
+6. **Email sending.** The person sets up the domain of the sign-in sender to send email (see
+   "Email"). The installation works without this step. In that condition, the owner signs in
+   with a one-time code:
    `cd app && pnpm account code you@example.com --config wrangler.<name>.jsonc`.
 
-Once 1 to 5 are done, you can: check Node 22, pnpm and git; run `pnpm install` and the
-`pnpm copy:new` command under "Install" with the person's values; if it stops, fix what it
-names and run the same command again (add `--reuse` only if it says the database or bucket
-already exists); and check that `https://<their address>/health` answers. If you changed
-any files, push them first: the converter is built from what is on GitHub. After the
-install, the person turns off Real user monitoring for the domain in the Cloudflare
-dashboard (see "After the install").
+When steps 1 to 5 are complete, do these steps:
+
+1. Make sure that Node 22, pnpm and git are installed.
+2. If you changed files, push them. GitHub builds the converter from the files on GitHub.
+3. Run `pnpm install`.
+4. Run the `pnpm copy:new` command (see "Install") with the person's values.
+5. If the command stops, correct the problem that it shows. Then run the same command again.
+   Add `--reuse` only if the command says that the database or bucket already exists.
+6. Make sure that `https://<their address>/health` answers.
+
+After the installation, the person turns off Real user monitoring for the domain in the
+Cloudflare dashboard (see "After the install").
 
 ### Setting up Cloudflare (once)
 
-Skip this if you already have a Cloudflare account with your domain in it and the Workers
-Paid plan. Cloudflare changes its dashboard often, so the steps say what to do rather than
-which button to press.
+Ignore this section if you have a Cloudflare account with your domain in it and the Workers
+Paid plan. Cloudflare changes its dashboard frequently. Thus the steps tell you what to do,
+and not always which button to click.
 
-1. **Make a Cloudflare account** at [cloudflare.com](https://www.cloudflare.com) and
-   confirm the email it sends. Turn on two-factor sign-in (My Profile, Authentication):
-   this account will hold your clients' flight data.
+1. **Make a Cloudflare account** at [cloudflare.com](https://www.cloudflare.com). Confirm the
+   email that Cloudflare sends. Turn on two-factor sign-in (My Profile, Authentication). This
+   account will contain the flight data of your clients.
 2. **Put your domain in the account.**
-   - Bought from Cloudflare: it is there already.
-   - Bought elsewhere (GoDaddy, Namecheap, Squarespace and so on): add it as a site in
-     Cloudflare, choose the Free plan for the domain, and Cloudflare gives you two
-     nameservers. At the company you bought the domain from, replace its nameservers with
-     those two. Cloudflare emails you when the domain is active, usually within an hour,
-     sometimes up to a day. Your current website and email keep working if Cloudflare
-     copied all the existing DNS records; compare them against the old ones before you
-     switch.
-3. **Move to the Workers Paid plan**, $5 a month (Workers & Pages, Plans). This adds a
+   - If you bought the domain from Cloudflare, it is already there.
+   - If you bought it from another company (for example GoDaddy, Namecheap or
+     Squarespace), do these steps:
+     1. Add the domain as a site in Cloudflare.
+     2. Select the Free plan for the domain. Cloudflare gives you two nameservers.
+     3. Compare the DNS records in Cloudflare with the old records. Your current website and
+        email continue to work if Cloudflare copied all the records.
+     4. At the company that sold you the domain, replace its nameservers with those two.
+     5. Wait for the Cloudflare email that says the domain is active. This usually takes less
+        than one hour. Sometimes it takes up to one day.
+3. **Change to the Workers Paid plan**, $5 a month (Workers & Pages, Plans). This step adds a
    payment card to the account.
-4. **Turn on R2** (R2 Object Storage in the dashboard). It asks you to confirm the card
-   even on the paid plan. Storage is billed by use; there is no monthly R2 charge.
+4. **Turn on R2** (R2 Object Storage in the dashboard). Cloudflare asks you to confirm the
+   card, although you have the paid plan. Cloudflare bills storage by use. There is no
+   monthly charge for R2.
 
-**For "We set it up for you":** do steps 1 to 4, then invite us to the account instead of
-sending a password. In Manage Account, Members, invite the email we give you with a role
-that can edit Workers, D1, R2 and DNS (Administrator is simplest). After the hand-over,
-remove that member yourself; nothing in the copy depends on it.
+**For "We set it up for you":** Do steps 1 to 4. Then invite us to the account. Do not send us
+a password. In Manage Account, Members, invite the email address that we give you. Give it a
+role that can edit Workers, D1, R2 and DNS. The Administrator role is the easiest. After we
+give you control of the copy, remove that member yourself. No part of the copy needs it.
 
 ### Before you start
 
-On your computer: Node 22 or newer, pnpm, and git. **You do not need Docker:** the
-converter's container is built on GitHub, by the `converter` workflow in your repository.
+On your computer, install Node 22 or newer, pnpm, and git. **You do not need Docker.** The
+`converter` workflow in your repository builds the converter container on GitHub.
 
-On GitHub: **your own copy of this repository** (fork it, or push it to a repository of
-yours), cloned to your computer. On a fork, open the repository's Actions tab once and
-choose to enable workflows; GitHub leaves them off on a new fork.
+On GitHub, you need **your own repository with this code**. Fork this repository, or push it
+to a repository of your own. Then clone your repository to your computer. GitHub turns off
+workflows on a new fork. On a fork, open the Actions tab of the repository one time and enable
+workflows.
 
 In Cloudflare:
 
-- The Workers Paid plan, and R2 switched on (dashboard, R2).
-- A domain in the account. The copy lives at an address on it, for example
-  `sites.example.com`; the DNS record and certificate are made for you.
-- Sign Wrangler in once: `cd app && pnpm install && pnpm exec wrangler login`.
+- Get the Workers Paid plan, and turn on R2 (dashboard, R2).
+- Put a domain in the account. The copy has an address on this domain, for example
+  `sites.example.com`. The install command makes the DNS record and the certificate.
+- Sign in to Wrangler one time: `cd app && pnpm install && pnpm exec wrangler login`.
 
-On GitHub, once per repository, so the workflow can deploy the converter:
+On GitHub, do these steps one time for each repository. They let the workflow deploy the
+converter:
 
-1. In Cloudflare, open [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens)
-   (or profile icon, top right, then Settings, User settings, API credentials, API tokens)
-   and create a token from the **"Edit Cloudflare Workers"** template. Add the account permission **"Containers: Edit"**. Under Zone
-   Resources choose **all zones in your account**, and limit the token to that one account.
-2. In your GitHub repository, Settings, Secrets and variables, Actions, add two repository
-   secrets: `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (the account id
-   shown on the Cloudflare dashboard's Workers page).
+1. In Cloudflare, create an API token:
+   1. Open [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens).
+      As an alternative, click the profile icon at the top right. Then open Settings, User
+      settings, API credentials, API tokens.
+   2. Create a token from the **"Edit Cloudflare Workers"** template.
+   3. Add the account permission **"Containers: Edit"**.
+   4. In Zone Resources, select **all zones in your account**.
+   5. Limit the token to that one account.
+2. In your GitHub repository, open Settings, Secrets and variables, Actions. Add two
+   repository secrets:
+   - `CLOUDFLARE_API_TOKEN`: the token
+   - `CLOUDFLARE_ACCOUNT_ID`: the account id, which the Workers page of the Cloudflare
+     dashboard shows
 
-The install command starts that workflow for you. It signs in to GitHub with the GitHub
-CLI if you have it (`gh auth login`), else with the sign-in git already uses for
-github.com, else with a token in `GITHUB_TOKEN`. Whichever it is must be allowed to list
-the repository's Actions secrets and run its workflows (the repository's owner can).
+The install command starts that workflow for you. To sign in to GitHub, the command uses the
+first of these that is available:
 
-Note that the workflow's log names the copy it deploys (its address, Worker and bucket).
-If your repository is public, so is that log.
+1. The GitHub CLI (`gh auth login`)
+2. The sign-in that git already uses for github.com
+3. A token in `GITHUB_TOKEN`
+
+This sign-in must have permission to list the Actions secrets of the repository and to run its
+workflows. The owner of the repository has this permission.
+
+The workflow log shows the address, Worker and bucket of the copy that it deploys. If your
+repository is public, the log is also public.
 
 ### Install
 
@@ -163,73 +200,96 @@ pnpm install
 pnpm copy:new acme --domain sites.example.com --email-from signin@example.com --org "Example Drones" --owner you@example.com
 ```
 
-`acme` is a short name of your choosing; everything is named after it (`siteflyte-acme`,
-`siteflyte-acme-files`, `siteflyte-converter-acme`). The command:
+`acme` is a short name that you select. The command uses it in all the names (`siteflyte-acme`,
+`siteflyte-acme-files`, `siteflyte-converter-acme`). The command does these steps:
 
-1. checks that Wrangler and GitHub are signed in and the two secrets are there;
-2. creates the database and the bucket;
-3. writes the copy's config file, `app/wrangler.acme.jsonc` (git-ignored: it holds the
-   database id and your address; keep it, updates need it);
-4. has GitHub build and deploy the converter (5 to 15 minutes), and builds the viewer;
-5. applies the database migrations and deploys the app at your address;
-6. gives the app and the converter the same new random key (`CONVERTER_KEY`). The key is
-   never shown and never written to disk;
-7. creates the first owner account for the `--owner` address. Without `--owner` it prints
+1. It makes sure that Wrangler and GitHub are signed in and that the two secrets are there.
+2. It creates the database and the bucket.
+3. It writes the config file of the copy, `app/wrangler.acme.jsonc`. Git ignores this file,
+   because it contains the database id and your address. Keep the file. Updates need it.
+4. It tells GitHub to build and deploy the converter (5 to 15 minutes). It also builds the
+   viewer.
+5. It applies the database migrations and deploys the app at your address.
+6. It gives the app and the converter the same new random key (`CONVERTER_KEY`). The command
+   never shows the key and never writes it to disk.
+7. It creates the first owner account for the `--owner` address. Without `--owner`, it prints
    the command to run: `pnpm account owner you@example.com --config wrangler.acme.jsonc`.
 
-The converter answers on a public `workers.dev` address on purpose: the app reaches it
-there. It refuses every call that is not signed with `CONVERTER_KEY`. The app itself
-answers only at your own address.
+The converter answers on a public `workers.dev` address. This is intentional, because the app
+connects to it there. The converter refuses all calls that are not signed with
+`CONVERTER_KEY`. The app answers only at your own address.
 
-If it stops partway, fix what it names and run the same command again: it carries on from
-the config file. It refuses to build on a database or bucket that already exists unless
-you add `--reuse`.
+If the command stops before it is complete, correct the problem that it shows. Then run the
+same command again. It continues from the config file. The command refuses to use a database or
+bucket that already exists, unless you add `--reuse`.
 
-Other options: `--skip-converter` (no converter yet), `--converter-url <address>` (use one
-already deployed), `--ref <branch>` (the GitHub branch the converter is built from),
-`--location <hint>` (where the database lives), `--email-provider resend`. GitHub builds
-the converter from what is pushed to your repository, so push your changes first. All
-options are described at the top of `app/scripts/copy-new.mjs`.
+These are the other options:
+
+- `--skip-converter`: do not install a converter yet
+- `--converter-url <address>`: use a converter that is already deployed
+- `--ref <branch>`: the GitHub branch that GitHub builds the converter from
+- `--location <hint>`: the location of the database
+- `--email-provider resend`: use Resend to send email
+
+GitHub builds the converter from the code that you pushed to your repository. Thus, push your
+changes first. The top of `app/scripts/copy-new.mjs` describes all the options.
 
 ### After the install
 
-- **Turn off Real user monitoring for the domain.** Cloudflare switches it on for every
-  new domain and then adds its own script to your pages, viewer and share links included.
-  In the Cloudflare dashboard open the domain, then Speed, Real user monitoring, and choose
+- **Turn off Real user monitoring for the domain.** Cloudflare turns it on for each new domain.
+  Then Cloudflare adds its own script to your pages, which include the viewer and share links.
+  In the Cloudflare dashboard, open the domain. Then open Speed, Real user monitoring. Select
   "Disable completely" at the bottom.
-- **Email.** Sign-in codes need a sending domain: see "Email" below. Until that works, an
-  owner can still get in with a one-time code:
+- **Set up email.** Sign-in codes need a domain that can send email (see "Email" below). Until
+  email works, an owner can sign in with a one-time code:
   `pnpm account code you@example.com --config wrangler.acme.jsonc`.
-- **Settings.** Your contact line for the handover sheet and an Esri basemap key go in the
-  copy's config file: see "Settings" below, then run `pnpm copy:update acme --no-pull`.
+- **Set your settings.** Put your contact data for the handover sheet and an Esri basemap key
+  in the config file of the copy (see "Settings" below). Then run
+  `pnpm copy:update acme --no-pull`.
 
 ### First use
 
-Open your copy's address and sign in with the owner's email address. Add a site, then open
-its Manage page to upload a flight. The **Guide** page inside the app and the
-[help pages](https://siteflyte.com/help/) it links to say what to export from your
-photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy, OpenDroneMap and others),
-which coordinate system and height datum a site needs, and how share links work.
-A flight whose heights are on the wrong datum is refused with a message that says why.
+1. Open the address of your copy.
+2. Sign in with the email address of the owner.
+3. Add a site.
+4. Open the Manage page of the site.
+5. Upload a flight.
+
+The app has a **Guide** page with links to the [help pages](https://siteflyte.com/help/).
+Together they give you this information:
+
+- What to export from your photogrammetry software (PIX4Dmatic, Metashape, DroneDeploy,
+  OpenDroneMap and others)
+- Which coordinate system and height datum a site needs
+- How share links work
+
+If the heights of a flight are on the incorrect datum, SiteFlyte refuses the flight. A message
+tells you why.
 
 ### How big a site can be
 
-What limits a flight is the size of its files, not the acres on the ground:
+The size of the files limits a flight. The area on the ground does not.
 
-- **One flight can be up to 7 GB in total** (orthomosaic, elevation model, point cloud and
-  mesh together). A bigger set is refused before anything uploads. A mesh can be uploaded
-  by itself afterward, with its own 7 GB.
-- **A conversion has 60 minutes** and runs in a container with 12 GB of memory and 20 GB
-  of disk. A flight that needs more fails at the step that ran out.
-- The largest flight converted so far was 5.4 GB (a 2.6 GB orthomosaic, a 1.1 GB elevation
-  model and a 1.8 GB `.laz` point cloud); it took about 10 minutes. Nothing near 7 GB has
-  been tried.
+- **One flight can have a maximum of 7 GB in total** (orthomosaic, elevation model, point cloud
+  and mesh together). SiteFlyte refuses a larger set before the upload starts. You can upload a
+  mesh by itself later, with its own limit of 7 GB.
+- **A conversion has a maximum of 60 minutes.** It runs in a container with 12 GB of memory and
+  20 GB of disk. A flight that needs more fails at the step that used all the time, memory or
+  disk.
+- The largest flight converted until now was 5.4 GB. It had a 2.6 GB orthomosaic, a 1.1 GB
+  elevation model and a 1.8 GB `.laz` point cloud. The conversion took approximately 10
+  minutes. We have not tested a flight near 7 GB.
 
-A large site (100 acres and up) exported at full resolution can go past 7 GB. To fit one:
-export the orthomosaic and elevation model at a coarser resolution (about 1 in per pixel
-is plenty for most site work), lower the point cloud density, upload the mesh separately,
-or split the site into areas and make each area its own site. Test a large flight before
-you promise it to a client.
+A large site (100 acres or more) that you export at full resolution can be larger than 7 GB. To
+make it smaller, use one or more of these methods:
+
+- Export the orthomosaic and elevation model at a lower resolution. Approximately 1 in per
+  pixel is sufficient for most site work.
+- Decrease the density of the point cloud.
+- Upload the mesh separately.
+- Divide the site into areas, and make each area a different site.
+
+Test a large flight before you promise it to a client.
 
 ### Updating
 
@@ -239,79 +299,107 @@ pnpm copy:update acme        # git pull, build, migrate, redeploy, check
 pnpm copy:update --all       # every copy that has a config file here
 ```
 
-The update pulls from your own repository, so bring the newest SiteFlyte code into it
-first (on a fork: "Sync fork" on GitHub), and push any commits of your own: GitHub builds
-the converter from what is on GitHub. Migrations only ever add to the database. The
-converter keeps its key.
+The update pulls from your own repository. Thus, do these steps first:
 
-Before anything else it checks for uncommitted changes, and stops if there are any. The
-update builds from the files in your folder, not from the last commit, so an unfinished
-edit would go live. Commit your changes first. To deploy them anyway, add `--allow-changes`.
-New files outside `app/`, `viewer/` and `converter/` don't count.
+1. Get the newest SiteFlyte code into your repository. On a fork, use "Sync fork" on GitHub.
+2. Push your own commits. GitHub builds the converter from the code on GitHub.
 
-What an update does, for each copy:
+Migrations only add to the database. The converter keeps its key.
 
-1. Builds and type checks the app. If that fails it stops, and the database is not touched.
-2. Deploys the converter, when it needs it: its code changed since the version it is
-   running, it is on another protocol (below), it is too old to say, an earlier update did
-   not finish deploying it, or you added `--converter`. When the protocol is unchanged it
-   goes first, since the running app works with the new converter.
-3. Applies the database migrations, then deploys the app.
-4. When the protocol changes, deploys the converter right after the app. Conversions
-   started in the few minutes between the two fail with a message; retry them afterwards.
-5. Checks the result: the copy's `/health` and the converter's `/version` must name the
-   commit just deployed and the same protocol, and the database's newest migration must be
-   the newest one here. If not, the update fails and says what differs.
+First, the update looks for changes that you did not commit. If it finds changes, it stops. The
+update builds from the files in your folder, not from the last commit. Without this check, an
+edit that is not complete could go live. Commit your changes first. To deploy them without a
+commit, add `--allow-changes`. The update ignores new files that are not in `app/`, `viewer/`
+or `converter/`.
 
-The protocol is the version of what the app and the converter say to each other (a number
-in `app/src/server/version.ts` and `converter/worker/src/version.ts`). A converter on
-another protocol refuses new conversions, and the job says which side to update, so a
-half-finished update can't convert flights the wrong way.
+For each copy, an update does these steps:
 
-`--no-converter` leaves the converter alone. It warns when the converter should have been
-deployed, and says so louder when the protocols differ (conversions then fail until you
-update with `--converter`). The converter stays owed: the next update without the flag
-deploys it.
+1. It builds the app and does a type check. If this fails, the update stops and does not change
+   the database.
+2. It deploys the converter, if one of these conditions is true:
+   - The converter code changed after the version that runs now.
+   - The converter uses a different protocol (see below).
+   - The converter is too old to give its version.
+   - An earlier update did not complete the deployment of the converter.
+   - You added `--converter`.
 
-`https://<copy>/health` answers `{ ok, revision, protocol, migrations }` and
-`https://<converter>/version` answers `{ revision, protocol }`; neither needs a sign-in or
-says anything about sites or people.
+   If the protocol did not change, the update deploys the converter before the app. This is
+   safe, because the app that runs now works with the new converter.
+3. It applies the database migrations. Then it deploys the app.
+4. If the protocol changes, it deploys the converter immediately after the app. There are a few
+   minutes between the two deployments. Conversions that start in this time fail with a
+   message. Try them again later.
+5. It examines the result. The `/health` of the copy and the `/version` of the converter must
+   show the commit that you deployed and the same protocol. The newest migration in the
+   database must be the newest migration in your folder. If not, the update fails and tells you
+   what is different.
 
-**If an update fails,** fix what it names and run the same command again. It keeps
-`app/wrangler.<name>.update.json` (git-ignored) with how far it got, and picks up from there:
-a build that failed is built again, an app already deployed is not deployed twice, and a
-converter deploy that failed or was skipped is tried again even when the pull brings nothing
-new. Common causes:
+The protocol is the version of the messages between the app and the converter. It is a number in
+`app/src/server/version.ts` and `converter/worker/src/version.ts`. A converter on a different
+protocol refuses new conversions. The job then tells you which side to update. Thus an update
+that is not complete cannot convert flights incorrectly.
 
-- *The build or type check failed:* nothing was deployed. Usually local changes; undo them
-  or fix them.
-- *The converter workflow failed:* open the run link it printed (the repository's Actions
-  tab). "Push your commits" means the branch on GitHub is not at your commit: push, then run
-  the update again.
-- *The check failed:* the message lists what answered differently. A wrong revision right
-  after a deploy is usually Cloudflare still switching over; run the update again.
+With `--no-converter`, the update does not change the converter. It gives a warning if the
+converter needs a deployment. The warning is stronger if the protocols are different.
+Conversions then fail until you update with `--converter`. If the converter needed a deployment, the next update
+without `--no-converter` deploys it.
 
-Copies made before December 2026 answer `/health` with only `{ ok: true }` and have a
-converter with no `/version`: their first update deploys the app and then the converter,
-whatever changed.
+`https://<copy>/health` answers `{ ok, revision, protocol, migrations }`.
+`https://<converter>/version` answers `{ revision, protocol }`. These addresses do not need a
+sign-in. They give no information about sites or persons.
 
-To check a copy from the outside, as a stranger's browser sees it (no sign-in needed):
+**If an update fails,** correct the problem that it shows and run the same command again. The
+update keeps its progress in `app/wrangler.<name>.update.json` (git ignores this file). It
+continues from that point:
+
+- It builds again if the build failed.
+- It does not deploy the app a second time if the app is already deployed.
+- It tries the converter again if that deployment failed or did not occur. It does this
+  even if the pull gets no new code.
+
+These are the usual causes:
+
+- *The build or type check failed.* The update deployed nothing. The usual cause is a local
+  change. Undo or correct the change.
+- *The converter workflow failed.* Open the link to the run that the update printed (the
+  Actions tab of the repository). "Push your commits" means that the branch on GitHub is not at
+  your commit. Push your commits, then run the update again.
+- *The check failed.* The message lists the differences. An incorrect revision immediately
+  after a deployment usually means that Cloudflare has not completed the change. Run the update
+  again.
+
+Copies made before December 2026 answer `/health` with only `{ ok: true }`, and their converter
+has no `/version`. The first update of these copies always deploys the app and then the
+converter.
+
+You can examine a copy from the outside, as the browser of an unknown person sees it. You do
+not need a sign-in:
 
 ```sh
 cd app
 node scripts/smoke.mjs https://portal.example.com
 ```
 
-It checks that `/health` answers, that the home page sends a signed-out visitor to the
-sign-in page, that pages carry the security headers, that a made-up share link answers 404
-and is kept out of search engines and caches, and that a flight file is refused without a
-session. It only reads, and exits non-zero with a list of what failed. Run it on a staging
-copy after an update, before updating the copies your clients use.
+The command makes sure that these conditions are true:
 
-Once a day the app cleans up after itself (flights, photos, videos, plans and markups
-deleted more than 30 days ago, abandoned uploads, files nothing uses any more). A Cron Trigger starts that, and it is set in each
-copy's own config file, which an update does not change. Add this block once to every
-`app/wrangler.<name>.jsonc` made before 12 December 2026, next to `"vars"`, then update:
+- `/health` answers.
+- The home page sends a visitor who is not signed in to the sign-in page.
+- Pages have the security headers.
+- A share link that does not exist answers 404. Search engines and caches do not keep it.
+- The copy refuses to give a flight file without a session.
+
+The command only reads. If a check fails, it lists the failures and exits with a non-zero code.
+After an update, run it on a staging copy before you update the copies that your clients use.
+
+One time each day, the app removes data that is no longer necessary:
+
+- Flights, photos, videos, plans and markups that a person deleted more than 30 days ago
+- Uploads that a person did not complete
+- Files that nothing uses
+
+A Cron Trigger starts this daily cleanup. The trigger is in the config file of each copy, and an update
+does not change that file. If an `app/wrangler.<name>.jsonc` is from before 12 December 2026,
+add this block one time, adjacent to `"vars"`. Then update the copy:
 
 ```jsonc
 "triggers": { "crons": ["17 9 * * *"] },
@@ -319,12 +407,12 @@ copy's own config file, which an update does not change. Add this block once to 
 
 ### Closing a site, and counting sites
 
-When a site's work is finished, an owner can close it: the site's Manage page, "Close this
-site". A closed site stays online and every share link keeps working, but it is read-only:
-no flight, photo, video, plan or logo can be added, changed or deleted. Markups still work.
-An owner can reopen it at any time.
+When the work on a site is complete, an owner can close the site. Open the Manage page of the
+site. Then select "Close this site". A closed site stays online, and all its share links continue
+to work. But it is read-only: you cannot add, change or delete a flight, photo, video, plan or
+logo. Markups continue to work. An owner can open the site again at any time.
 
-If you host copies for other people and bill by the site, this counts them:
+If you host copies for other persons and bill by the site, this command counts the sites:
 
 ```sh
 cd app
@@ -334,62 +422,87 @@ pnpm copy:sites --all --month 2026-11 --snapshot --out ../../billing   # and kee
 pnpm copy:sites acme --date 2027-01-21  # one client's own billing period
 ```
 
-Hosted clients are billed on their own billing day: the day after their 14-day trial ends,
-with no partial months. `--date` counts the sites open when that client's billing period
-began (midnight on their billing day) and runs to the same day the next month; a billing
-day past the end of a shorter month (the 31st) ends on that month's last day. Always pass
-the client's real billing day: a client billed on the 31st is counted with `--date 2027-03-31`
-in March, not with the 28th the February period ended on. Everything below about months
-works the same way for a billing period.
+**Billing periods.** Each hosted client has their own billing day. It is the day after their
+14-day trial ends. There are no partial months. `--date` counts the sites that were open when
+the billing period of that client started (midnight on the billing day). The period continues
+to the same day of the next month. If the next month is too short for that day (for example the
+31st), the period ends on the last day of that month.
 
-A month is billed at its start: a site is active in a month if it was open when the month
-began (midnight on the 1st). A site added during the month is first counted the month
-after, if it is still open then; a site closed during the month was counted for it and is
-not counted the month after. Each copy pays `--first` for its first active site (default
-25) and `--extra` for each additional one (default 5), so four sites are $40. `--tz` sets
-the time zone the months begin in (default `America/Denver`). The command only reads the
-databases.
+Always use the real billing day of the client. For example, for a client with a billing day of
+the 31st, use `--date 2027-03-31` in March. Do not use the 28th, which is the day that the
+February period ended. The rules for months below also apply to a billing period.
 
-Each site also shows how much it stores and its average new data a month: what it stores
-divided by its age in months (a site under a month old counts as one month). An additional
-site above 10 GB a month on that average is marked `OVER`; the copy's oldest active site is
-its first site and is never marked. The amount is not changed for a marked site. The app
-recounts storage in its daily sweep, up to 20 sites a day, and the line says when. It is always the latest count, even when
-you count a past month, and it includes anything still in the 30-day trash and the raw files
-of uploads that are unfinished or failed.
+**Months.** Bill a month at its start. A site is active in a month if it was open
+when the month started (midnight on the 1st):
 
-Every time a site is added, closed, reopened or removed is kept, and a month is counted from
-that history. So the count for a past month is the same whenever you run it: a site closed in
-September and reopened in mid-December is not counted for October, November or December, and you can
-reopen or remove a site without running anything first. A removed site shows as "(removed
-site)" for the months it was open at the start of. (A copy that has not been updated since
-12 December 2026 has no history yet. It is counted the old way, from the latest closing
-alone, and the command says so; update the copy.)
+- If you add a site during a month, the command first counts it in the next month, if it is
+  still open then.
+- If you close a site during a month, the command counts it for that month, but not for the next
+  month.
 
-`--snapshot --out <folder>` also writes each copy's result for the month to
-`<folder>/sites-<name>-<month>.json`: the record of what you billed. A snapshot that is
-already there is never replaced. Run it again for the same month and the command prints
-the count on file and the count now, and says whether they differ.
+Each copy pays `--first` for its first active site (default 25) and `--extra` for each
+additional site (default 5). Thus four sites are $40. `--tz` sets the time zone for the start of
+the month (default `America/Denver`). The command only reads the databases.
+
+**Storage.** The command also shows two values for each site: the stored data, and the average
+new data a month. The average is the stored data divided by the age of the site in months. A
+site that is less than one month old counts as one month.
+
+The command puts the mark `OVER` on an additional site with an average above 10 GB a month. The
+oldest active site of the copy is its first site, and it never gets the mark. The mark does not
+change the amount.
+
+The app counts the storage again in its daily cleanup, for a maximum of 20 sites a day. The line
+shows the time of the count. The command always shows the latest count, also when you count a
+past month. The count includes data that is still in the 30-day trash. It also includes the raw
+files of uploads that failed or are not complete.
+
+**History.** The app keeps a record each time a person adds, closes, opens again or removes a
+site. The command uses this history to count a month. Thus the count for a past month is always
+the same. For example, a person closes a site in September and opens it again in the middle of
+December. The command does not count that site for October, November or December. You can open a
+site again or remove it, and you do not have to run a command first. A removed site shows as
+"(removed site)" for each month in which it was open at the start.
+
+A copy that did not get an update after 12 December 2026 has no history yet. The command then
+uses the old method, which is based only on the latest close date, and tells you this. Update
+the copy.
+
+**Snapshots.** `--snapshot --out <folder>` also writes the result of each copy for the month to
+`<folder>/sites-<name>-<month>.json`. This file is the record of what you billed. The command
+never replaces a snapshot. If you run it again for the same month, it prints the count on file
+and the count now. It also tells you if they are different.
 
 ### By hand
 
-`pnpm deploy:copy wrangler.<name>.jsonc` builds, type checks, applies migrations and deploys
-one copy from its config file (`--only build`, `--only migrate` or `--only deploy` for one
-step). It does not touch or check the converter: `pnpm copy:update` does. To write that file yourself, copy `app/wrangler.jsonc`, create the
-database and bucket (`wrangler d1 create`, `wrangler r2 bucket create`), put their names
-and the database id in it, add your address as a `routes` entry with
-`"custom_domain": true`, and leave `workers_dev` and `preview_urls` false (the command
-refuses a config that would also answer on a workers.dev address). The converter can be deployed
-from GitHub's Actions tab: `converter`, "Run workflow", with the app's address, the Worker
-name and the bucket. Then give both sides the same key
-(`wrangler secret put CONVERTER_KEY --name <converter name>` and, in `app/`,
-`wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`), put the converter's address
-in the copy's `CONVERTER_URL`, and deploy the app again.
+`pnpm deploy:copy wrangler.<name>.jsonc` uses the config file of one copy. It builds the app,
+does a type check, applies the migrations and deploys the app. To do only one step, use
+`--only build`, `--only migrate` or `--only deploy`. This command does not change or examine the
+converter. `pnpm copy:update` does that.
+
+To write the config file yourself:
+
+1. Copy `app/wrangler.jsonc`.
+2. Create the database and the bucket (`wrangler d1 create`, `wrangler r2 bucket create`).
+3. Put their names and the database id in the file.
+4. Add your address as a `routes` entry with `"custom_domain": true`.
+5. Keep `workers_dev` and `preview_urls` set to false. The command refuses a config that also
+   answers on a workers.dev address.
+
+To deploy the converter from GitHub:
+
+1. Open the Actions tab, select `converter`, then "Run workflow".
+2. Give the address of the app, the name of the Worker and the bucket.
+3. Give the two sides the same key. For the converter, run
+   `wrangler secret put CONVERTER_KEY --name <converter name>`. For the app, in `app/`, run
+   `wrangler secret put CONVERTER_KEY -c wrangler.<name>.jsonc`.
+4. Put the address of the converter in the `CONVERTER_URL` of the copy.
+5. Deploy the app again.
 
 ### Pausing a copy
 
-If you host copies for other people, you can turn one off, for example when an invoice is
-still unpaid, without deleting anything:
+If you host copies for other persons, you can turn off a copy and not delete any data. For
+example, you can do this when a client did not pay an invoice:
 
 ```sh
 cd app
@@ -398,62 +511,86 @@ pnpm copy:pause acme --status                          # is it paused, since whe
 pnpm copy:resume acme                                  # turn it back on
 ```
 
-While a copy is paused, every page, sign-in, share link and piece of data shows a short
-"paused" notice naming who to contact (`ORG_NAME` and the contact settings). Only `/health`,
-the flight converter and the static program files (which hold no data) still answer. Every
-site, account, file and share link is kept, and the daily clean-up is skipped, so nothing
-in the trash is purged during a pause. Resuming brings it all back. A change takes effect within about 15 seconds. Each pause and resume
-is written to the copy's sign-in log, marked "pause command".
+While a copy is paused, all pages, sign-ins, share links and data requests show a short
+"paused" notice. The notice tells the visitor who to contact (`ORG_NAME` and the contact
+settings). Only these parts continue to answer:
+
+- `/health`
+- The flight converter
+- The static program files, which contain no data
+
+The copy keeps all sites, accounts, files and share links. The daily cleanup does not run, so
+the app does not remove data from the trash during a pause. When you resume the copy, all of it
+is available again. A change has an effect within approximately 15 seconds. The copy records each
+pause and resume in its sign-in log, with the mark "pause command".
 
 ### Removing a copy
 
-There is no remove command. In the Cloudflare dashboard, delete the two Workers
-(`siteflyte-<name>` and `siteflyte-converter-<name>`), the converter's container
-application, the D1 database `siteflyte-<name>`, and the R2 bucket `siteflyte-<name>-files`
-(a bucket must be emptied before it can be deleted). Then delete
-`app/wrangler.<name>.jsonc`. This deletes every site and file in the copy for good.
+**Warning: This procedure permanently deletes all the sites and files in the copy.**
+
+There is no command to remove a copy. Do these steps:
+
+1. In the Cloudflare dashboard, delete the two Workers (`siteflyte-<name>` and
+   `siteflyte-converter-<name>`).
+2. Delete the container application of the converter.
+3. Delete the D1 database `siteflyte-<name>`.
+4. Remove all the files from the R2 bucket `siteflyte-<name>-files`. Then delete the bucket.
+5. On your computer, delete `app/wrangler.<name>.jsonc`.
 
 ### What a share link shows
 
-A share link opens one site with no sign-in. Whoever makes it picks one of three kinds:
+A share link opens one site without a sign-in. The person who makes the link selects one of
+three kinds:
 
 | Kind | Shows | Can change |
 | --- | --- | --- |
-| Public | Flights (maps and 3D views), photos, panoramas, video and the client logo. No plans, no markups. | Nothing |
-| View only | Everything a public link shows, plus plans and saved markups. | Nothing |
-| Can mark up | Everything a view-only link shows. | Adds and changes markups |
+| Public | Flights (maps and 3D views), photos, panoramas, video and the client logo. No plans and no markups. | Nothing |
+| View only | All that a public link shows, plus plans and saved markups. | Nothing |
+| Can mark up | All that a view-only link shows. | Adds and changes markups |
 
-A new link lasts one year unless its maker picks 30 days, 90 days or "No expiry"; the list
-on the Manage page shows the day each link stops working. Links made before 12 December
-2026 keep what they had, which for most is no expiry: check the list and replace any that
-should not last.
+A new link works for one year, unless the person who makes it selects 30 days, 90 days or "No
+expiry". The list on the Manage page shows the day that each link stops. Links made before 12
+December 2026 did not change. Most of them have no expiry. Examine the list and replace the
+links that must have an end date.
 
 ### Share-link privacy and logs
 
-Share URLs act like passwords. Keep automatic invocation logs off in the portal's
-Wrangler config (`observability.logs.invocation_logs: false`, as set in the template).
-If you already have a copy, update its own `app/wrangler.<name>.jsonc` too: updating the
-repository does not replace that file. Check dashboard logs, analytics and external log
-exports for full URLs using a disposable link before sharing private work. Restrict log
-access and retention, and revoke and reissue any still-active links recorded in logs.
-Share-link responses are not browser-cacheable. Revoking a link prevents new reads but
-cannot recall downloads, assets already rendered in open tabs, or old cached responses
-issued before this policy was in place.
+A share URL is equivalent to a password. Obey these rules:
+
+- Keep automatic invocation logs off in the Wrangler config of the portal
+  (`observability.logs.invocation_logs: false`). The template has this setting.
+- If you already have a copy, change its own `app/wrangler.<name>.jsonc` also. An update of the
+  repository does not replace that file.
+- Before you share private work, make a temporary link and open it. Then look for full URLs in
+  the dashboard logs, the analytics and the external log exports.
+- Limit the access to logs and the time that you keep them.
+- If a log contains links that are still active, revoke those links and make new ones.
+
+Browsers cannot cache share-link responses. When you revoke a link, new reads are not possible.
+But this does not remove these items:
+
+- Downloads
+- Data that already shows in open tabs
+- Old cached responses from before this policy
 
 ### Backups
 
-There are two layers. Only the second one protects you if the Cloudflare account, the
-database or the bucket is lost.
+There are two levels of protection. Only the second level protects you if you lose the
+Cloudflare account, the database or the bucket.
 
-1. **The app's own trash.** A flight, photo, panorama, video, plan or markup you delete
-   can be brought back for 30 days (an owner does it under "Recently deleted" on the
-   site's Manage page). That includes a markup deleted by someone using a "Can mark up"
-   share link. After 30 days the daily clean-up removes it for good. A removed site (Manage
-   page, "Remove this site") has no trash: it is gone at once. Only an empty site can be
-   removed, so its flights, photos, videos and plans have to be deleted first. The trash lives in the same Cloudflare account as the copy.
-2. **Off-site backups** with `pnpm copy:backup`, to a folder you choose outside Cloudflare,
-   and `pnpm copy:restore` to bring one back. Nothing backs up by itself: you set up the
-   schedule below, and you run the restore drill once before you rely on it.
+1. **The trash of the app.** You can restore a deleted flight, photo, panorama, video, plan or
+   markup for 30 days. An owner does this in "Recently deleted" on the Manage page of the site.
+   This includes a markup that a person deleted through a "Can mark up" share link. After 30
+   days, the daily cleanup permanently removes the item. The trash is in the same Cloudflare
+   account as the copy.
+
+   A removed site (Manage page, "Remove this site") does not go to the trash. SiteFlyte deletes
+   it immediately. You can only remove an empty site. Thus you must first delete its flights,
+   photos, videos and plans.
+2. **Off-site backups.** `pnpm copy:backup` writes a backup to a folder that you select outside
+   Cloudflare. `pnpm copy:restore` restores a backup. Backups do not start automatically. You
+   must set up the schedule below. You must also do the restore drill one time before you rely
+   on the backups.
 
 #### What a backup holds
 
@@ -467,41 +604,55 @@ database or the bucket is lost.
 <folder>/<name>/manifest-<stamp>.json   what the run did: counts, sizes, errors, versions
 ```
 
-A stamp is the run's start time in UTC, such as `20261212T093000Z`. After each run that
-worked, exports and `changed` folders older than `--keep-days` (default 90) are removed,
-but the 3 newest exports are always kept. So you can go back up to 90 days for the
-database, and for 90 days you can get back any file that was deleted or replaced.
+A stamp is the start time of the run in UTC, for example `20261212T093000Z`. After each
+successful run, the command removes exports and `changed` folders that are older than
+`--keep-days` (default 90). It always keeps the 3 newest exports. Thus you can go back a maximum
+of 90 days for the database. You can also get back a deleted or replaced file for 90 days.
 
-**Not in the backup:** the copy's config file `app/wrangler.<name>.jsonc` (keep a copy of
-it somewhere safe, apart from the backups; it names the database and bucket and holds your
-settings), the secrets set in Cloudflare (`CONVERTER_KEY`, `RESEND_API_KEY`: make new ones
-on a restore), the converter, DNS and the domain, and Cloudflare account settings. With
-`--skip-uploads` the raw flight uploads (`sites/*/jobs/`) are left out too: they are large,
-and the pilot still has the files.
+**These items are not in the backup:**
+
+- The config file of the copy, `app/wrangler.<name>.jsonc`. It contains your settings and the
+  names of the database and bucket. Keep a duplicate in a safe location, separate from the
+  backups.
+- The secrets in Cloudflare (`CONVERTER_KEY`, `RESEND_API_KEY`). Make new secrets when you
+  restore.
+- The converter.
+- The DNS and the domain.
+- The Cloudflare account settings.
+- The raw flight uploads (`sites/*/jobs/`), if you use `--skip-uploads`. These files are large,
+  and the pilot still has them.
 
 #### Setting it up
 
-1. Install rclone: `winget install Rclone.Rclone` on Windows (or `scoop install rclone`,
-   `choco install rclone`), `brew install rclone` on a Mac, `sudo apt install rclone` on
-   Linux. Check with `rclone version`.
-2. Make an R2 API token for backups. In the Cloudflare dashboard: R2 Object Storage,
-   "Manage API tokens", "Create API token". Permission **Object Read only**, applied to
-   the copy's bucket (`siteflyte-<name>-files`) only, or to every copy's bucket if you
-   back up with `--all`. Note the Access Key ID and Secret Access Key (the secret is shown
-   once) and your account id (on the R2 overview page).
-3. Give them to the command as environment variables, for the user account that runs the
-   backup: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `CLOUDFLARE_ACCOUNT_ID`. On
-   Windows: Settings, System, About, "Advanced system settings", "Environment Variables",
-   under "User variables". The command hands them to rclone through rclone's environment
-   only: they are never on a command line, in a log or in the backup folder.
-4. Wrangler must be signed in for that user too (`pnpm exec wrangler login` in `app/`), or
-   set `CLOUDFLARE_API_TOKEN` to a token with D1 Edit permission.
-5. Pick the folder. It must be somewhere a problem with Cloudflare cannot reach: a second
-   disk, a NAS, or a drive you take off site. Not the same disk as the only copy of
-   anything else, and not another bucket in the same Cloudflare account. A backup holds
-   everything your clients can see, so keep the folder private.
+1. Install rclone:
+   - On Windows, run `winget install Rclone.Rclone` (or `scoop install rclone`,
+     `choco install rclone`).
+   - On a Mac, run `brew install rclone`.
+   - On Linux, run `sudo apt install rclone`.
 
-Then try it:
+   Then run `rclone version` to make sure that rclone works.
+2. Make an R2 API token for backups:
+   1. In the Cloudflare dashboard, open R2 Object Storage, "Manage API tokens", "Create API
+      token".
+   2. Select the permission **Object Read only**.
+   3. Apply the token only to the bucket of the copy (`siteflyte-<name>-files`). If you back up
+      with `--all`, apply it to the bucket of each copy.
+   4. Record the Access Key ID and the Secret Access Key. Cloudflare shows the secret only one
+      time.
+   5. Record your account id (on the R2 overview page).
+3. Set these environment variables for the user account that runs the backup:
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `CLOUDFLARE_ACCOUNT_ID`. On Windows, open
+   Settings, System, About, "Advanced system settings", "Environment Variables". Add them in
+   "User variables". The command gives them to rclone only through the rclone environment. They
+   are never on a command line, in a log or in the backup folder.
+4. Sign in to Wrangler for that user also (`pnpm exec wrangler login` in `app/`). As an
+   alternative, set `CLOUDFLARE_API_TOKEN` to a token with the D1 Edit permission.
+5. Select the folder. A problem with Cloudflare must not have an effect on it. Use a second
+   disk, a NAS, or a drive that you keep at a different location. Do not use a disk that has the
+   only copy of other data. Do not use a different bucket in the same Cloudflare account. A
+   backup contains all the data that your clients can see. Thus, keep the folder private.
+
+Then do a test:
 
 ```sh
 cd app
@@ -510,49 +661,56 @@ pnpm copy:backup acme --to D:\SiteFlyte-backups
 pnpm copy:backup --all --to \\nas\backups\siteflyte          # every copy with a config here
 ```
 
-Options: `--keep-days 30` (how long exports and changed files are kept), `--skip-uploads`.
-The first run copies the whole bucket; later runs copy only what changed. The command
-ends with an error code if any step failed (with `--all` it backs up the other copies
-first), and the manifest says which step. While D1 makes the export the database does
-not answer, for a few seconds on a small copy, so pick a quiet hour.
+The options are `--keep-days 30` (the time to keep exports and changed files) and
+`--skip-uploads`. The first run copies the full bucket. Subsequent runs copy only the changes.
+
+If a step fails, the command ends with an error code, and the manifest shows which step failed.
+With `--all`, a failure in one copy does not stop the backup of the other copies. The database does not answer while D1
+makes the export. This takes a few seconds on a small copy. Thus, select an hour when few people
+use the copy.
 
 #### Running it every day
 
-Windows (Task Scheduler, every day at 2:30 AM, as the signed-in user):
+On Windows, use Task Scheduler. This example runs each day at 2:30 AM, as the signed-in user:
 
 ```
 schtasks /Create /TN "SiteFlyte backup" /SC DAILY /ST 02:30 /TR "cmd /c cd /d C:\path\to\siteflyte\app && node scripts\copy-backup.mjs --all --to \\nas\backups\siteflyte >> \\nas\backups\siteflyte\backup.log 2>&1"
 ```
 
-Run the script with `node`, not `pnpm copy:backup`, when the folder is a network path
-(`\\nas\...`): on Windows pnpm doubles the backslashes it passes on, and `\\\\nas` then
-means a folder on the C: drive. A drive letter (`Y:\backups`) works either way. Weekly is
-enough if you fly less often: `/SC WEEKLY /D SUN /ST 20:00`.
+If the folder is a network path (`\\nas\...`), run the script with `node`, not with
+`pnpm copy:backup`. On Windows, pnpm doubles the backslashes that it passes on. Then `\\\\nas`
+means a folder on the C: drive. A drive letter (`Y:\backups`) works with the two methods. If you
+do not fly frequently, one backup a week is sufficient: `/SC WEEKLY /D SUN /ST 20:00`.
 
-Linux or Mac (cron; keep the three variables in a file only you can read, `chmod 600`):
+On Linux or Mac, use cron. Keep the three variables in a file that only you can read
+(`chmod 600`):
 
 ```
 30 2 * * * cd /path/to/siteflyte/app && . ~/.siteflyte-backup.env && pnpm copy:backup --all --to /mnt/nas/siteflyte >> /mnt/nas/siteflyte/backup.log 2>&1
 ```
 
-Look at the log or the newest `manifest-*.json` now and then: a backup that has quietly
-failed for a month protects nothing.
+Regularly examine the log or the newest `manifest-*.json`. If the backup fails for a month and
+you do not see it, you have no protection.
 
 #### Restoring
 
-`pnpm copy:restore` puts a backup into **another** copy that holds nothing yet. It never
-restores a copy into itself, and it refuses a target whose database has any site or
-whose bucket has any file, so it cannot overwrite live data. To bring back one lost
-flight or file, restore into a spare copy and move what you need by hand; to replace a
-lost copy, restore into a new one and point your address at it.
+`pnpm copy:restore` puts a backup into **another** copy that contains no data yet. It never
+restores a copy into itself. It refuses a target if the database has a site or the bucket has a
+file. Thus it cannot overwrite live data.
 
-1. Make the target copy if you do not have one: `pnpm copy:new restore1 --domain
-   restore1.example.com --skip-converter`. It must be on the same code as the backup or
-   newer (`pnpm copy:update restore1`); the restore checks this.
-2. Make a second R2 token with **Object Read & Write**, applied to the target's bucket
-   only, and set `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to it in the terminal you
-   restore from (the backup token cannot write).
-3. Run:
+- To get back one lost flight or file, restore into a spare copy. Then move the necessary data
+  by hand.
+- To replace a lost copy, restore into a new copy. Then point your address at the new copy.
+
+Do these steps:
+
+1. If you do not have a target copy, make one: `pnpm copy:new restore1 --domain
+   restore1.example.com --skip-converter`. Its code must be the same as the code of the backup,
+   or newer (`pnpm copy:update restore1`). The restore command checks this.
+2. Make a second R2 token with **Object Read & Write**. Apply it only to the bucket of the
+   target. In the terminal that you restore from, set `R2_ACCESS_KEY_ID` and
+   `R2_SECRET_ACCESS_KEY` to this token. The backup token cannot write.
+3. Run one of these commands. The second one uses an older database export:
 
 ```sh
 cd app
@@ -560,63 +718,87 @@ pnpm copy:restore acme --from D:\SiteFlyte-backups --into restore1
 pnpm copy:restore acme --from D:\SiteFlyte-backups --into restore1 --at 20261201T023000Z
 ```
 
-It shows the plan (tables and row counts, files and size) and asks you to type the target's
-name (`--yes` skips that). Then it loads the database export, copies `r2/current` into the
-target's bucket, and checks that each table's row count and the bucket's file count and
-size match the backup. `--at` picks an older database export; the files are always the
-newest mirror, and older versions of changed files are in `r2/changed/<stamp>/`.
+The command does these steps:
 
-How the database is loaded: the export holds the source's schema and its rows. The target
-already has the schema from its own migrations, so the restore leaves out the schema and
-the source's migration record, empties every table first (this removes the target's own
-first owner: afterwards you sign in with an account from the backup), and then inserts the
-rows. Cloudflare runs the file as one piece: if it fails, the database is left as it was.
+1. It shows the plan (tables and row counts, files and size).
+2. It asks you to type the name of the target. With `--yes`, it does not ask.
+3. It loads the database export.
+4. It copies `r2/current` into the bucket of the target.
+5. It makes sure that the row count of each table agrees with the backup. It does the same for
+   the file count and the size of the bucket.
 
-The restored copy holds live client data and working share links. When you are done with
+`--at` selects an older database export. The files are always from the newest mirror. Older
+versions of changed files are in `r2/changed/<stamp>/`.
+
+The export contains the schema and the rows of the source. The target already has the schema
+from its own migrations. Thus the restore command loads the database in this sequence:
+
+1. It ignores the schema and the migration record of the source.
+2. It empties each table. This removes the first owner of the target. After the restore, sign in
+   with an account from the backup.
+3. It inserts the rows.
+
+Cloudflare runs the file as one unit. If the load fails, the database does not change.
+
+The restored copy contains live client data and share links that work. When you no longer need
 it, empty it or remove it (see "Removing a copy").
 
 #### The restore drill: do this once before you rely on it
 
-1. Run a backup of a real copy and check its manifest says `"ok": true`.
-2. Make a spare copy (step 1 above), or empty one you used for this before. To empty one:
-   remove the copy and make it again, or delete its sites with
-   `pnpm exec wrangler d1 execute DB --remote -c wrangler.restore1.jsonc --command "DELETE FROM sites"`
-   and empty its bucket in the Cloudflare dashboard.
-3. Restore into it and read the end of the output: it must say "Restored." with no problems.
-4. Open its address, sign in with an account from the backup, and check by eye: a few
+1. Run a backup of a real copy. Make sure that its manifest shows `"ok": true`.
+2. Make a spare copy (step 1 of "Restoring"), or empty a spare copy from an earlier drill. To empty a
+   copy, use one of these methods:
+   - Remove the copy and make it again.
+   - Delete its sites with
+     `pnpm exec wrangler d1 execute DB --remote -c wrangler.restore1.jsonc --command "DELETE FROM sites"`.
+     Then empty its bucket in the Cloudflare dashboard.
+3. Restore into the spare copy. Read the end of the output. It must say "Restored." and show no
+   problems.
+4. Open the address of the spare copy. Sign in with an account from the backup. Look at a few
    sites, their flights in the viewer, photos, panoramas, plans, markups, and a share link.
+   Make sure that they are correct.
 5. Empty or remove the spare copy.
 
-Do the drill again after a big change to SiteFlyte or to where the backups go.
+Do the drill again after a large change to SiteFlyte or to the location of the backups.
 
 ## Accounts and sign-in
 
-Accounts are for the owner and their staff. Clients never get one: they use share links.
+Accounts are for the owner and their staff. Clients never get an account. They use share links.
 
-- **Signing in:** enter your email address, get a 6-digit code by email, enter it. No
-  passwords. A code works once, for 10 minutes, and stops after 5 tries. Enter it in the
-  browser you asked from: it does not work anywhere else. (Reading the email on your phone
-  and typing the code on your computer is fine.) A sign-in lasts 30 days per device (90 days
-  at most before a new code is needed).
-- **If someone else keeps asking for codes for your address,** they cannot get in, and they
-  cannot stop you on a browser you have signed in from before. On a browser that is new to
-  you, you may be told "too many code requests" for a while; wait 15 minutes, use a browser
-  you have used before, or ask whoever runs the copy for a one-time code.
-- **Two levels:** an owner does everything, including the Accounts page. Staff do all site
-  work but cannot change accounts.
-- **Staff see every site.** Anyone with an account, owner or staff, can open and manage every
-  site in the copy; there is no per-site access for staff. If some people must not see each
-  other's sites (two companies, or a contractor who should see one client only), give them
-  separate copies.
-- **The Accounts page** (owner): add a person, set their level, switch them off (which signs
-  them out at once), sign them out everywhere, remove them, and read the sign-in log.
-- **Your mailbox is the key.** Anyone who can read an owner's email can sign in as them.
-  Turn on two-step sign-in for every mailbox that has an account.
+- **To sign in:** Enter your email address. You get a 6-digit code by email. Enter the code.
+  There are no passwords.
+  - A code works one time, for 10 minutes. It stops after 5 tries.
+  - Enter the code in the same browser that you used to ask for it. It does not work in a
+    different browser. You can read the email on your phone and type the code on your computer.
+  - A sign-in on a device ends after 30 days without use. It always ends 90 days after you
+    signed in. Then you need a new code.
+- **If a different person continues to ask for codes for your address,** that person cannot sign
+  in. They also cannot prevent your sign-in on a browser that you signed in from before. On a new browser,
+  you can get the message "too many code requests" for some time. If this occurs, do one of
+  these:
+  - Wait 15 minutes.
+  - Use a browser that you signed in from before.
+  - Ask the person who runs the copy for a one-time code.
+- **There are two levels.** An owner can do all tasks, and can use the Accounts page. Staff can
+  do all site work, but cannot change accounts.
+- **Staff see all sites.** Each person with an account, owner or staff, can open and manage all
+  the sites in the copy. You cannot limit staff to some sites. If some persons must not see
+  the sites of other persons, give them separate copies. Examples are two companies, or a
+  contractor who must see only one client.
+- **The Accounts page** is for the owner. There, you can do these tasks:
+  - Add a person.
+  - Set the level of a person.
+  - Turn off a person. This signs them out immediately.
+  - Sign out a person on all devices.
+  - Remove a person.
+  - Read the sign-in log.
+- **Your mailbox is the key.** A person who can read the email of an owner can sign in as that
+  owner. Turn on two-step sign-in for each mailbox that has an account.
 
 ### The first owner, and getting back in
 
-Nothing on the website can create an owner. The account command does, and it needs control
-of the copy's Cloudflare account (it writes to the copy's database with Wrangler):
+You cannot create an owner on the website. Use the account command. It needs control of the
+Cloudflare account of the copy, because it writes to the database with Wrangler:
 
 ```sh
 cd app
@@ -625,64 +807,71 @@ pnpm account code you@example.com --config wrangler.<name>.jsonc     # a one-tim
 pnpm account email old@example.com new@example.com --config wrangler.<name>.jsonc
 ```
 
-The one-time code is 12 digits and works once, for 10 minutes. On the sign-in page, enter the
-email address, choose "I already have a code", and type it in.
+The one-time code has 12 digits. It works one time, for 10 minutes. To use it:
 
-Add `--local` to work on the local development database instead. Every use is written to
-the copy's sign-in log. A copy with no owner refuses every sign-in.
+1. On the sign-in page, enter the email address.
+2. Select "I already have a code".
+3. Type the code.
+
+To use the local development database, add `--local`. The copy records each use of the command
+in its sign-in log. A copy that has no owner refuses all sign-ins.
 
 ### Email
 
-Sign-in codes and invites are sent by email, so a copy needs a way to send. Two are built
-in, chosen with `EMAIL_PROVIDER`:
+SiteFlyte sends sign-in codes and invitations by email. Thus a copy needs an email service. You
+select one of two services with `EMAIL_PROVIDER`:
 
 | `EMAIL_PROVIDER` | Needs |
 |---|---|
-| `cloudflare` (default) | Cloudflare Email Service: the `send_email` binding named `EMAIL` (already in `wrangler.jsonc`), the Workers Paid plan, and the domain of `EMAIL_FROM` set up for Email Sending in the same Cloudflare account. The service is in beta. |
-| `resend` | A [Resend](https://resend.com) account with the domain of `EMAIL_FROM` verified, and the key stored as a secret: `wrangler secret put RESEND_API_KEY`. Resend's free plan (100 emails a day) is enough for a self-hosted copy. |
+| `cloudflare` (default) | Cloudflare Email Service. It needs the `send_email` binding with the name `EMAIL` (already in `wrangler.jsonc`) and the Workers Paid plan. The domain of `EMAIL_FROM` must be set up for Email Sending in the same Cloudflare account. The service is in beta. |
+| `resend` | A [Resend](https://resend.com) account in which the domain of `EMAIL_FROM` is verified. Store the key as a secret: `wrangler secret put RESEND_API_KEY`. The free plan of Resend (100 emails a day) is sufficient for a self-hosted copy. |
 
-**You need a domain you control.** Both services only send from a domain whose DNS you can
-edit; neither can send sign-in codes to other people from a shared address. Without a
-domain, the only way in is the one-time code from `pnpm account code`.
+**You need a domain that you control.** The two services send only from a domain whose DNS you
+can edit. They cannot send sign-in codes to other persons from a shared address. Without a
+domain, you can only sign in with the one-time code from `pnpm account code`.
 
-Mail from a newly set up domain can land in spam at first. If a code doesn't arrive, check
-the spam folder; the sign-in log on the Accounts page shows whether sending failed.
+At first, email from a new domain can go to the spam folder. If you do not get a code, look in
+the spam folder. The sign-in log on the Accounts page shows if the email failed.
 
 ## Settings
 
-| Where | Name | What it does |
+| Where | Name | Function |
 |---|---|---|
-| vars | `ORG_NAME` | Your name: signs staff markups and sign-in emails, and heads the handover sheet |
-| vars | `CONTACT_NAME`, `CONTACT_PHONE`, `CONTACT_EMAIL` | The "Questions:" line at the foot of the handover sheet; each part is optional |
-| vars | `ESRI_KEY` | Optional Esri basemap key; without it the Esri basemaps are not offered |
-| vars | `CONVERTER_URL` | The converter Worker's address |
-| vars | `EMAIL_PROVIDER` | Who sends sign-in emails: `cloudflare` (default) or `resend` |
-| vars | `EMAIL_FROM` | The address sign-in emails come from |
-| vars | `SOURCE_URL` | Where the "Source code" link at the foot of every page goes. Empty: this repository. Set it if you run changed code (see "License and trademarks") |
+| vars | `ORG_NAME` | Your name. It shows on staff markups, on sign-in emails, and at the top of the handover sheet |
+| vars | `CONTACT_NAME`, `CONTACT_PHONE`, `CONTACT_EMAIL` | The "Questions:" line at the bottom of the handover sheet. Each part is optional |
+| vars | `ESRI_KEY` | Optional Esri basemap key. Without it, the Esri basemaps are not available |
+| vars | `CONVERTER_URL` | The address of the converter Worker |
+| vars | `EMAIL_PROVIDER` | The service that sends sign-in emails: `cloudflare` (default) or `resend` |
+| vars | `EMAIL_FROM` | The address that sends the sign-in emails |
+| vars | `SOURCE_URL` | The target of the "Source code" link at the bottom of each page. If it is empty, the link goes to this repository. Set it if you run changed code (see "License and trademarks") |
 | secret (app and converter) | `CONVERTER_KEY` | Signs the calls between the app and the converter |
 | secret (app) | `RESEND_API_KEY` | Only for `EMAIL_PROVIDER` `resend` |
 
-"vars" means the `vars` block of the copy's own config file, `app/wrangler.<name>.jsonc`.
-Nothing is set when the viewer is built: the app sends these to the viewer when a site is
-opened, so changing one takes a deploy of the app (`pnpm copy:update <name> --no-pull`) and
-no rebuild.
+"vars" is the `vars` block in the config file of the copy, `app/wrangler.<name>.jsonc`. The
+viewer build does not contain these settings. The app sends them to the viewer when a person
+opens a site. Thus, after you change a setting, deploy the app
+(`pnpm copy:update <name> --no-pull`). You do not have to build the viewer again.
 
 ### Basemaps
 
-- **OpenStreetMap.** The sites map on the home page uses OpenStreetMap's own tile servers,
-  which have a [usage policy](https://operations.osmfoundation.org/policies/tiles/) every
-  copy must follow. It suits a small copy; a busy one should use its own tile provider.
-- **Esri.** Esri basemaps need your own key from your own Esri account, under Esri's
-  terms. The key reaches every browser that opens a site, share links included, because
-  browsers fetch the map tiles themselves; make it a basemap-only key limited to your
-  copy's address (a referrer restriction, set where you create the key), so a copied key
-  cannot spend your Esri credits on anything else. Esri keys last one year at most:
-  make a new one before it runs out, put it in the config file and update the copy.
-- **USGS.** The United States basemaps from The National Map need no key.
+- **OpenStreetMap.** The sites map on the home page uses the tile servers of OpenStreetMap. Each
+  copy must obey their [usage policy](https://operations.osmfoundation.org/policies/tiles/).
+  These servers are satisfactory for a small copy. For a copy with many users, use your own tile
+  provider.
+- **Esri.** Esri basemaps need your own key from your own Esri account. The terms of Esri apply.
+  Browsers get the map tiles directly. Thus each browser that opens a site, also through a share
+  link, gets the key.
+  - Make a key that is only for basemaps.
+  - Limit the key to the address of your copy. This is a referrer restriction, and you set it
+    where you create the key. With these two limits, a person who copies the key cannot use
+    your Esri credits for other things.
+  - An Esri key works for a maximum of one year. Before it stops, make a new key. Put it in the
+    config file. Then update the copy.
+- **USGS.** The United States basemaps from The National Map do not need a key.
 
 ## Working on it locally
 
-Needs Node 22 or newer and pnpm.
+You need Node 22 or newer and pnpm.
 
 ```sh
 # 1. Build the viewer into the app
@@ -699,18 +888,17 @@ pnpm account owner you@example.com --local   # your local owner account
 pnpm dev                            # http://127.0.0.1:3001
 ```
 
-Local development uses local stand-ins for the database and file storage; it never touches
-a real copy.
+Local development uses a local database and local file storage. It never changes a real copy.
 
 ### Signing in locally
 
-Sign-in works locally as it does on a real copy, except that no email is sent: the message
-with the 6-digit code is printed in the `pnpm dev` terminal. A built or deployed copy never
+You sign in locally the same way as on a real copy, but SiteFlyte does not send an email. The
+message with the 6-digit code shows in the `pnpm dev` terminal. A built or deployed copy never
 prints codes.
 
-To skip sign-in while working, set `DEV_SIGN_IN_EMAIL` in `app/.dev.vars`: every local
-request is then signed in as that made-up owner. It works only on the Vite dev server on
-localhost; a built or deployed copy ignores it (`app/src/server/session.ts`, with tests).
+To work without a sign-in, set `DEV_SIGN_IN_EMAIL` in `app/.dev.vars`. Each local request is then
+signed in as that fictional owner. This works only on the Vite dev server on localhost. A built
+or deployed copy ignores it (`app/src/server/session.ts`, with tests).
 
 ### Checks
 
@@ -721,67 +909,85 @@ cd converter/worker && npm ci && npm test && npx tsc --noEmit
 cd converter/container/tests && python -m unittest test_packs test_publish test_units test_status_check
 ```
 
-The other container tests need GDAL and PDAL and run inside the converter's Docker image;
-the `converter` workflow runs them on GitHub.
+The other container tests need GDAL and PDAL. They run in the Docker image of the converter. The
+`converter` workflow runs them on GitHub.
 
-On GitHub, the `checks` workflow (`.github/workflows/checks.yml`) runs the same checks on
-every push and pull request: `app` (tests and type check), `viewer` (tests, build and the
-bundle budgets), `converter-worker` and `converter-python`. A newer push cancels the run it
-replaces. To keep a broken change out of `main`, the repository owner turns these four on as
-required status checks in the `main` ruleset (Settings, Rules, Rulesets); that is a GitHub
-setting and nothing in the repository can switch it on.
+On GitHub, the `checks` workflow (`.github/workflows/checks.yml`) runs the same checks on each
+push and pull request. It has four jobs:
+
+- `app`: tests and type check
+- `viewer`: tests, build and the bundle budgets
+- `converter-worker`
+- `converter-python`
+
+A newer push cancels the run that it replaces. To keep a defective change out of `main`, the
+owner of the repository makes these four jobs required status checks. The setting is in the
+`main` ruleset (Settings, Rules, Rulesets). It is a GitHub setting. No file in the repository can
+turn it on.
 
 ### The converter image
 
-The `converter` workflow builds the container image once per run, runs every container
-test inside it and scans it with Trivy: a critical vulnerability that has a fixed version
-fails the run, and high ones are listed in its log. A deploy then pushes that same image to
-the account's Cloudflare registry and deploys the Worker with it, by digest, so what runs is
-exactly what was tested.
+The `converter` workflow does these steps:
 
-The base image is pinned by digest and GDAL, PDAL, untwine and Python by version
-(`converter/container/env/pins.txt`). Everything conda installs is locked by
-`converter/container/env/conda-linux-64.lock`: every package by URL and checksum. Trivy sees
-the Python packages among them but not the native libraries (PDAL, PROJ and so on), so that
-file is the record of what is in the image. It only changes when someone refreshes it. To refresh it (after changing `pins.txt`, or for security
-updates), run the `converter lock` workflow from the Actions tab and commit the file it
-uploads, or run this from the repository root with Docker:
+1. It builds the container image one time for each run.
+2. It runs all the container tests in the image.
+3. It scans the image with Trivy. The run fails if there is a critical vulnerability that has a
+   fixed version. The log lists the high vulnerabilities.
+4. For a deployment, it pushes that same image to the Cloudflare registry of the account. Then it
+   deploys the Worker with the image, by digest. Thus the image that runs is the image that the
+   workflow tested.
+
+The digest pins the base image. `converter/container/env/pins.txt` pins the versions of GDAL,
+PDAL, untwine and Python. `converter/container/env/conda-linux-64.lock` locks all the packages
+that conda installs, by URL and checksum. Trivy sees the Python packages, but not the native
+libraries (PDAL, PROJ and others). Thus the lock file is the record of the contents of the image.
+
+The lock file changes only when a person refreshes it. Refresh it after you change `pins.txt`, or
+to get security updates. Use one of these methods:
+
+- Run the `converter lock` workflow from the Actions tab. Then commit the file that it uploads.
+- Run this command from the root of the repository, with Docker. Use the digest on the `FROM` line
+  of the Dockerfile:
 
 ```sh
 docker run --rm --platform linux/amd64 -v "$PWD/converter/container/env:/env" condaforge/miniforge3@sha256:006e761a6dcdb6e19e885c54616cad054c960a1191ce92fdf6fbbb9b34e9a279 sh /env/lock.sh
 ```
 
-(Use the digest on the Dockerfile's `FROM` line.) The build stops without a lock, or with
-one made from other pins. For a newer Python, change its version in `pins.txt` and refresh the lock. The three
-system packages (`curl`, `unzip`, `libicu-dev`) come from the Ubuntu archive of the day of the
-build and are not pinned; the scan watches them.
+The build stops if there is no lock file, or if the lock file is from different pins. To get a
+newer Python, change its version in `pins.txt` and refresh the lock file. The three system
+packages (`curl`, `unzip`, `libicu-dev`) come from the Ubuntu archive on the day of the build.
+They are not pinned. The scan monitors them.
 
 ## Getting help
 
-- **Something is broken:** open an issue on GitHub. Say what you did, what you expected
-  and what happened, and leave out keys, share links and client data.
-- **An install step didn't work or the README is out of date:** use the "Install or docs
-  problem" issue template. AI agents doing the install can file these too: one issue per
-  problem, every section filled in, nothing secret pasted.
-- **A security problem:** please do not open a public issue. Report it privately (see
+- **If something does not work:** Open an issue on GitHub. Tell us what you did, what you
+  expected and what occurred. Do not include keys, share links or client data.
+- **If an installation step does not work, or the README is out of date:** Use the "Install or
+  docs problem" issue template. AI agents that do the installation can also use it. Open one
+  issue for each problem. Complete all the sections. Do not paste secret data.
+- **If you find a security problem:** Do not open a public issue. Report it privately (see
   `SECURITY.md`).
-- Help here is from the community, with no promised response time. One-to-one help is what
-  the setup and hosted routes pay for.
+- The community gives help here. We do not promise a response time. The setup and hosted routes
+  include one-to-one help.
 
 ## License and trademarks
 
-SiteFlyte's code is licensed under the **GNU Affero General Public License v3.0 only**
-(`LICENSE`). In short, and the license text is what counts: you may use, change and share
-it, and if you run a changed version for other people over a network, you must offer them
-your version's source code. Every page has a "Source code" link for that; point it at your
-own repository with `SOURCE_URL`.
+The license of the SiteFlyte code is the **GNU Affero General Public License v3.0 only**
+(`LICENSE`). This is a summary. Only the license text has legal effect.
 
-The software it builds on is listed in `THIRD-PARTY-NOTICES.md`.
+- You may use, change and share the code.
+- If you run a changed version for other people over a network, you must offer them the source code
+  of your version. Each page has a "Source code" link for this purpose. Point it at your own
+  repository with `SOURCE_URL`.
 
-**The name "SiteFlyte" and the SiteFlyte logo are not covered by the code license.** You
-may say your service runs on or is based on SiteFlyte. Please do not use the name or logo
-in a way that suggests your copy or your changed version is the official one or is run by
-us.
+`THIRD-PARTY-NOTICES.md` lists the software that SiteFlyte uses.
 
-SiteFlyte comes with no warranty. Measurements and volumes are only as accurate as the
-flight data you upload.
+**The code license does not include the name "SiteFlyte" and the SiteFlyte logo.** You may say
+that your service runs on SiteFlyte or is based on SiteFlyte. Do not use the name or logo in a way
+that suggests one of these:
+
+- Your copy or your changed version is the official one.
+- We run your copy or your changed version.
+
+SiteFlyte has no warranty. The accuracy of measurements and volumes can only be as good as the
+flight data that you upload.

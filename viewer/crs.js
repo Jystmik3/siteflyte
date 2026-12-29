@@ -55,6 +55,22 @@ export function siteCrs(site) {
   };
 }
 
+/**
+ * For a site with photos and no map: feet around the photos, true to scale there, so distances and
+ * areas can be measured. `local` says it is not a system on record: the pages show latitude and
+ * longitude, never its eastings and northings. A site gets its own system with its first flight.
+ */
+export function localCrs(mediaDays) {
+  const days = (mediaDays ?? []).filter((d) => [d?.south, d?.north, d?.west, d?.east].every(Number.isFinite));
+  if (!days.length) return null;
+  const mid = (lo, hi) => (Math.min(...days.map((d) => d[lo])) + Math.max(...days.map((d) => d[hi]))) / 2;
+  return {
+    key: 'SITE:local',
+    proj4: `+proj=tmerc +lat_0=${mid('south', 'north')} +lon_0=${mid('west', 'east')} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=ft +no_defs`,
+    unit: 'ft', hToFt: 1, vToFt: 1, label: 'ft', name: '', vName: '', heightsWarning: false, local: true,
+  };
+}
+
 // Factor from the display DSM's values to feet: the first flight that says, else meters.
 // (For flights converted before per-flight `heights`; see flightDisplayFt.)
 export function dsmDisplayFt(site) {

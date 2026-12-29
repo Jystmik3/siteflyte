@@ -109,3 +109,10 @@ test('after a flight is replaced, failed runs say so instead of a fetch error', 
   assert.equal(last, FLIGHT_UPDATED);
   await assert.rejects(runner.volumeMarkup({ dir: 'a', date: 'A' }, square, null), { message: FLIGHT_UPDATED });
 });
+
+test('a date with photos only has no surface: nothing is fetched and a volume says why', async () => {
+  let opened = 0;
+  const runner = createMeasureRunner({ crs, flightFile, origin: '', open: async () => { opened++; return fakeDsm(10); } });
+  await assert.rejects(runner.volumeMarkup({ dir: '20261228', mediaOnly: true }, square, null), /photos and videos only/);
+  assert.equal(opened, 0);
+});

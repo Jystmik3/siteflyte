@@ -18,13 +18,33 @@ export function withFlightVersion(url, f) {
 /** `<base>/<dir>/<name>?v=<version>` */
 export const flightFileUrl = (base, f, name) => withFlightVersion(`${base}/${f.dir}/${name}`, f);
 
-/** The flight named in the URL hash, else the latest; null for a site with no flights yet. */
-export const pickFlight = (flights, dir) => flights.find((f) => f.dir === dir) ?? flights.at(-1) ?? null;
+/**
+ * The date named in the URL hash; else the latest one with a map, else the latest with photos only.
+ * Null for a site with nothing yet.
+ */
+export const pickFlight = (flights, dir) =>
+  flights.find((f) => f.dir === dir) ?? flights.filter((f) => !f.mediaOnly).at(-1) ?? flights.at(-1) ?? null;
 
-export const NO_FLIGHTS = 'No flights yet';
+/** The flights with a map: everything but the photo-only dates. */
+export const mapped = (flights) => flights.filter((f) => !f.mediaOnly);
+
+export const NO_FLIGHTS = 'Nothing to show yet: this site has no flights, photos or videos.';
 
 /** The day a flight is filed under: "20261223" for its key "20261223" or "20261223-02". */
 export const dayOf = (dir) => String(dir).slice(0, 8);
+
+/**
+ * `flights` with an entry added for each day that has photos, panoramas or videos and no flight
+ * (site.json `mediaDays`): an inspection may never have a map. Such an entry is `mediaOnly`: it
+ * has a date and pins, and no files of its own. Sorted by key.
+ */
+export function addMediaDays(flights, mediaDays) {
+  const have = new Set(flights.map((f) => dayOf(f.dir)));
+  const extra = (mediaDays ?? [])
+    .filter((d) => /^\d{8}$/.test(d?.dir) && !have.has(d.dir))
+    .map(({ dir }) => ({ dir, date: `${dir.slice(0, 4)}-${dir.slice(4, 6)}-${dir.slice(6)}`, layers: [], mediaOnly: true }));
+  return [...flights, ...extra].sort((a, b) => a.dir.localeCompare(b.dir));
+}
 
 /**
  * A day can hold several flights (RGB and thermal, say): keys "20261223", "20261223-02" …, in

@@ -1,3 +1,4 @@
+import { siteSummary } from "@/client/lib/dates";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import {
   BookOpen,
@@ -117,9 +118,7 @@ function Sites() {
                     description={
                       (s.closedAt ? "Closed · " : "") +
                       (s.client ? `${s.client} · ` : "") +
-                      (s.flights === 0
-                        ? "No flights published yet"
-                        : `${s.flights} flight${s.flights === 1 ? "" : "s"} · latest ${s.latest}`)
+                      siteSummary(s)
                     }
                     endContent={
                       s.manage ? (

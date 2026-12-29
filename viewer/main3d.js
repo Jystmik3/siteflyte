@@ -8,7 +8,7 @@ import Tiles3D from '@giro3d/giro3d/entities/Tiles3D.js';
 import { sizeMeshCache } from './meshcache.js';
 import { setLazPerfPath } from '@giro3d/giro3d/sources/las/config.js';
 import { decoderPaths } from './decoders.js';
-import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
+import { loadSite, currentFlight, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
 import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js';
 import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
@@ -19,6 +19,9 @@ const $ = (id) => document.getElementById(id);
 const status = (m) => { $('status').textContent = m; };
 
 const site = await loadSite();
+// A photo-only date has nothing in 3D: its photos are on the 2D page.
+const to2d = (hash) => { location.replace(`./map.html${location.search}${hash}`); return new Promise(() => {}); };
+if (site.flights.length && currentFlight(site).mediaOnly) await to2d(`#${currentFlight(site).dir}`);
 if (!site.flights.length) {
   status(NO_FLIGHTS);
   $('flight').textContent = '';
@@ -56,7 +59,7 @@ $('to-2d').href = `./map.html${location.search}${viewHash(view)}`;
 const go = (v) => { location.hash = viewHash(v).slice(1); location.reload(); };
 window.addEventListener('hashchange', () => location.reload()); // back/forward, edited URL
 $('timeline').hidden = view.compare;
-if (!view.compare) renderTimeline($('timeline'), site, view.flight, (f) => go({ compare: false, flight: f }));
+if (!view.compare) renderTimeline($('timeline'), site, view.flight, (f) => (f.mediaOnly ? to2d(`#${f.dir}`) : go({ compare: false, flight: f })));
 setupComparePanel($('compare'), site, view, go);
 if (!$('compare').hidden && site.flights.some((f) => has(f, 'mesh'))) {
   const note = document.createElement('p');

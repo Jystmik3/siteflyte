@@ -118,6 +118,12 @@ export function siteDays(flights: DayFlight[], media: DayMedia[], jobs: DayJob[]
   return [...days.values()].sort((a, b) => b.dir.localeCompare(a.dir));
 }
 
+/** What a site holds, for the home page's list and map: its flights, or its photos when it has no map. */
+export function siteSummary(s: { flights: number; latest: string | null; latestMedia: string | null }): string {
+  if (s.flights) return `${s.flights} flight${s.flights === 1 ? "" : "s"} · latest ${s.latest}`;
+  return s.latestMedia ? `Photos and videos · latest ${isoOf(s.latestMedia)}` : "Nothing published yet";
+}
+
 /** One line on what a day holds, for the list of days. */
 export function daySummary(d: Day): string {
   const count = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : null);

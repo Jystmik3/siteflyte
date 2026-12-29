@@ -44,6 +44,11 @@ export const pointText = (x, y, zFt, units, noZ = 'no surface here') =>
   `X (easting): ${fmt(x, 3)} ${units}\nY (northing): ${fmt(y, 3)} ${units}\n` +
   `Elevation: ${Number.isFinite(zFt) ? `${fmt(zFt, 2)} ft` : noZ}`;
 
+/** A pin's place on a site with no coordinate system of its own (photos only): latitude and longitude. */
+export const latLonText = (lat, lon) => `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+export const pointLatLonText = (lat, lon) =>
+  `Latitude: ${lat.toFixed(6)}\nLongitude: ${lon.toFixed(6)}\nElevation: no surface model for this site`;
+
 /** "Area: 1,234 ft²  (0.028 ac)\nPerimeter: 140.00 ft" for a ring (open). */
 export function areaText(ring, crs) {
   const sqft = planarArea(ring, crs.hToFt);

@@ -17,6 +17,7 @@ import ImageLayer from 'ol/layer/Image.js';
 import Static from 'ol/source/ImageStatic.js';
 import Projection from 'ol/proj/Projection.js';
 import { fromLonLat } from 'ol/proj.js';
+import { createEmpty, extend } from 'ol/extent.js';
 import { Style, Stroke, Fill, Text, Icon, Circle as CircleStyle } from 'ol/style.js';
 import { setupVideos, minutes } from './videos.js';
 import { esc } from './handover.js';
@@ -165,8 +166,17 @@ export function setupPanoramas({ map, dataBase, toggle, count, photoToggle, phot
     return !!f;
   }
 
-  load();
+  /** The map extent of the shown date's pins and flight paths, or null when it has none. */
+  function extent() {
+    const e = createEmpty();
+    for (const s of [source, photoSource, videos.layer.getSource()]) if (s.getFeatures().length) extend(e, s.getExtent());
+    return Number.isFinite(e[0]) ? e : null;
+  }
+
+  const loaded = load();
   return {
+    loaded, // settles once the list has been read
+    extent,
     layer,
     photoLayer,
     setFlight(d) { dir = d; show(); },

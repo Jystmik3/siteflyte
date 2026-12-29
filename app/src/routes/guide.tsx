@@ -185,9 +185,9 @@ function Guide() {
           <p>
             Add these on a date's page. Each one is pinned on the map where it
             was taken and filed under that date, whatever day the camera
-            recorded. A date can hold them before its flight is uploaded;
-            clients see the date, and what is filed under it, once it has a
-            flight. To move one to another date, use <UI>move to</UI> under its
+            recorded. A date does not need a flight: clients see the date as
+            soon as it has a photo, panorama or video, pinned on the basemap
+            until a flight is added. To move one to another date, use <UI>move to</UI> under its
             name.
           </p>
           <ul className={list}>

@@ -55,7 +55,7 @@ export function DatesSection({ code, flights, closed = false }: { code: string; 
       <Text type="supporting" color="secondary">
         Each date has its own page for that day&apos;s flight, photos, 360° panoramas and videos.{" "}
         {closed ? "Open a date to see what is on it." : "Open a date to add to it or change it."} Clients see a date
-        once it has a flight.
+        once it has a flight, a photo or a video.
       </Text>
       <ul className="divide-y divide-border rounded-lg border border-border">
         {days.length === 0 && (
@@ -75,7 +75,7 @@ export function DatesSection({ code, flights, closed = false }: { code: string; 
                 )}
                 <p className="text-xs text-muted-foreground">
                   {daySummary(d)}
-                  {d.flights.length === 0 && " · no flight yet, so clients don't see this date"}
+                  {d.flights.length === 0 && d.photos + d.panos + d.videos > 0 && " · no map"}
                 </p>
               </div>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

@@ -2,10 +2,11 @@
 // (like Pix4Dcloud's compare). Flight 1 is left/top, flight 2 right/bottom.
 // URL hash: #<dir1>~<dir2> (left | right) or #<dir1>~<dir2>~v (top / bottom).
 import { currentFlight } from './site.js';
+import { mapped } from './flightfiles.js';
 
 export function parseView(site) {
   const [a, b, s] = location.hash.slice(1).split('~');
-  const find = (d) => site.flights.find((f) => f.dir === d);
+  const find = (d) => mapped(site.flights).find((f) => f.dir === d);
   if (find(a) && find(b)) return { compare: true, a: find(a), b: find(b), split: s === 'v' ? 'v' : 'h' };
   return { compare: false, flight: currentFlight(site) };
 }
@@ -54,7 +55,8 @@ export function makeSwipe(container, onMove) {
 
 // Panel section: "Compare two dates" button, or the two date pickers + split direction + exit.
 export function setupComparePanel(el, site, view, onChange) {
-  if (site.flights.length < 2) { el.hidden = true; return; }
+  const dates = mapped(site.flights); // a date with photos only has nothing to compare
+  if (dates.length < 2) { el.hidden = true; return; }
   el.innerHTML = `
     <h2>Compare</h2>
     <div class="cmp-off"><div class="tools"><button id="cmp-start">Compare two dates</button></div></div>
@@ -67,10 +69,10 @@ export function setupComparePanel(el, site, view, onChange) {
         <button id="cmp-exit">Exit compare</button>
       </div>
     </div>`;
-  const opts = site.flights.map((f) => `<option value="${f.dir}">${label(f)} (${f.isoDate ?? f.date})</option>`).join('');
+  const opts = dates.map((f) => `<option value="${f.dir}">${label(f)} (${f.isoDate ?? f.date})</option>`).join('');
   el.querySelector('#cmp-a').innerHTML = opts;
   el.querySelector('#cmp-b').innerHTML = opts;
-  const find = (d) => site.flights.find((f) => f.dir === d);
+  const find = (d) => dates.find((f) => f.dir === d);
   let v = view;
   const render = () => {
     el.querySelector('.cmp-off').hidden = v.compare;
@@ -84,8 +86,8 @@ export function setupComparePanel(el, site, view, onChange) {
   const set = (nv) => { v = nv; render(); onChange(nv); };
   el.querySelector('#cmp-start').onclick = () => {
     // Default: the date on screen against the one before it (or after it, for the first flight).
-    const cur = v.flight, i = site.flights.indexOf(cur);
-    const other = site.flights[i > 0 ? i - 1 : 1];
+    const cur = v.flight.mediaOnly ? dates.at(-1) : v.flight, i = dates.indexOf(cur);
+    const other = dates[i > 0 ? i - 1 : 1];
     const [a, b] = [cur, other].sort((x, y) => x.dir.localeCompare(y.dir));
     set({ compare: true, a, b, split: 'h' });
   };

@@ -45,6 +45,7 @@ export function dsmCache({ max = MAX_DSM_HANDLES, open, release = releaseDsm }) 
   };
 }
 
+export const NO_SURFACE = 'this date has photos and videos only, so there is no surface to measure';
 const isAbort = (e, signal) => signal?.aborted || e?.name === 'AbortError';
 const percent = (f) => `Computing… ${Math.round(100 * f)}%`;
 
@@ -57,6 +58,7 @@ export function createMeasureRunner({ crs, flightFile, origin = globalThis.locat
   // Analysis DSM: the native-CRS COG (the site's grid, exact pixel area).
   const cache = dsmCache({ open, release });
   const getDsm = (f) => {
+    if (f.mediaOnly) return Promise.reject(new Error(NO_SURFACE));
     const url = `${origin}${flightFile(f, 'dsm_native.cog.tif')}`;
     const h = cache.get(url, { zScale: flightToFt(f, crs), xyScale: crs.hToFt, cacheBlocks: DSM_CACHE_BLOCKS });
     h.catch(() => cache.forget(url, h));

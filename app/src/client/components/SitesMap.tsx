@@ -6,6 +6,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { siteSummary } from "@/client/lib/dates";
 
 export type MapSite = {
   code: string;
@@ -13,6 +14,7 @@ export type MapSite = {
   client: string | null;
   flights: number;
   latest: string | null;
+  latestMedia: string | null;
   manage: boolean;
   location: {
     center: [number, number];
@@ -37,7 +39,7 @@ const US: [[number, number], [number, number]] = [
 
 /**
  * Every site the user can open, as pins on a map with a searchable list beside it (the home
- * page's Map view). A row or a pin selects the site; a site with no flight yet has no
+ * page's Map view). A row or a pin selects the site; a site with no flight or photo yet has no
  * location and shows in the list only.
  */
 export function SitesMap({ sites }: { sites: MapSite[] }) {
@@ -192,9 +194,7 @@ export function SitesMap({ sites }: { sites: MapSite[] }) {
                 </span>
                 <Text type="supporting" color="secondary" maxLines={1}>
                   {(s.client ? `${s.client} · ` : "") +
-                    (s.flights === 0
-                      ? "No flights yet"
-                      : `${s.flights} flight${s.flights === 1 ? "" : "s"} · latest ${s.latest}`)}
+                    siteSummary(s)}
                   {!s.location && s.flights > 0 ? " · not on the map" : ""}
                 </Text>
               </button>

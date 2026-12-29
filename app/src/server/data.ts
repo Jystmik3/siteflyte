@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schema";
 import { handleFlights } from "./flights";
+import { mediaDays } from "./mediaDays";
 import { handleLogo, logoVersion } from "./logo";
 import { handleMarkups } from "./markups";
 import { handleOverlays } from "./overlays";
@@ -355,13 +356,15 @@ async function siteJson(
     where: eq(schema.sites.code, code.toUpperCase()),
   });
   if (!site) return notFound();
-  const [flights, logo] = await Promise.all([listFlights(env, code), logoVersion(env, code)]);
+  const [flights, logo, days] = await Promise.all([listFlights(env, code), logoVersion(env, code), mediaDays(db, code)]);
   return Response.json(
     {
       site: site.code,
       name: site.name,
       ...siteCrsJson(site),
       flights,
+      // Days with photos or videos, map or not: the viewer adds the ones no flight covers.
+      mediaDays: days,
       // The client logo's upload time (the viewer's ?v=), or null for none.
       logo,
       // The copy's own name, contact line and basemap key (src/server/settings.ts).

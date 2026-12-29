@@ -105,7 +105,7 @@ function DatePage() {
           <Banner
             status="info"
             title="This date has no flight yet"
-            description="Photos, panoramas and videos can be added now. Clients see this date, and everything filed under it, once its flight is uploaded and converted."
+            description="A flight is optional. Photos, panoramas and videos show on the map where they were taken, and clients see them as soon as they are uploaded."
           />
         )}
         <FlightsSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} />

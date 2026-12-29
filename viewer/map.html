@@ -12,14 +12,14 @@
 <body>
   <header class="topbar">
     <strong>SiteFlyte</strong><span class="sep">|</span><span id="site-name">…</span><span class="sep">—</span><span id="flight">…</span>
-    <span class="sep">|</span><span>2D ·</span> <a id="to-3d" href="./3d.html" style="color:var(--accent)">3D</a>
+    <span class="sep">|</span><span>2D<span class="map-only"> ·</span></span> <a id="to-3d" href="./3d.html" style="color:var(--accent)">3D</a>
   </header>
   <nav id="timeline" class="timeline" aria-label="Flight dates"></nav>
   <aside class="panel">
     <h2>Layers</h2>
-    <label><input type="checkbox" id="lyr-ortho" checked /> Orthomosaic</label>
-    <div class="plan-controls" title="Lower it to see plans or the basemap through the ortho"><input type="range" id="ortho-opacity" min="10" max="100" step="5" value="100" aria-label="Opacity of the orthomosaic" /><span class="plan-pct" id="ortho-opacity-pct">100%</span></div>
-    <label><input type="checkbox" id="lyr-dsm" /> DSM (elevation)</label>
+    <label class="map-only"><input type="checkbox" id="lyr-ortho" checked /> Orthomosaic</label>
+    <div class="plan-controls map-only" title="Lower it to see plans or the basemap through the ortho"><input type="range" id="ortho-opacity" min="10" max="100" step="5" value="100" aria-label="Opacity of the orthomosaic" /><span class="plan-pct" id="ortho-opacity-pct">100%</span></div>
+    <label class="map-only"><input type="checkbox" id="lyr-dsm" /> DSM (elevation)</label>
     <label id="markups-label"><input type="checkbox" id="lyr-markups" checked /> Markups and measurements<span id="markup-count"></span></label>
     <label hidden><input type="checkbox" id="lyr-panos" checked /> 360° panoramas<span id="pano-count"></span></label>
     <label hidden><input type="checkbox" id="lyr-photos" checked /> Drone photos<span id="photo-count"></span></label>

@@ -22,9 +22,9 @@ import proj4 from 'proj4';
 import { register } from 'ol/proj/proj4.js';
 import { transform } from 'ol/proj.js';
 import { computeVolume, computeChange, sampleHeights } from './volume.js';
-import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText } from './measure.js';
+import { fmt, planarLength, planarArea, distanceText, areaText, vertexZFt, pointText, latLonText, pointLatLonText } from './measure.js';
 import { createMeasureRunner } from './measurerun.js';
-import { siteCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
+import { siteCrs, localCrs, flightDisplayFt, footerText, NO_SYSTEM } from './crs.js';
 import { loadSite, flightFile, renderTimeline, decorateHeader, setupSidebar, renderHandoverPanel, watchFlightUpdates, DATA_BASE } from './site.js';
 import { esriKey } from './settings.js';
 import GeoJSON from 'ol/format/GeoJSON.js';
@@ -35,7 +35,7 @@ import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
 import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, isPin, pinLabel, markupMapText, markupRowText } from './markuplayer.js';
-import { createEmpty, extend, buffer } from 'ol/extent.js';
+import { createEmpty, extend, buffer, intersects } from 'ol/extent.js';
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $('status').textContent = msg; };
@@ -50,8 +50,9 @@ if (!site.flights.length) {
   // A module can't return early: wait forever so nothing below runs (and nothing is logged).
   await new Promise(() => {});
 }
-// The site's own coordinate system (from site.json). Without one nothing can be placed or measured.
-const crs = siteCrs(site);
+// The site's own coordinate system (from site.json). A site with photos and no map has none and
+// needs none: it is measured in local feet and shows latitude and longitude (crs.local).
+const crs = siteCrs(site) ?? (site.flights.every((f) => f.mediaOnly) ? localCrs(site.mediaDays) : null);
 if (!crs) {
   status(NO_SYSTEM);
   $('flight').textContent = '';
@@ -112,12 +113,13 @@ const baseLabels = new TileLayer({ visible: false });
 
 // Same geotiff.js block-cache issue as in volume.js: give COG sources room so tiles don't come back truncated.
 const COG_OPTS = { blockSize: 256 * 1024, cacheSize: 256 };
-const makeOrthoSource = (f) => new GeoTIFF({
+// A photo-only date has no map files: its layers have no source and draw nothing.
+const makeOrthoSource = (f) => (f.mediaOnly ? null : new GeoTIFF({
   sources: [{ url: flightFile(f, 'ortho.cog.tif') }], sourceOptions: COG_OPTS, convertToRGB: 'auto', normalize: true, transition: 0,
-});
-const makeDsmSource = (f) => new GeoTIFF({
+}));
+const makeDsmSource = (f) => (f.mediaOnly ? null : new GeoTIFF({
   sources: [{ url: flightFile(f, 'dsm.cog.tif') }], sourceOptions: COG_OPTS, normalize: false, interpolate: false, transition: 0,
-});
+}));
 const ortho = new WebGLTileLayer({ source: makeOrthoSource(flight) });
 
 // Display DSM (EPSG:3857 COG): GDAL converted the heights to METERS when reprojecting to web mercator
@@ -281,17 +283,27 @@ const panos = setupPanoramas({
 $('vid-close').onclick = () => panos.closeVideo();
 
 // Plan overlays: under the markups, on every date; admins place them here.
-const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures, crs, off: site.markups === 'none' });
+const plans = setupOverlays({ map, dataBase: DATA_BASE, list: $('plan-list'), section: $('plans'), below: measures, crs: crs.local ? null : crs, off: site.markups === 'none' });
 // ?coords=1 (staff): the site's project coordinates, the surveyor's points against the shots.
-if (new URLSearchParams(location.search).get('coords') === '1' && site.markups !== 'none') {
+if (new URLSearchParams(location.search).get('coords') === '1' && site.markups !== 'none' && !crs.local) {
   showProjectPoints(map, DATA_BASE, crs.key, crs.hToFt).then((note) => { if (note) status(note); });
 }
 $('pano-close').onclick = closePanorama;
 
-ortho.getSource().getView().then((v) => {
+// A photo-only date: bring its pins into view, unless some already are and the map is not zoomed
+// far out (`always` at the start).
+const fitMedia = (always) => panos.loaded.then(() => {
+  const e = flight.mediaOnly && panos.extent();
+  if (!e) return;
+  const size = map.getSize();
+  const v = map.getView();
+  if (always || !size || v.getResolution() > 5 || !intersects(v.calculateExtent(size), e)) v.fit(e, { padding: [60, 60, 60, 60], maxZoom: 19 });
+});
+if (flight.mediaOnly) fitMedia(true);
+else ortho.getSource().getView().then((v) => {
   map.getView().fit(v.extent, { padding: [20, 20, 20, 20] });
 }).catch((e) => status(`Ortho failed: ${e.message}`));
-const watchTiles = (src) => src.on('tileloaderror', () => status(flightWasUpdated() ? FLIGHT_UPDATED : 'A tile failed to load'));
+const watchTiles = (src) => src?.on('tileloaderror', () => status(flightWasUpdated() ? FLIGHT_UPDATED : 'A tile failed to load'));
 watchTiles(ortho.getSource());
 
 const syncLayers = () => {
@@ -373,6 +385,11 @@ const sideAt = (px) => {
 
 // Cursor position in the site CRS (its own units), plus DSM elevation (ft) when the DSM layer is on.
 map.on('pointermove', (e) => {
+  if (crs.local) {
+    const [lon, lat] = transform(e.coordinate, 'EPSG:3857', 'EPSG:4326');
+    $('coords').textContent = latLonText(lat, lon);
+    return;
+  }
   const [x, y] = transform(e.coordinate, 'EPSG:3857', crs.key);
   let z = '';
   const side = sideAt(e.pixel);
@@ -434,6 +451,11 @@ let lastVolumeRing = null, lastVolumeZ = null, lastVolumeFeature = null;
 
 async function runVolume() {
   if (!lastVolumeRing) return;
+  if (!view.compare && flight.mediaOnly) { // nothing to compute from: show what was saved
+    runner.cancelVolume();
+    $('result').textContent = lastVolumeFeature?.get('detail') ?? 'This date has photos and videos only. Open a date with a map to see the volume.';
+    return;
+  }
   const r = await runner.volume({
     ring: lastVolumeRing, vertexZ: lastVolumeZ, base: $('vol-base').value, custom: parseFloat($('vol-custom').value),
     full: $('vol-full').checked, flights: view.compare ? [view.a, view.b] : [flight],
@@ -448,6 +470,12 @@ $('vol-full').onchange = runVolume;
 // described, in the list and the report), and keeps the spot's coordinates and its height on the
 // surface model (the full-detail one, like Volume). In compare, the height is from the date on the
 // clicked side of the divider.
+// A pin's coordinates and elevation in words; latitude and longitude on a site with no system.
+function pinText(coordinate, x, y, zFt, noZ) {
+  if (!crs.local) return pointText(x, y, zFt, crs.label, noZ);
+  const [lon, lat] = transform(coordinate.slice(0, 2), 'EPSG:3857', 'EPSG:4326');
+  return pointLatLonText(lat, lon);
+}
 let pointRun = 0; // bumped by a tool change or Clear: a pin still reading its height is dropped
 async function placePin(e) {
   const run = pointRun; // a second click while this one reads its height drops a second pin
@@ -455,9 +483,9 @@ async function placePin(e) {
   const fl = view.compare ? (sideAt(e.pixel) === 1 ? view.a : view.b) : flight;
   $('result').textContent = 'Reading the elevation…';
   let zFt = NaN;
-  try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { console.warn(err); }
+  if (!fl.mediaOnly) try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { console.warn(err); }
   if (run !== pointRun) return; // the tool changed meanwhile
-  const detail = pointText(x, y, zFt, crs.label, 'no surface model for this date') + (view.compare ? `  (${fl.date})` : '');
+  const detail = pinText(e.coordinate, x, y, zFt, 'no surface model for this date') + (view.compare ? `  (${fl.date})` : '');
   const f = new Feature(new Point(e.coordinate));
   finishMeasure(f, { label: pinLabel(zFt, fmt), detail, kind: 'Point' });
   drawn.addFeature(f); // after its properties, as Draw does
@@ -572,7 +600,7 @@ async function commitModify(e) {
     }
     if (!z.every(Number.isFinite)) { // no DSM height for a moved corner: undo rather than drop the picked heights
       if (before) f.setGeometry(before);
-      $('result').textContent = 'Not changed: no surface height at the new corner. Move it onto the DSM.';
+      $('result').textContent = flight.mediaOnly && !view.compare ? 'Not changed: this shape has heights and this date has no surface model. Open a date with a map to reshape it.' : 'Not changed: no surface height at the new corner. Move it onto the DSM.';
       return;
     }
   }
@@ -631,16 +659,16 @@ async function commitPin(f, before, pixel) {
   const [x, y] = transform(c, 'EPSG:3857', crs.key);
   const fl = view.compare && pixel ? (sideAt(pixel) === 1 ? view.a : view.b) : flight;
   let zFt = NaN, readFailed = false;
-  try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { readFailed = true; console.warn(err); }
+  if (!fl.mediaOnly) try { [zFt] = await sampleHeights(await getDsm(fl), [[x, y]]); } catch (err) { readFailed = true; console.warn(err); }
   const had3d = was && Number.isFinite(was[2]);
   if (readFailed || (had3d && !Number.isFinite(zFt))) { // keep the good height rather than lose it
     if (before) f.setGeometry(before);
-    $('result').textContent = readFailed ? 'Not moved: the elevation could not be read. Try again.' : 'Not moved: no surface height there. Move it onto the DSM.';
+    $('result').textContent = readFailed ? 'Not moved: the elevation could not be read. Try again.' : fl.mediaOnly ? 'Not moved: this pin has an elevation and this date has no surface model. Open a date with a map to move it.' : 'Not moved: no surface height there. Move it onto the DSM.';
     return;
   }
   if (had3d) f.getGeometry().setCoordinates([c[0], c[1], zFt / crs.vToFt], 'XYZ');
   else f.getGeometry().setCoordinates([c[0], c[1]], 'XY');
-  const detail = pointText(x, y, zFt, crs.label) + (view.compare ? `  (${fl.date})` : '');
+  const detail = pinText(c, x, y, zFt) + (view.compare ? `  (${fl.date})` : '');
   if (!(await storeShape(f, before, pinLabel(zFt, fmt), detail))) return;
   if (f === selected) { $('d-detail').textContent = f.get('detail'); $('result').textContent = f.get('detail'); }
 }
@@ -1110,6 +1138,11 @@ function applyView(v) {
   const link3d = threeDLink(v.compare ? null : flight);
   $('to-3d').textContent = link3d.text;
   $('to-3d').title = link3d.title;
+  // A photo-only date has no 3D, no orthomosaic and no elevation layer to switch on.
+  const noMap = !v.compare && !!flight.mediaOnly;
+  document.body.classList.toggle('no-map', noMap);
+  $('to-3d').hidden = noMap;
+  if (noMap && tool === 'Volume') setTool('none'); // its button is hidden there
   ortho.setSource(makeOrthoSource(flight)); watchTiles(ortho.getSource());
   dsm.setSource(makeDsmSource(flight));
   dsm.updateStyleVariables({ k: dsmFtOf(flight) });
@@ -1124,13 +1157,14 @@ function applyView(v) {
   }
   syncLayers();
   panos.setFlight(dayOf(flight.dir)); // media are filed by day; compare: flight 1's day
+  if (noMap) fitMedia(false);
   swipe.show(v.compare, v.compare ? v.split : undefined);
   $('timeline').hidden = v.compare;
   if (!v.compare) renderTimeline($('timeline'), site, flight, selectFlight);
   renderHandoverPanel($('handover'), site, flight, v.compare);
-  status(v.compare ? `Comparing ${v.a.date} and ${v.b.date}` : `${flight.date} loaded`);
+  status(v.compare ? `Comparing ${v.a.date} and ${v.b.date}` : noMap ? `${flight.date}: photos and videos, no map for this date` : `${flight.date} loaded`);
   runVolume(); // same polygon, this view's surface(s)
-  if (profileOf) openProfile(profileOf); // the new date(s)
+  if (profileOf) { if (noMap) closeProfile(); else openProfile(profileOf); } // the new date(s)
 }
 // --- Markup report (WET-98): a PDF with an overview, then each markup with a picture of the map around
 // it. The map is moved to each one in turn, every markup drawn (the reported one with its halo), and

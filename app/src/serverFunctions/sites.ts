@@ -8,6 +8,7 @@ import { shareLinks, siteEvents, sites } from "@/db/schema";
 import { onTrial, shareDays } from "@/server/trial";
 import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights, shareExpiry } from "@/server/data";
+import { mediaDaysBySite, mediaLocation } from "@/server/mediaDays";
 import type { AppUser } from "@/server/session";
 import { dbTime, setSiteClosed } from "@/server/siteClosed";
 import { listDeletedItems, purgeItem, restoreItem } from "@/server/itemTrash";
@@ -41,11 +42,13 @@ export const getSites = createServerFn()
   .middleware([ensureUserMiddleware])
   .handler(async ({ context: { user } }) => {
     const rows = await db.select().from(sites).orderBy(asc(sites.code));
+    const media = await mediaDaysBySite(db);
     // listFlights already fans out within each site; avoid multiplying that by every site.
     const withFlights = [];
     for (const s of rows) {
       const flights = await listFlights(env, s.code.toLowerCase());
       const last = flights.at(-1);
+      const days = media.get(s.code) ?? [];
       withFlights.push({
         code: s.code,
         name: s.name,
@@ -55,7 +58,9 @@ export const getSites = createServerFn()
         latest: last ? String(last.date) : null,
         latestDir: last ? String(last.dir) : null,
         // A new site's map has no Manage link until it has a flight, so the list carries one.
-        location: siteLocation(s.dsmGrid),
+        // A site with no map (an inspection, say) is known by its photos.
+        latestMedia: days.at(-1)?.dir ?? null,
+        location: siteLocation(s.dsmGrid) ?? mediaLocation(days),
         manage: true,
       });
     }

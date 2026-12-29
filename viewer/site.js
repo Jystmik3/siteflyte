@@ -5,7 +5,7 @@
 // ?data=/s/<token>/data (share links). Same-origin paths only. With none named there is no site to
 // show; only the viewer's own dev server falls back to /demo (Vite serves ../data there).
 import { hasHandover, handoverPanelHtml } from './handover.js';
-import { flightFileUrl, pickFlight, nameSameDayFlights, watchingFetch, markFlightUpdated, onFlightUpdated, flightsChanged, FLIGHT_UPDATED } from './flightfiles.js';
+import { flightFileUrl, pickFlight, nameSameDayFlights, addMediaDays, mapped, watchingFetch, markFlightUpdated, onFlightUpdated, flightsChanged, FLIGHT_UPDATED } from './flightfiles.js';
 import { sourceUrl } from './settings.js';
 
 const want = new URLSearchParams(location.search).get('data');
@@ -22,7 +22,7 @@ export async function loadSite() {
   const res = await fetch(`${DATA_BASE}/site.json`, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`site.json: HTTP ${res.status}`);
   const site = await res.json();
-  site.flights.sort((a, b) => a.dir.localeCompare(b.dir));
+  site.flights = addMediaDays(site.flights, site.mediaDays);
   nameSameDayFlights(site.flights);
   // Public share links (markups: "none"): hide the measuring tools and markup panels on both
   // pages (style.css), also when the site has no flights yet.
@@ -30,7 +30,7 @@ export async function loadSite() {
   return site;
 }
 
-// null when the site has no flights yet.
+// null when the site has nothing yet.
 export function currentFlight(site) {
   return pickFlight(site.flights, location.hash.slice(1));
 }
@@ -44,7 +44,7 @@ export const flightFile = (f, name) => flightFileUrl(DATA_BASE, f, name);
 export function watchFlightUpdates(site) {
   globalThis.fetch = watchingFetch(globalThis.fetch.bind(globalThis), DATA_BASE, location.origin, markFlightUpdated);
   onFlightUpdated(showUpdatedBanner);
-  const loaded = site.flights.slice();
+  const loaded = mapped(site.flights); // a photo-only date has no files to go out of date
   let last = Date.now();
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState !== 'visible' || Date.now() - last < 60e3) return;
@@ -117,7 +117,7 @@ function timelineRail(flights, current, onPick) {
     b.className = 'tl-dot' + (f === current ? ' on' : '') + (i % 2 ? ' below' : '') +
       (n > 1 && i === 0 ? ' first' : '') + (n > 1 && i === n - 1 ? ' last' : '');
     b.style.left = `${at}%`;
-    b.title = f.label ?? longDate(f);
+    b.title = f.mediaOnly ? `${longDate(f)}: photos and videos, no map` : f.label ?? longDate(f);
     b.setAttribute('aria-current', f === current ? 'date' : 'false');
     b.innerHTML = `<span class="tl-date">${longDate(f)}</span>`;
     b.onclick = () => { if (f !== current) onPick(f); };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flightVersion, withFlightVersion, flightFileUrl, pickFlight } from './flightfiles.js';
+import { flightVersion, withFlightVersion, flightFileUrl, pickFlight, addMediaDays, mapped, nameSameDayFlights } from './flightfiles.js';
 
 const demo = { dir: '20261117', publishedAt: '2026-11-18T02:00:00Z', packs: ['2d', '3d'] };
 
@@ -90,4 +90,22 @@ test('a day with several flights names them (1), (2) …; a day with one is unch
   assert.equal(dayOf('20261223-02'), '20261223');
   // The URL hash names one flight of the day exactly.
   assert.equal(pickFlight(flights, '20261223-02').dir, '20261223-02');
+});
+
+test('a day with photos and no flight gets its own date; one with a flight does not', () => {
+  const flights = [{ dir: '20261214-02', date: '2026-12-14' }, { dir: '20261130', date: '2026-11-30' }];
+  const days = [{ dir: '20261130' }, { dir: '20261214' }, { dir: '20261228' }, { dir: 'junk' }];
+  const all = nameSameDayFlights(addMediaDays(flights, days));
+  assert.deepEqual(all.map((f) => [f.dir, f.date, !!f.mediaOnly]),
+    [['20261130', '2026-11-30', false], ['20261214-02', '2026-12-14', false], ['20261228', '2026-12-28', true]]);
+  assert.equal(mapped(all).length, 2);
+  assert.deepEqual(addMediaDays(flights).map((f) => f.dir), ['20261130', '20261214-02']); // an older server
+});
+
+test('a site opens on its latest map; on its latest photos when it has no map', () => {
+  const photos = { dir: '20261228', mediaOnly: true };
+  assert.equal(pickFlight([demo, photos], ''), demo);
+  assert.equal(pickFlight([demo, photos], '20261228'), photos);
+  assert.equal(pickFlight([{ dir: '20261201', mediaOnly: true }, photos], ''), photos);
+  assert.equal(pickFlight([], ''), null);
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { siteCrs, dsmDisplayFt, flightToFt, flightDisplayFt, footerText, coordWords } from './crs.js';
+import { siteCrs, dsmDisplayFt, flightToFt, flightDisplayFt, footerText, coordWords, localCrs } from './crs.js';
+import proj4 from 'proj4';
 
 // A real system used as test data: NAD83(2011) / Colorado Central (ftUS), EPSG:6428.
 const P6428 = '+proj=lcc +lat_0=37.8333333333333 +lon_0=-105.5 +lat_1=39.75 +lat_2=38.45 +x_0=914401.828803658 +y_0=304800.609601219 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=us-ft +no_defs';
@@ -55,4 +56,16 @@ test('per-flight height factors: each flight its own, older flights as before', 
   assert.equal(flightToFt({ heights: { toFt: 0 } }, crs), 1);
   assert.equal(flightToFt({ heights: { unit: 'm' } }, crs), 1);
   assert.equal(flightDisplayFt(site, { heights: { displayFt: NaN } }), 1);
+});
+
+test('a site with photos and no map is measured in true feet around them', () => {
+  const c = localCrs([{ dir: '20261228', south: 39.66, north: 39.68, west: -104.92, east: -104.9 }]);
+  assert.equal(c.local, true);
+  const to = proj4('EPSG:4326', c.proj4);
+  const [ax, ay] = to.forward([-104.91, 39.67]), [bx, by] = to.forward([-104.91, 39.671]);
+  assert.ok(Math.hypot(ax, ay) < 0.01);
+  // 0.001° of latitude here is 111.03 m = 364.3 ft.
+  assert.ok(Math.abs(Math.hypot(bx - ax, by - ay) - 364.3) < 0.3);
+  assert.equal(localCrs([]), null);
+  assert.equal(localCrs(undefined), null);
 });

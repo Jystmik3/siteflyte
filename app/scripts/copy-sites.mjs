@@ -1,12 +1,15 @@
-// Counts a copy's sites for one month: what whoever hosts copies for other people bills from.
+// Works out one invoice of a copy: what whoever hosts copies for other people bills from.
 // It only reads the copy's database.
 //
 //   pnpm copy:sites <name>       one copy (its config file is app/wrangler.<name>.jsonc)
 //   pnpm copy:sites --all        every copy that has a config file here
 //
-//   --month 2026-12   the month to count (default: the month it is now)
-//   --date 2027-01-21 instead of --month: a client's own billing period, from midnight starting
-//                     that day to the same day a month later (the client's billing day)
+//   --month 2026-12   the invoice of December 1 (default: the 1st of the month it is now)
+//   --date 2027-02-21 instead of --month: the invoice of a client's own billing day
+//   --day 31          with --date, only when the month is too short for the client's billing day:
+//                     --date 2027-02-28 --day 31
+//   --new             the client's first invoice: the time before it was the free trial
+//   --last            the client is leaving: no month ahead. --date is their next billing day
 //   --tz              the time zone months begin and end in (default: America/Denver)
 //   --first           dollars for a copy's first active site (default: 25)
 //   --extra           dollars for each additional active site (default: 5)
@@ -17,13 +20,12 @@
 //                     with whether they differ.
 //
 // Hosted clients are billed on their own billing day (the day after their 14-day trial ends,
-// no partial months; Michael 2026-12-18): count those with --date. Either way a period is
-// billed at its start.
-// A month is billed at its start: a site is active in a month if it was open when the month
-// began. A site added during the month is first counted the month after, if it is still open
-// then; a site closed during the month was counted for it and is not counted the month after.
-// Each copy pays $25 for its first active site and $5 for each additional one. When a site was
-// open comes from its history (the site_events table), so the count for a past month is the
+// no partial months; Michael 2026-12-18): use --date for those.
+// An invoice has the first site for the month ahead ($25, if any site is open on the billing
+// day), and each additional site for the month just finished ($5 for each site after the first
+// that was open at any time in it, even for a day). If no site was open when that month began
+// but one was opened during it, its $25 is on this invoice too (Michael 2026-12-28). When a site
+// was open comes from its history (the site_events table), so the count for a past month is the
 // same whenever it is run. A copy on older code has no history yet: it is counted from
 // closed_at alone, and a note says so.
 //
@@ -37,23 +39,22 @@ import { parseArgs, readCopyConfig } from "./copy-lib.mjs";
 import { appDir, needCloudflare, runCommand, stop, wrangler } from "./copy-run.mjs";
 import {
   addStorage,
-  amountOf,
+  billingRange,
   copyReport,
   countSites,
   currentMonth,
+  invoiceOf,
   keepSnapshot,
-  monthRange,
-  periodRange,
+  monthInvoiceRange,
+  openSitesAt,
   PRICING,
   pricingText,
-  RULE,
-  RULE_PERIOD,
   rowsFromWrangler,
   snapshotOf,
 } from "./sites-lib.mjs";
 
 const USAGE =
-  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12 | --date 2027-01-21] [--tz America/Denver] [--first 25] [--extra 5] [--local] [--snapshot --out <dir>]";
+  "Usage: pnpm copy:sites <name> | --all   [--month 2026-12 | --date 2027-02-21 [--day 31]] [--new | --last] [--tz America/Denver] [--first 25] [--extra 5] [--local] [--snapshot --out <dir>]";
 
 /** Wrangler's own words for a failed read: the "text" of its JSON error when there is one. */
 const said = (out) =>
@@ -100,8 +101,8 @@ function readUsage(file, local) {
 
 async function main() {
   const { args, opts } = parseArgs(process.argv.slice(2), {
-    values: ["month", "date", "tz", "price", "first", "extra", "out"],
-    flags: ["all", "local", "snapshot"],
+    values: ["month", "date", "day", "tz", "price", "first", "extra", "out"],
+    flags: ["all", "local", "snapshot", "new", "last"],
   });
   if (opts.all ? args.length !== 0 : args.length !== 1) stop(USAGE);
   if (!opts.all && !/^[a-z][a-z0-9-]{0,29}$/.test(args[0])) stop(USAGE);
@@ -119,16 +120,22 @@ async function main() {
   if (opts.snapshot && opts.local) stop("--snapshot keeps the count of a deployed copy; leave --local off.");
   const outDir = opts.out ? resolve(String(opts.out)) : null;
   if (opts.month !== undefined && opts.date !== undefined) stop("Use --month or --date, not both.");
+  if (opts.day !== undefined && opts.date === undefined) stop("--day goes with --date.");
+  if (opts.new && opts.last) stop("Use --new or --last, not both.");
+  if ((opts.new || opts.last) && opts.all) stop("--new and --last are for one client: name the copy instead of --all.");
+  const kind = opts.new ? "new" : opts.last ? "last" : "";
   let range;
   try {
     range =
       opts.date !== undefined
-        ? periodRange(opts.date, timeZone)
-        : monthRange(opts.month ?? currentMonth(new Date(), timeZone), timeZone);
+        ? billingRange(opts.date, timeZone, opts.day)
+        : monthInvoiceRange(opts.month ?? currentMonth(new Date(), timeZone), timeZone);
   } catch (e) {
     stop(e.message);
   }
-  const period = Boolean(range.period);
+  const early = range.end > new Date();
+  if (early && opts.snapshot && !opts.last)
+    stop(`That billing day has not started yet, so the count can still change. Keep the snapshot on or after ${range.month}.`);
 
   const files = opts.all
     ? readdirSync(appDir)
@@ -142,10 +149,15 @@ async function main() {
   }
   if (!opts.local) needCloudflare();
 
+  if (range.unsure && opts.snapshot)
+    stop(`${range.month} is the last day of its month. Add the client's real billing day to keep a snapshot, for example --day ${range.month.slice(-2)} or --day 31.`);
   console.log(
-    `Sites open when ${period ? `the billing period starting ${range.month}` : range.month} began (${timeZone}); each copy pays ${pricingText(pricing)}${opts.local ? "; local dev databases" : ""}\n`,
+    `Invoice of ${range.month} (${timeZone}); each copy pays ${pricingText(pricing)}${opts.local ? "; local dev databases" : ""}`,
   );
-  let total = 0;
+  if (early) console.log("That day has not started yet: this is the count so far, and it can still change.");
+  if (range.unsure)
+    console.log(`${range.month} is the last day of its month. If the client's billing day is a later day, add it, for example --day 31.`);
+  console.log("");
   let owed = 0;
   let failed = 0;
   let differ = 0;
@@ -156,18 +168,22 @@ async function main() {
       const { rows, events, old } = readSites(file, opts.local);
       const { usage, problem } = readUsage(file, opts.local);
       const counted = addStorage(countSites(rows, range, events), rows, usage);
-      over += counted.active.filter((s) => s.over).length;
-      total += counted.active.length;
-      owed += amountOf(counted.active.length, pricing);
+      const invoice = invoiceOf(counted, openSitesAt(rows, range.end, events), { pricing, kind });
+      if (kind !== "new") over += counted.active.filter((s) => s.over).length;
+      owed += invoice.amount;
       const note = old
         ? "this copy is on older code: no site can be closed yet"
         : events
           ? ""
           : "this copy is on older code with no history of closing and reopening: a site that was reopened counts for every month since it was added. Update the copy.";
-      console.log(copyReport(name, counted, { pricing, timeZone, note, end: range.end, period }).join("\n"));
+      console.log(copyReport(name, counted, invoice, { range, pricing, timeZone, note }).join("\n"));
+      // Everything on the copy is newer than the time counted: most likely the trial was in it.
+      const before = [...counted.active, ...counted.closed];
+      if (!kind && before.length && before.every((s) => s.created && s.created > range.start))
+        console.log("    Every site was added in the time counted. If this is the client's first invoice, add --new: the trial is free.");
       if (problem) console.log(`    Storage could not be read, so no site was checked against the data limit: ${problem}`);
       if (outDir) {
-        const snap = snapshotOf(name, counted, { month: range.month, timeZone, pricing, history: Boolean(events), rule: period ? RULE_PERIOD : RULE });
+        const snap = snapshotOf(name, counted, invoice, { month: range.month, range, timeZone, pricing, history: Boolean(events) });
         const kept = keepSnapshot(outDir, snap);
         if (kept.written) console.log(`    snapshot written: ${kept.file}`);
         else {
@@ -176,10 +192,10 @@ async function main() {
           console.log(`    snapshot already on file, left as it is: ${kept.file}`);
           if (b)
             console.log(
-              `      on file (taken ${String(b.takenAt ?? "?")}): ${b.activeSites} active = $${Number(b.amount).toFixed(2)}: ${(b.active ?? []).map((s) => s.code).join(" ") || "none"}`,
+              `      on file (taken ${String(b.takenAt ?? "?")}): $${Number(b.amount).toFixed(2)}, sites counted: ${(b.active ?? []).map((s) => s.code).join(" ") || "none"}`,
             );
           console.log(
-            `      now: ${snap.activeSites} active = $${snap.amount.toFixed(2)}: ${snap.active.map((s) => s.code).join(" ") || "none"}`,
+            `      now: $${snap.amount.toFixed(2)}, sites counted: ${snap.active.map((s) => s.code).join(" ") || "none"}`,
           );
           console.log(kept.same ? "      They are the same." : `      They DIFFER: ${kept.lines.join("; ")}.`);
         }
@@ -191,7 +207,7 @@ async function main() {
     console.log("");
   }
   if (files.length > 1)
-    console.log(`Total: ${total} active site${total === 1 ? "" : "s"} = $${owed.toFixed(2)} (each copy priced on its own)`);
+    console.log(`Total: $${owed.toFixed(2)} (each copy priced on its own)`);
   if (over)
     console.log(
       `${over} additional site${over === 1 ? " is" : "s are"} over the monthly data limit (marked OVER). The amounts above do not include the higher price.`,

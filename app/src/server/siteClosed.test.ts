@@ -106,8 +106,8 @@ describe("the history of closing and reopening", () => {
     expect(await active("2026-10")).toBe(0);
     await setSiteClosed(db, "demo", false, new Date("2026-12-03T18:00:00Z"));
     expect(await active("2026-10")).toBe(0);
-    // Reopened Dec 3: not open when December began, so first billed in January.
-    expect(await active("2026-12")).toBe(0);
+    expect(await active("2026-11")).toBe(0);
+    expect(await active("2026-12")).toBe(1); // reopened Dec 3
     expect(await active("2027-01")).toBe(1);
   });
 

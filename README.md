@@ -20,7 +20,7 @@ company runs their own copy, with their own data, in a Cloudflare account.
 |---|---|---|
 | **Run it yourself** | You follow "Installing a copy" below, in your own Cloudflare account | Free. You pay Cloudflare directly |
 | **We set it up for you** | We install a copy in your Cloudflare account and give you control of it. After that, you run the update command yourself | $250, one time |
-| **Hosted** | You get your own copy at `yourname.siteflyte.app`. We run it for you | The 14-day free trial needs no credit card. After the trial, the first active site is $25 a month. Each additional site is $5 a month. Sales tax is included. We bill monthly from the day after the trial ends. The $5 price includes a maximum of 10 GB of new stored data a month for each additional site. This is an average for the life of the site. An additional site that is regularly above this limit is $25 a month. The limit does not apply to the first site |
+| **Hosted** | You get your own copy at `yourname.siteflyte.app`. We run it for you | The 14-day free trial needs no credit card. After the trial, the first active site is $25 a month. Each additional site is $5 a month. Sales tax is included. We bill monthly from the day after the trial ends. We bill the first site for the month ahead, if a site is open. We bill each additional site for the month before. A site that was open at any time in a month is active for that month. The $5 price includes a maximum of 10 GB of new stored data a month for each additional site. This is an average for the life of the site. An additional site that is regularly above this limit is $25 a month. The limit does not apply to the first site |
 
 The hosted route is **invite-only**. To ask for an invitation, use the request form at
 [siteflyte.com](https://siteflyte.com). All other users are welcome to use the free route.
@@ -412,37 +412,51 @@ site. Then select "Close this site". A closed site stays online, and all its sha
 to work. But it is read-only: you cannot add, change or delete a flight, photo, video, plan or
 logo. Markups continue to work. An owner can open the site again at any time.
 
-If you host copies for other persons and bill by the site, this command counts the sites:
+If you host copies for other persons and bill by the site, this command calculates one invoice:
 
 ```sh
 cd app
-pnpm copy:sites acme                   # this month
-pnpm copy:sites --all --month 2026-12  # every copy, one month
-pnpm copy:sites --all --month 2026-11 --snapshot --out ../../billing   # and keep the result on file
-pnpm copy:sites acme --date 2027-01-21  # one client's own billing period
+pnpm copy:sites acme --date 2027-02-21  # one client, on their billing day
+pnpm copy:sites acme --date 2027-01-21 --new   # the first invoice of a client
+pnpm copy:sites acme --date 2027-03-21 --last  # the last invoice of a client who leaves
+pnpm copy:sites --all --month 2026-12  # every copy, the invoice of December 1
+pnpm copy:sites acme --date 2027-02-21 --snapshot --out ../../billing   # and keep the result on file
 ```
 
-**Billing periods.** Each hosted client has their own billing day. It is the day after their
-14-day trial ends. There are no partial months. `--date` counts the sites that were open when
-the billing period of that client started (midnight on the billing day). The period continues
-to the same day of the next month. If the next month is too short for that day (for example the
-31st), the period ends on the last day of that month.
+**What an invoice contains.** An invoice has a maximum of three parts:
 
-Always use the real billing day of the client. For example, for a client with a billing day of
-the 31st, use `--date 2027-03-31` in March. Do not use the 28th, which is the day that the
-February period ended. The rules for months below also apply to a billing period.
+- **The first site, for the month ahead.** This is `--first` (default 25). It applies if one or
+  more sites are open when the billing day starts (midnight).
+- **The additional sites, for the month before.** This is `--extra` (default 5) for each site after
+  the first. The command counts each site that was open at any time in that month. One day is
+  sufficient. If a client removes a site and uses its code again, that is a new site.
+- **The first site, for the month before.** This applies only if no site was open when that month
+  started, but a person opened a site later in the month. The invoice before did not include that
+  first site, so this invoice does.
 
-**Months.** Bill a month at its start. A site is active in a month if it was open
-when the month started (midnight on the 1st):
+For example, a client has one site on January 21. In the next month the client adds two sites, and
+closes one of them after a day. The invoice of January 21 is $25. The invoice of February 21 is
+$25 for the month ahead and $10 for the two additional sites. Thus it is $35.
 
-- If you add a site during a month, the command first counts it in the next month, if it is
-  still open then.
-- If you close a site during a month, the command counts it for that month, but not for the next
-  month.
+If a site is closed for all of a month, that month is free. If all the sites are closed for all of a
+month, the invoice is $0.
 
-Each copy pays `--first` for its first active site (default 25) and `--extra` for each
-additional site (default 5). Thus four sites are $40. `--tz` sets the time zone for the start of
-the month (default `America/Denver`). The command only reads the databases.
+**Billing days.** Each hosted client has their own billing day. It is the day after their 14-day
+trial ends. There are no partial months. Give the billing day with `--date`.
+
+- For the first invoice, add `--new`. The trial is free, so the command does not count the sites
+  that were open before that day.
+- When a client leaves, add `--last` and use their next billing day. The invoice then has no month
+  ahead. Run the command after the client stops work, but before you delete the copy.
+- If a client leaves during the trial, there is no invoice. Do not run the command.
+- If the month is too short for the billing day, use the last day of the month and add `--day`. For
+  a client with a billing day of the 31st, use `--date 2027-02-28 --day 31` in February.
+
+`--month` is for clients who all pay on the 1st. `--tz` sets the time zone in which a day starts
+(default `America/Denver`). The command only reads the databases.
+
+The report shows how long each site was open. If a client opened a site by mistake and did not
+use it, you can remove it from the invoice.
 
 **Storage.** The command also shows two values for each site: the stored data, and the average
 new data a month. The average is the stored data divided by the age of the site in months. A
@@ -460,9 +474,10 @@ files of uploads that failed or are not complete.
 **History.** The app keeps a record each time a person adds, closes, opens again or removes a
 site. The command uses this history to count a month. Thus the count for a past month is always
 the same. For example, a person closes a site in September and opens it again in the middle of
-December. The command does not count that site for October, November or December. You can open a
+December. The command counts that site for September and December, but not for October or
+November. You can open a
 site again or remove it, and you do not have to run a command first. A removed site shows as
-"(removed site)" for each month in which it was open at the start.
+"(removed site)" for each month in which it was open.
 
 A copy that did not get an update after 12 December 2026 has no history yet. The command then
 uses the old method, which is based only on the latest close date, and tells you this. Update

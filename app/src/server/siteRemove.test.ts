@@ -143,23 +143,24 @@ describe("counting a removed site", () => {
   };
   const none = { active: [], closed: [], later: [] };
 
-  it("counts for the months it was open at the start of, and is left out after", () => {
+  it("counts for the months it was open in, and is left out after", () => {
     const events = [e("created", "2026-10-05"), e("removed", "2026-12-17")];
     expect(counted("2026-11", events).active).toEqual(["(removed site)"]);
     expect(counted("2026-12", events).active).toEqual(["(removed site)"]);
     expect(counted("2027-01", events)).toEqual(none);
   });
 
-  it("is not counted when added and removed in the same month", () => {
+  it("is counted once when added and removed in the same month", () => {
     const events = [e("created", "2026-12-16"), e("removed", "2026-12-17")];
-    expect(counted("2026-12", events).active).toEqual([]);
+    expect(counted("2026-12", events).active).toEqual(["(removed site)"]);
     expect(counted("2027-01", events)).toEqual(none);
   });
 
   it("counts again from when its code is used for a new site", () => {
     const events = [e("created", "2026-09-05"), e("removed", "2026-10-10"), e("created", "2026-12-10")];
     const live = [{ code: "GONE", name: "New one" }];
-    expect(counted("2026-12", events, live).active).toEqual([]);
+    expect(counted("2026-11", events, live).active).toEqual([]);
+    expect(counted("2026-12", events, live).active).toEqual(["New one"]);
     expect(counted("2027-01", events, live).active).toEqual(["New one"]);
   });
 

@@ -25,6 +25,7 @@
 // (scripts/account.mjs), run by whoever controls the Cloudflare account.
 //
 // This file talks to D1 directly (no query builder), so each rule is one visible statement.
+import { latestNews } from "@/news";
 import type { AppUser, Role } from "./session";
 
 const MINUTE = 60_000;
@@ -412,8 +413,12 @@ export async function verifyCode(
     db.prepare(`DELETE FROM sessions WHERE expires_at <= ?`).bind(now),
     db.prepare(`DELETE FROM auth_events WHERE at < ?`).bind(now - EVENT_KEEP),
     db
-      .prepare(`UPDATE users SET state = 'active', invite_expires_at = NULL, last_sign_in_at = ? WHERE id = ?`)
-      .bind(now, user.id),
+      // A first sign-in starts with every "What's new" note seen (newsSeen.ts).
+      .prepare(
+        `UPDATE users SET news_seen = CASE WHEN last_sign_in_at IS NULL THEN ? ELSE news_seen END,
+           state = 'active', invite_expires_at = NULL, last_sign_in_at = ? WHERE id = ?`,
+      )
+      .bind(latestNews(), now, user.id),
     db
       .prepare(
         `INSERT INTO sessions (id, user_id, token_hash, source, created_at, last_used_at, expires_at)

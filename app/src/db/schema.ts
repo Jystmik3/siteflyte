@@ -434,6 +434,8 @@ export const users = sqliteTable("users", {
   createdBy: text("created_by").notNull(),
   createdAt: integer("created_at").notNull(),
   lastSignInAt: integer("last_sign_in_at"),
+  // The newest "What's new" note seen (src/news.ts); null: had an account before there were any.
+  newsSeen: integer("news_seen"),
 });
 
 // One row per signed-in device. Only the SHA-256 of the cookie's token is stored.

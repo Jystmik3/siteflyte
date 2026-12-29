@@ -176,6 +176,13 @@
       "when": 1798507730923,
       "tag": "0024_copy_trial",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798513914749,
+      "tag": "0025_news_seen",
+      "breakpoints": true
     }
   ]
 }

@@ -14,6 +14,7 @@ import {
   signOutEverywhere,
 } from "@/server/accounts";
 import { inviteMail, mailerFor } from "@/server/email";
+import { markNewsSeen, newsSeen } from "@/server/newsSeen";
 import { ensureOwnerMiddleware, ensureUserMiddleware } from "@/server/middleware";
 import { currentUser } from "@/server/session";
 import { sourceUrl } from "@/server/settings";
@@ -35,10 +36,19 @@ function requestOrigin() {
 export const getMe = createServerFn().handler(async () => {
   const user = await currentUser(getRequest(), env);
   return {
-    me: user ? { email: user.email, owner: isOwner(user) } : null,
+    me: user ? { email: user.email, owner: isOwner(user), newsSeen: await newsSeen(env.DB, user.id) } : null,
     sourceUrl: sourceUrl(env),
   };
 });
+
+/** The signed-in person closed "What's new": they have seen the notes up to this one. */
+export const sawNews = createServerFn({ method: "POST" })
+  .middleware([ensureUserMiddleware])
+  .validator(z.object({ id: z.number().int().min(1) }))
+  .handler(async ({ data, context: { user } }) => {
+    await markNewsSeen(env.DB, user.id, data.id);
+    return { ok: true };
+  });
 
 /** Emails an invite. Returns a note for the owner if the email could not be sent. */
 async function sendInvite(to: string, by: string): Promise<string | null> {

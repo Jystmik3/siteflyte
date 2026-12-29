@@ -8,6 +8,7 @@ import {
   LayoutHeader,
 } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
+import { WhatsNew } from "@/client/components/WhatsNew";
 import { ThemePreferenceRadio } from "@/client/components/ThemePreferenceMenuItems";
 
 /** The column the bar and the page share. */
@@ -99,6 +100,7 @@ function AccountBar() {
       <Text type="supporting" color="secondary" maxLines={1}>
         {me.email}
       </Text>
+      <WhatsNew seen={me.newsSeen} />
       {me.owner ? <Button label="Accounts" href="/accounts" size="sm" variant="ghost" /> : null}
       <Button label="Sign out" size="sm" isDisabled={busy} clickAction={() => signOut(false)} />
       <Button

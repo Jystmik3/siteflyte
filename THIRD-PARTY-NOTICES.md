@@ -24,7 +24,7 @@ the code license.
 | cn | MIT |
 | Leaflet | BSD-2-Clause |
 | Lucide (`lucide-react`) | ISC |
-| PDF.js (`pdfjs-dist`) | Apache-2.0 |
+| PDF.js (`pdfjs-dist`), with the decoders, color profile and character maps it ships (license files beside them in `wasm`, `iccs` and `cmaps`) | Apache-2.0; decoders BSD and MIT; color profile CC0-1.0; character maps BSD-3-Clause |
 | Sonner | MIT |
 | Zod | MIT |
 

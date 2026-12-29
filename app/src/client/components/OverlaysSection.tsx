@@ -169,7 +169,7 @@ export function OverlaysSection({ code, closed = false, crs = null }: { code: st
         throw new Error(`${file.name} isn't a PDF, PNG or JPG.`);
       if (file.size > 95 * 1024 * 1024) throw new Error(`${file.name} is over 95 MB.`);
       let source: File | HTMLCanvasElement = file;
-      let drawnNote: string | null = null;
+      const notes: string[] = [];
       if (doc) {
         setBusy(`${label}: drawing the sheet…`);
         const drawn = await doc.draw(page, {
@@ -177,7 +177,11 @@ export function OverlaysSection({ code, closed = false, crs = null }: { code: st
           maxPixels: pdfPixelBudget(deviceInfo()),
         });
         source = drawn.canvas;
-        if (drawn.reduced) drawnNote = `Rendered at ${drawn.dpi} dpi to fit this device.`;
+        if (drawn.missingImages)
+          notes.push(
+            `${label}: an image on this sheet couldn't be drawn, so part of it may be missing. Compare it with the original. If something is gone, export the sheet as a PNG and upload that instead.`,
+          );
+        if (drawn.reduced) notes.push(`Rendered at ${drawn.dpi} dpi to fit this device.`);
       } else {
         setBusy(`${label}: opening…`);
         // Measured from the file's header first: a plan too big for this device is refused
@@ -211,7 +215,7 @@ export function OverlaysSection({ code, closed = false, crs = null }: { code: st
       id = null;
       await load();
       setBusy(null);
-      setNotice(drawnNote);
+      setNotice(notes.join(" ") || null);
       // A one-page PDF is done with; a set stays open to add more sheets.
       if (doc && !many) void doc.destroy();
       // Straight on to placing it.

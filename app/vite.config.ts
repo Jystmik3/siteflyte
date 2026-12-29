@@ -4,6 +4,7 @@ import tsConfigPaths from "vite-tsconfig-paths";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import { pdfjsFilesPlugin } from "./vite-pdfjs-files";
 
 export default defineConfig({
   server: {
@@ -18,6 +19,8 @@ export default defineConfig({
     ssr: { build: { sourcemap: "hidden" } },
   },
   plugins: [
+    // Before the Cloudflare plugin, which answers everything else in dev.
+    pdfjsFilesPlugin(),
     // Reads wrangler.jsonc, or the copy's own config named in SITEFLYTE_CONFIG (see
     // scripts/deploy-copy.mjs). Local dev uses local stand-ins for D1 and R2, never the real ones.
     cloudflare({

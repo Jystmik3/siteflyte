@@ -268,6 +268,38 @@ async function pdfjs() {
   return lib;
 }
 
+/** Where pdf.js finds the parts it loads only when a PDF needs them (vite-pdfjs-files.ts). */
+export function pdfjsUrls(version: string, origin: string) {
+  const base = `${origin}/pdfjs/${version}`;
+  return {
+    wasmUrl: `${base}/wasm/`,
+    iccUrl: `${base}/iccs/`,
+    cMapUrl: `${base}/cmaps/`,
+    // The worker fetches them itself: the color files can't be loaded any other way.
+    useWorkerFetch: true,
+  };
+}
+
+type PdfObjects = Iterable<[string, unknown]>;
+
+/**
+ * True when an image on a drawn page couldn't be decoded. pdf.js leaves such an image out and
+ * carries on, keeping null in its place (not for 1-bit stencil masks or small inline images: those
+ * leave no trace, so this can miss them). `objs` holds the page's own images; `commonObjs` holds
+ * the ones shared by several pages, so those count only if this page draws them (`drawnIds`).
+ */
+export async function hasMissingImages(
+  objs: PdfObjects,
+  commonObjs: PdfObjects,
+  drawnIds: () => Promise<Set<unknown>>,
+) {
+  for (const [, data] of objs) if (data === null) return true;
+  const shared = [...commonObjs].filter(([, data]) => data === null).map(([id]) => id);
+  if (shared.length === 0) return false;
+  const drawn = await drawnIds();
+  return shared.some((id) => drawn.has(id));
+}
+
 export type PdfPage = { number: number; widthIn: number; heightIn: number };
 export type PdfDoc = {
   pages: PdfPage[];
@@ -275,18 +307,21 @@ export type PdfDoc = {
   thumb: (n: number, px: number) => Promise<string>;
   /**
    * The page drawn at `dpi`, or lower so it fits in `maxPixels` (`reduced`). The canvas goes
-   * to makePyramid, which releases it.
+   * to makePyramid, which releases it. `missingImages`: part of the page couldn't be drawn.
    */
   draw: (
     n: number,
     opts: { dpi: number; maxPixels: number },
-  ) => Promise<{ canvas: HTMLCanvasElement; dpi: number; reduced: boolean }>;
+  ) => Promise<{ canvas: HTMLCanvasElement; dpi: number; reduced: boolean; missingImages: boolean }>;
 };
 
 /** Opens a PDF: its pages (with sheet size), small previews, and a full-size draw of one page. */
 export async function openPdf(file: File): Promise<PdfDoc> {
   const lib = await pdfjs();
-  const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const task = lib.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    ...pdfjsUrls(lib.version, location.origin),
+  });
   const doc = await task.promise.catch(() => {
     throw new Error(`${file.name} couldn't be opened as a PDF.`);
   });
@@ -325,7 +360,13 @@ export async function openPdf(file: File): Promise<PdfDoc> {
         canvas.width = canvas.height = 0;
         throw new Error("This browser couldn't draw a page that big. Choose \"Lower resolution\" and try again.");
       }
-      return { canvas, dpi: fit.dpi, reduced: fit.reduced };
+      const page = await doc.getPage(n);
+      const missingImages = await hasMissingImages(
+        page.objs as unknown as PdfObjects,
+        page.commonObjs as unknown as PdfObjects,
+        async () => new Set((await page.getOperatorList()).argsArray.map((args) => args?.[0])),
+      ).catch(() => false); // the sheet itself is drawn: this check never stops the upload
+      return { canvas, dpi: fit.dpi, reduced: fit.reduced, missingImages };
     },
   };
 }

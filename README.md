@@ -514,6 +514,25 @@ To deploy the converter from GitHub:
 4. Put the address of the converter in the `CONVERTER_URL` of the copy.
 5. Deploy the app again.
 
+### Marking a copy as a trial
+
+If you give clients a free trial, mark their copy as a trial:
+
+```sh
+cd app
+pnpm copy:trial acme            # the copy is on a trial
+pnpm copy:trial acme --status   # is it on a trial, since when
+pnpm copy:trial acme --end      # the client pays now: no more limit
+```
+
+During a trial, each new share link works for 30 days. The person who makes the link cannot
+select a different time. Links that already exist do not change. After the trial, the client can
+make new links with a longer life. Links from the trial continue to stop after 30 days.
+
+A trial does not end automatically. The limit stays until you use `--end`. The app also does not
+remove a copy when its trial ends. If the client does not continue, remove the copy yourself. The
+hosted terms of SiteFlyte give those clients 30 days after the trial.
+
 ### Pausing a copy
 
 If you host copies for other persons, you can turn off a copy and not delete any data. For
@@ -564,7 +583,7 @@ three kinds:
 | Can mark up | All that a view-only link shows. | Adds and changes markups |
 
 A new link works for one year, unless the person who makes it selects 30 days, 90 days or "No
-expiry". The list on the Manage page shows the day that each link stops. Links made before 12
+expiry". During a free trial, each new link works for 30 days, with no other selection. The list on the Manage page shows the day that each link stops. Links made before 12
 December 2026 did not change. Most of them have no expiry. Examine the list and replace the
 links that must have an end date.
 

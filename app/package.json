@@ -15,6 +15,7 @@
     "copy:sites": "node scripts/copy-sites.mjs",
     "copy:backup": "node scripts/copy-backup.mjs",
     "copy:restore": "node scripts/copy-restore.mjs",
+    "copy:trial": "node scripts/copy-trial.mjs",
     "copy:pause": "node scripts/copy-pause.mjs pause",
     "copy:resume": "node scripts/copy-pause.mjs resume",
     "account": "node scripts/account.mjs",

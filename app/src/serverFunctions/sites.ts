@@ -5,6 +5,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { shareLinks, siteEvents, sites } from "@/db/schema";
+import { onTrial, shareDays } from "@/server/trial";
 import { isOwner, siteAccess } from "@/server/access";
 import { hashToken, listFlights, shareExpiry } from "@/server/data";
 import type { AppUser } from "@/server/session";
@@ -142,6 +143,8 @@ export const getSite = createServerFn()
       trash: manage ? await listTrash(db, code) : [],
       // Deleted photos, videos, plans and markups, restorable the same way.
       deletedItems: manage ? await listDeletedItems(env.DB, code) : [],
+      // On a free trial a new share link can only last 30 days.
+      trial: manage && (await onTrial(env.DB)),
       shares: manage
         ? await db
             .select({
@@ -240,7 +243,8 @@ export const purgeDeletedItem = createServerFn({ method: "POST" })
  * A new share link. "view" sees the site and its saved markups; "edit" may
  * also save and delete markups; "public" sees the map, photos and videos only.
  * `days` is how long it lasts: a number of days, or "never" for a link with no expiry. Left
- * out, the link lasts one year (shareExpiry in src/server/data.ts).
+ * out, the link lasts one year (shareExpiry in src/server/data.ts). During a free trial every
+ * link lasts 30 days (src/server/trial.ts).
  * The token is returned once and never stored.
  */
 export const createShare = createServerFn({ method: "POST" })
@@ -254,6 +258,7 @@ export const createShare = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context: { user } }) => {
     await requireManager(user, data.code);
+    const days = shareDays(data.days, await onTrial(env.DB));
     const bytes = crypto.getRandomValues(new Uint8Array(24));
     const token = btoa(String.fromCharCode(...bytes))
       .replace(/\+/g, "-")
@@ -265,7 +270,7 @@ export const createShare = createServerFn({ method: "POST" })
       tokenHash: await hashToken(token),
       label: data.label,
       mode: data.mode,
-      expiresAt: shareExpiry(data.days),
+      expiresAt: shareExpiry(days),
       createdBy: user.email,
     });
     return { path: `/s/${token}` };

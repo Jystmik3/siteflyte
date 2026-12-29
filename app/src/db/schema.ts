@@ -524,6 +524,13 @@ export const copyPause = sqliteTable("copy_pause", {
   note: text("note").notNull().default(""),
 });
 
+// Whether the copy is on a free trial: one row while it is, none otherwise. Only the copy:trial
+// command writes it. During a trial every new share link works for 30 days (src/server/trial.ts).
+export const copyTrial = sqliteTable("copy_trial", {
+  id: integer("id").primaryKey(),
+  startedAt: integer("started_at").notNull(),
+});
+
 // Folders of photos, videos and plans that were removed for good but whose files may still be in
 // R2 (src/server/fileRemoval.ts). A row is written with the item's removal and goes once its
 // files have gone, so this is normally empty. `prefix`: "sites/<code>/panos/<id>/".

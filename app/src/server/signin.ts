@@ -246,6 +246,9 @@ export type AuthEventKind =
   | "owner_created"
   | "recovery_code_issued"
   | "email_changed"
+  // Written by the trial command (scripts/copy-trial.mjs):
+  | "trial_started"
+  | "trial_ended"
   // Written by the pause command (scripts/copy-pause.mjs):
   | "copy_paused"
   | "copy_resumed";

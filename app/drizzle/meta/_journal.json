@@ -169,6 +169,13 @@
       "when": 1797864622320,
       "tag": "0023_dxf_project_coords",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798507730923,
+      "tag": "0024_copy_trial",
+      "breakpoints": true
     }
   ]
 }

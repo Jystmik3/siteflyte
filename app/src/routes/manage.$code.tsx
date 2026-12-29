@@ -316,7 +316,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
 
       <Block
         title="Share links"
-        description="No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser; “Public” links show only the maps, photos and videos. A new link lasts one year unless you choose otherwise. Turn a link off and it stops working at once."
+        description={`No sign-in needed. “Can mark up” links (for example the superintendent’s team) save measurements everyone sees; “View only” links (for example subcontractors) see them and measure in their own browser; “Public” links show only the maps, photos and videos. ${data.trial ? "During your free trial, a new link works for 30 days." : "A new link lasts one year unless you choose otherwise."} Turn a link off and it stops working at once.`}
       >
         {newLink && (
           <Banner
@@ -389,7 +389,7 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
                     code,
                     label,
                     mode,
-                    days: life === "never" ? "never" : Number(life),
+                    days: data.trial ? 30 : life === "never" ? "never" : Number(life),
                   },
                 });
                 setNewLink(new URL(path, location.origin).toString());
@@ -438,15 +438,20 @@ function ManagePanel({ code, data }: { code: string; data: Loaded }) {
               )}
               <SegmentedControl
                 label="How long the link works"
-                value={life}
+                value={data.trial ? "30" : life}
                 onChange={(v) => setLife(v as ShareLife)}
               >
                 <SegmentedControlItem value="30" label="30 days" />
-                <SegmentedControlItem value="90" label="90 days" />
-                <SegmentedControlItem value="365" label="1 year" />
-                <SegmentedControlItem value="never" label="No expiry" />
+                {!data.trial && <SegmentedControlItem value="90" label="90 days" />}
+                {!data.trial && <SegmentedControlItem value="365" label="1 year" />}
+                {!data.trial && <SegmentedControlItem value="never" label="No expiry" />}
               </SegmentedControl>
-              {life === "never" && (
+              {data.trial && (
+                <Text type="supporting" color="secondary">
+                  Links made during your free trial work for 30 days. Longer links are available with monthly billing.
+                </Text>
+              )}
+              {!data.trial && life === "never" && (
                 <Text type="supporting" color="secondary">
                   This link will work until someone turns it off or deletes it.
                 </Text>

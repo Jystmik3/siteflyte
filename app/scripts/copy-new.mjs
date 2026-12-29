@@ -300,6 +300,7 @@ Still yours to do, once per domain, in the Cloudflare dashboard:
      "Disable completely". Until then Cloudflare adds its own script to viewer and share pages.
   2. Email: the domain of ${emailFrom || "your EMAIL_FROM address"} must be set up for sending (README, "Email").
 ${converterUrl ? "" : "\nNo converter is connected: flight uploads will say it isn't set up. Run this command again without --skip-converter to add one.\n"}
+For a client on a free trial (new share links work for 30 days):  pnpm copy:trial ${name}
 To update this copy later:  pnpm copy:update ${name}`);
 }
 

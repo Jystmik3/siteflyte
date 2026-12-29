@@ -68,6 +68,8 @@ const EVENT_TEXT: Record<string, string> = {
   owner_created: "Owner created by the account command",
   recovery_code_issued: "Recovery code issued by the account command",
   email_changed: "Email address changed by the account command",
+  trial_started: "Free trial set by the trial command",
+  trial_ended: "Free trial ended by the trial command",
   copy_paused: "Copy paused by the pause command",
   copy_resumed: "Copy turned back on by the pause command",
 };

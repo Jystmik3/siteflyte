@@ -46,7 +46,7 @@ describe("parseNew", () => {
   });
 
   it("refuses an unknown kind or an impossible tilt", () => {
-    expect(parseNew({ ...base, kind: "video" })).toBeNull();
+    expect(parseNew({ ...base, kind: "movie" })).toBeNull();
     expect(parseNew({ ...base, kind: "photo", pitch: -120 })).toBeNull();
   });
 });
@@ -60,11 +60,23 @@ describe("videos", () => {
     ],
   };
 
-  it("needs a flight path, and only a video may have one", () => {
+  it("takes a flight path, and only a video may have one", () => {
     expect(parseNew({ ...base, kind: "video", track })).toMatchObject({ kind: "video", tiles: null });
     expect(JSON.parse(parseNew({ ...base, kind: "video", track })!.track!)).toEqual(track);
-    expect(parseNew({ ...base, kind: "video" })).toBeNull();
     expect(parseNew({ ...base, kind: "photo", track })).toBeNull();
+    expect(parseNew({ ...base, kind: "pano", track })).toBeNull();
+  });
+
+  it("takes a video without a flight path (a finished cut, pinned at one point)", () => {
+    expect(parseNew({ ...base, kind: "video", name: "Site video" })).toMatchObject({
+      kind: "video",
+      track: null,
+      lat: 40.01,
+      name: "Site video",
+    });
+    expect(parseNew({ ...base, kind: "video", track: null })).toMatchObject({ track: null });
+    // A path that is sent must still be a good one.
+    expect(parseNew({ ...base, kind: "video", track: { points: [track.points[0]] } })).toBeNull();
   });
 
   it("refuses a path that goes back in time or off the map", () => {

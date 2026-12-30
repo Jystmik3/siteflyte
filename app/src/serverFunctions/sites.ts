@@ -123,6 +123,10 @@ export const getSite = createServerFn()
       site: { code: site.code, name: site.name, client: site.client, closedAt: site.closedAt },
       // "Starts at" / "Ends at" on Add a video, only on copies whose config sets VIDEO_TRIM to "on".
       videoTrim: (env as { VIDEO_TRIM?: string }).VIDEO_TRIM === "on",
+      // "Without a flight path" on Add a video (a finished cut, any drone), where VIDEO_NO_PATH is "on".
+      videoNoPath: (env as { VIDEO_NO_PATH?: string }).VIDEO_NO_PATH === "on",
+      // Where a video without a flight path is pinned unless the pilot gives a point.
+      center: siteLocation(site.dsmGrid)?.center ?? null,
       flights: flights.map((f) => ({
         dir: String(f.dir),
         date: String(f.date),

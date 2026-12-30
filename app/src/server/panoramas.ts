@@ -439,12 +439,13 @@ export function parseNew(body: unknown) {
   const flightDir = isFlightDir(b.flightDir) ? b.flightDir : null;
   const kind: Kind | null =
     b.kind === undefined || b.kind === "pano" ? "pano" : b.kind === "photo" || b.kind === "video" ? b.kind : null;
-  // A panorama brings its tile index, a video its flight path; a photo neither.
+  // A panorama brings its tile index, a video usually its flight path (none for a finished cut
+  // from any drone, pinned at one spot); a photo neither.
   const tiles = kind === "pano" ? parseTileIndex(b.tiles) : null;
-  const track = kind === "video" ? parseTrack(b.track) : null;
+  const track = kind === "video" && b.track != null ? parseTrack(b.track) : null;
   if (lat === null || lon === null || width === null || height === null || !flightDir || !kind) return null;
   if (kind === "pano" ? !tiles : b.tiles != null) return null;
-  if (kind === "video" ? !track : b.track != null) return null;
+  if (b.track != null && !track) return null;
   const pitch = b.pitch === undefined || b.pitch === null ? null : num(b.pitch, -90, 90);
   if (b.pitch != null && pitch === null) return null;
   const heightM = b.heightM === undefined || b.heightM === null ? null : num(b.heightM, -500, 5000);

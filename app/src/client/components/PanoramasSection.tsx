@@ -10,7 +10,7 @@ import {
   makePhotoCopies,
   readPanoramaInfo,
 } from "@/client/lib/panorama";
-import { parseClock, readDroneTrack, readPlayable, trimTrack, videoCodecOf } from "@/client/lib/video";
+import { parseClock, parsePoint, readDroneTrack, readPlayable, trimTrack, videoCodecOf } from "@/client/lib/video";
 import { putFile, putInPieces, putPack } from "@/client/lib/uploadPieces";
 import { dayOfKey, isDay, isoOf, longDate } from "@/client/lib/dates";
 import { useConfirm } from "@/client/components/useConfirm";
@@ -26,7 +26,9 @@ import { useConfirm } from "@/client/components/useConfirm";
  * A video takes two files: the camera original, read here for its flight path and never
  * uploaded, and the version people watch (an H.264 MP4, e.g. a graded 1080p export of the
  * same clip, or on copies with VIDEO_TRIM one stretch of it cut by "Starts at" and "Ends at").
- * It goes up to R2 in 50 MB pieces.
+ * It goes up to R2 in 50 MB pieces. On copies with VIDEO_NO_PATH a video can also come without
+ * a flight path (a finished cut with other drones' footage in it): one MP4, pinned at a point
+ * the pilot pastes or the middle of the site's map.
  */
 
 type Flight = { dir: string; date: string };
@@ -59,6 +61,8 @@ export function PanoramasSection({
   only,
   closed = false,
   videoTrim = false,
+  videoNoPath = false,
+  center = null,
 }: {
   code: string;
   flights: Flight[];
@@ -67,6 +71,10 @@ export function PanoramasSection({
   closed?: boolean;
   /** This copy offers "Starts at" / "Ends at" for a version to show cut from the original. */
   videoTrim?: boolean;
+  /** This copy offers "Without a flight path" (one finished MP4, pinned at one point). */
+  videoNoPath?: boolean;
+  /** The middle of the site's map, [lon, lat], where such a video is pinned by default. */
+  center?: [number, number] | null;
 }) {
   const base = `/data/${code.toLowerCase()}/panoramas`;
   const [panos, setPanos] = useState<Panorama[] | null>(null);
@@ -80,6 +88,10 @@ export function PanoramasSection({
   // Where the version to show was cut from the original (m:ss); empty = its start / its end.
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
+  // Without a flight path: the video's name and where to pin it ("lat, lon"; empty = the site's middle).
+  const [noPath, setNoPath] = useState(false);
+  const [plainName, setPlainName] = useState("");
+  const [pinAt, setPinAt] = useState("");
   // Shown inside the video form, next to its button, so a failed check is seen.
   const [videoError, setVideoError] = useState<string | null>(null);
 
@@ -275,6 +287,60 @@ export function PanoramasSection({
     await load();
   }
 
+  async function uploadPlainVideo() {
+    const video = shown;
+    if (!video) return;
+    setVideoError(null);
+    let id: string | null = null;
+    setBusy(`${video.name}: checking it…`);
+    try {
+      const point = pinAt.trim() ? parsePoint(pinAt) : center ? ([center[1], center[0]] as [number, number]) : null;
+      if (pinAt.trim() && !point)
+        throw new Error(`"${pinAt.trim()}" isn't a point. Paste latitude, longitude, like 40.0241, -104.9836.`);
+      if (!point)
+        throw new Error("This site has no map yet, so there's no middle to pin the video at. Paste a point (latitude, longitude).");
+      if ((await videoCodecOf(video)) !== "avc1")
+        throw new Error(
+          `${video.name} isn't H.264, which every browser can play. Export it again as MP4 with the H.264 codec (e.g. 1080p from Resolve).`,
+        );
+      setBusy(`${video.name}: checking it plays…`);
+      const info = await readPlayable(video);
+      const flightDir = flightFor(null);
+      if (!flightDir) throw new Error("This site has no flights yet; publish a flight first.");
+      const res = await fetch(base, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "video",
+          flightDir,
+          lat: point[0],
+          lon: point[1],
+          name: plainName.trim().slice(0, 80),
+          width: info.width,
+          height: info.height,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      id = ((await res.json()) as { id: string }).id;
+      await putFile(`${base}/${id}/thumb.jpg`, info.thumb, "image/jpeg", () => {});
+      await putInPieces(`${base}/${id}/video.mp4`, video, (sent) =>
+        setBusy(`${video.name}: uploading… ${Math.round((sent / video.size) * 100)}%`),
+      );
+      const ready = await fetch(`${base}/${id}/ready`, { method: "POST" });
+      if (!ready.ok) throw new Error(await ready.text());
+      id = null;
+      setVideoForm(false);
+      setShown(null);
+      setPlainName("");
+      setPinAt("");
+    } catch (e) {
+      setVideoError(e instanceof Error ? e.message : "That upload didn't work.");
+      if (id) await fetch(`${base}/${id}`, { method: "DELETE" }).catch(() => {});
+    }
+    setBusy(null);
+    await load();
+  }
+
   async function patch(id: string, fields: Partial<Pick<Panorama, "name" | "flightDir">>) {
     setError(null);
     const res = await fetch(`${base}/${id}`, {
@@ -416,6 +482,82 @@ export function PanoramasSection({
       </div>
       {videoForm && (
         <div className="space-y-2 rounded-lg border border-border p-3">
+          {videoNoPath && (
+            <div className="flex flex-wrap gap-4">
+              {[
+                [false, "With a flight path (from the drone original)"],
+                [true, "Without a flight path (a finished cut, any drone)"],
+              ].map(([value, text]) => (
+                <label key={String(value)} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="video-kind"
+                    checked={noPath === value}
+                    onChange={() => {
+                      setNoPath(value as boolean);
+                      setShown(null);
+                      setOriginal(null);
+                      setVideoError(null);
+                    }}
+                  />
+                  {text}
+                </label>
+              ))}
+            </div>
+          )}
+          {videoNoPath && noPath ? (
+            <>
+              <label className="block space-y-1">
+                <span className="font-medium">1. The video</span>
+                <span className="block text-xs text-muted-foreground">
+                  An H.264 MP4, such as a finished cut with Avata footage in it. It plays as it is, with
+                  no flight path on the map.
+                </span>
+                <input
+                  key="plain-video"
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  onChange={(e) => {
+                    setShown(e.target.files?.[0] ?? null);
+                    setVideoError(null);
+                  }}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium">2. Name</span>
+                <input
+                  className="block w-full max-w-sm rounded border border-border bg-background px-2 py-1"
+                  maxLength={80}
+                  placeholder="e.g. Site video"
+                  value={plainName}
+                  onChange={(e) => setPlainName(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium">3. Where to pin it</span>
+                <span className="block text-xs text-muted-foreground">
+                  Latitude, longitude, as Google Maps copies a point. Leave empty to pin it in the middle
+                  of the site's map.
+                </span>
+                <input
+                  className="block w-full max-w-sm rounded border border-border bg-background px-2 py-1"
+                  placeholder={center ? `${center[1].toFixed(5)}, ${center[0].toFixed(5)}` : "40.0241, -104.9836"}
+                  value={pinAt}
+                  onChange={(e) => {
+                    setPinAt(e.target.value);
+                    setVideoError(null);
+                  }}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="sm" disabled={!shown || !!busy} onClick={() => void uploadPlainVideo()}>
+                  <Upload /> Upload video
+                </Button>
+                {busy && <span className="text-muted-foreground">{busy}</span>}
+              </div>
+            </>
+          ) : (
+          <>
           <label className="block space-y-1">
             <span className="font-medium">1. The original from the drone</span>
             <span className="block text-xs text-muted-foreground">
@@ -489,6 +631,8 @@ export function PanoramasSection({
             </Button>
             {busy && <span className="text-muted-foreground">{busy}</span>}
           </div>
+          </>
+          )}
           {videoError && (
             <p role="alert" className="text-destructive">
               {videoError}

@@ -355,3 +355,12 @@ export function trimTrack(track: DroneTrack, start: number, end: number | null):
   if (points.length < 2) return null;
   return { points, duration: stop - start, takenAt: shiftTakenAt(track.takenAt, start) };
 }
+
+/** [lat, lon] from "40.0241, -104.9836" (as Google Maps copies a point) or "40.0241 -104.9836"; null if not a point. */
+export function parsePoint(text: string): [number, number] | null {
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text);
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
+}

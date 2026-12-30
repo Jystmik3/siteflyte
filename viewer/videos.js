@@ -1,7 +1,8 @@
 // Drone videos on the 2D map: each one's flight path as a line, with a play pin at the start.
 // Clicking either opens a small player over the map (top left, clear of the dates and the
 // details panel); while it plays, a marker moves along the path and turns the way the camera
-// faces. Clicking the line jumps the video to the moment the drone was there.
+// faces. Clicking the line jumps the video to the moment the drone was there. A video without a
+// flight path (a finished cut, `track` null) is just a play pin where it was pinned.
 // The path comes from the drone's own flight data (src/client/lib/video.ts on the portal):
 //   track.points: [[seconds, lat, lon, heightM, gimbalYaw, gimbalPitch], ...]
 import VectorLayer from 'ol/layer/Vector.js';
@@ -76,6 +77,12 @@ export function setupVideos({ map, dataBase, isHovered, describe }) {
   function show(rows) {
     source.clear();
     for (const v of rows) {
+      if (!v.track) {
+        const pin = new Feature(new Point(fromLonLat([v.lon, v.lat])));
+        pin.set('pano', v);
+        source.addFeature(pin);
+        continue;
+      }
       const coords = v.track.points.map((p) => fromLonLat([p[2], p[1]]));
       const line = new Feature(new LineString(coords));
       const pin = new Feature(new Point(coords[0]));
@@ -87,7 +94,7 @@ export function setupVideos({ map, dataBase, isHovered, describe }) {
   }
 
   function follow() {
-    if (!current) return;
+    if (!current?.track) return;
     const p = trackAt(current.track.points, player.currentTime);
     marker.setGeometry(new Point(fromLonLat([p[2], p[1]])));
     marker.setStyle(markerStyle(p[4]));
@@ -122,9 +129,11 @@ export function setupVideos({ map, dataBase, isHovered, describe }) {
       player.src = `${files}/video.mp4`;
     }
     box.hidden = false;
+    const hint = document.getElementById('vid-hint');
+    if (hint) hint.hidden = !v.track; // a finished cut has no marker or path to click
     fitSize();
-    markerLayer.setVisible(true);
-    if (onLine && coordinate) {
+    markerLayer.setVisible(!!v.track);
+    if (onLine && coordinate && v.track) {
       const t = timeNear(v, coordinate);
       if (player.readyState >= 1) player.currentTime = t;
       else player.addEventListener('loadedmetadata', () => { player.currentTime = t; }, { once: true });

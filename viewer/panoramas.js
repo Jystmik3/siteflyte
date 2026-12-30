@@ -83,6 +83,7 @@ export function captionOf(p) {
   const bits = [];
   if (p.takenAt) bits.push(when(p.takenAt));
   if (p.kind === 'video') {
+    if (!p.track) return bits.join(' · '); // a finished cut: no flight data to describe
     const pts = p.track.points;
     bits.push(minutes(pts[pts.length - 1][0]));
     const hs = pts.map((x) => x[3]).filter((h) => h != null).map((h) => Math.round(h * FT_PER_M));
@@ -130,7 +131,7 @@ export function setupPanoramas({ map, dataBase, toggle, count, photoToggle, phot
     };
     const panos = mine.filter((p) => p.kind !== 'photo' && p.kind !== 'video');
     const photos = mine.filter((p) => p.kind === 'photo');
-    const vids = mine.filter((p) => p.kind === 'video' && p.track);
+    const vids = mine.filter((p) => p.kind === 'video');
     videos.show(vids);
     if (videoCount) videoCount.textContent = vids.length ? ` (${vids.length})` : '';
     if (videoToggle) videoToggle.closest('label').hidden = !all.some((p) => p.kind === 'video');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DroneTrack, type TrackPoint, parseClock, parseDjiFrame, shiftTakenAt, takenAtOf, trimTrack } from "./video";
+import { type DroneTrack, type TrackPoint, parseClock, parseDjiFrame, parsePoint, shiftTakenAt, takenAtOf, trimTrack } from "./video";
 
 // Frame 2 of a DJI Mini 5 Pro flight (moved to a made-up place), from the MP4's "CAM meta" track.
 const FRAME =
@@ -81,5 +81,16 @@ describe("trimming a video", () => {
   it("moves the time taken on across midnight", () => {
     expect(shiftTakenAt("2026-12-31T23:59:30", 45)).toBe("2027-01-01T00:00:15");
     expect(shiftTakenAt(null, 45)).toBeNull();
+  });
+});
+
+describe("pinning a video without a flight path", () => {
+  it("reads a point as Google Maps copies it", () => {
+    expect(parsePoint("40.0241415, -104.9836")).toEqual([40.0241415, -104.9836]);
+    expect(parsePoint(" 40.02 -104.98 ")).toEqual([40.02, -104.98]);
+    expect(parsePoint("40.02,-104.98")).toEqual([40.02, -104.98]);
+    expect(parsePoint("95, 10")).toBeNull();
+    expect(parsePoint("40.02")).toBeNull();
+    expect(parsePoint("north field")).toBeNull();
   });
 });

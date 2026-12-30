@@ -121,6 +121,8 @@ export const getSite = createServerFn()
       // Only an owner may close or reopen a site.
       owner: isOwner(user),
       site: { code: site.code, name: site.name, client: site.client, closedAt: site.closedAt },
+      // "Starts at" / "Ends at" on Add a video, only on copies whose config sets VIDEO_TRIM to "on".
+      videoTrim: (env as { VIDEO_TRIM?: string }).VIDEO_TRIM === "on",
       flights: flights.map((f) => ({
         dir: String(f.dir),
         date: String(f.date),

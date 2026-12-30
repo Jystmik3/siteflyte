@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDjiFrame, takenAtOf } from "./video";
+import { type DroneTrack, type TrackPoint, parseClock, parseDjiFrame, shiftTakenAt, takenAtOf, trimTrack } from "./video";
 
 // Frame 2 of a DJI Mini 5 Pro flight (moved to a made-up place), from the MP4's "CAM meta" track.
 const FRAME =
@@ -38,5 +38,48 @@ describe("DJI video telemetry", () => {
   it("takes the time from DJI's file name", () => {
     expect(takenAtOf("DJI_20261117121112_0001_D.MP4")).toBe("2026-11-17T12:11:12");
     expect(takenAtOf("20261117DEMO_portal.mp4")).toBeNull();
+  });
+});
+
+describe("trimming a video", () => {
+  const track: DroneTrack = {
+    points: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].map((t) => [t, 40 + t / 1000, -100, 30, 10, -20] as TrackPoint),
+    duration: 4,
+    takenAt: "2026-11-17T12:11:58",
+  };
+
+  it("reads times as minutes:seconds", () => {
+    expect(parseClock("1:30")).toBe(90);
+    expect(parseClock("90")).toBe(90);
+    expect(parseClock("1:02:03")).toBe(3723);
+    expect(parseClock(" 0:05.5 ")).toBe(5.5);
+    expect(parseClock("")).toBeNull();
+    expect(parseClock("1:75")).toBeNull();
+    expect(parseClock("abc")).toBeNull();
+    expect(parseClock("1:2:3:4")).toBeNull();
+  });
+
+  it("cuts the path to the kept stretch and starts it at 0", () => {
+    const t = trimTrack(track, 1, 3)!;
+    expect(t.duration).toBe(2);
+    expect(t.points.map((p) => p[0])).toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(t.points[0][1]).toBeCloseTo(40.001, 6); // the point that was at 1 s
+    expect(t.takenAt).toBe("2026-11-17T12:11:59");
+  });
+
+  it("keeps the end when Ends at is empty", () => {
+    const t = trimTrack(track, 2.5, null)!;
+    expect(t.duration).toBe(1.5);
+    expect(t.points.map((p) => p[0])).toEqual([0, 0.5, 1, 1.5]);
+  });
+
+  it("leaves an untrimmed path alone, and refuses a stretch too short for a path", () => {
+    expect(trimTrack(track, 0, null)).toBe(track);
+    expect(trimTrack(track, 1.1, 1.2)).toBeNull();
+  });
+
+  it("moves the time taken on across midnight", () => {
+    expect(shiftTakenAt("2026-12-31T23:59:30", 45)).toBe("2027-01-01T00:00:15");
+    expect(shiftTakenAt(null, 45)).toBeNull();
   });
 });

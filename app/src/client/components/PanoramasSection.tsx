@@ -10,7 +10,7 @@ import {
   makePhotoCopies,
   readPanoramaInfo,
 } from "@/client/lib/panorama";
-import { readDroneTrack, readPlayable, videoCodecOf } from "@/client/lib/video";
+import { parseClock, readDroneTrack, readPlayable, trimTrack, videoCodecOf } from "@/client/lib/video";
 import { putFile, putInPieces, putPack } from "@/client/lib/uploadPieces";
 import { dayOfKey, isDay, isoOf, longDate } from "@/client/lib/dates";
 import { useConfirm } from "@/client/components/useConfirm";
@@ -25,7 +25,8 @@ import { useConfirm } from "@/client/components/useConfirm";
  *
  * A video takes two files: the camera original, read here for its flight path and never
  * uploaded, and the version people watch (an H.264 MP4, e.g. a graded 1080p export of the
- * same clip). It goes up to R2 in 50 MB pieces.
+ * same clip, or on copies with VIDEO_TRIM one stretch of it cut by "Starts at" and "Ends at").
+ * It goes up to R2 in 50 MB pieces.
  */
 
 type Flight = { dir: string; date: string };
@@ -47,19 +48,25 @@ type Panorama = {
 };
 
 const FT_PER_M = 3.28084;
-const minutes = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const minutes = (s: number) => {
+  const whole = Math.round(s);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+};
 
 export function PanoramasSection({
   code,
   flights,
   only,
   closed = false,
+  videoTrim = false,
 }: {
   code: string;
   flights: Flight[];
   only?: string;
   /** The site is closed: items can be seen and downloaded, not added, renamed, moved or deleted. */
   closed?: boolean;
+  /** This copy offers "Starts at" / "Ends at" for a version to show cut from the original. */
+  videoTrim?: boolean;
 }) {
   const base = `/data/${code.toLowerCase()}/panoramas`;
   const [panos, setPanos] = useState<Panorama[] | null>(null);
@@ -70,6 +77,9 @@ export function PanoramasSection({
   const [videoForm, setVideoForm] = useState(false);
   const [original, setOriginal] = useState<File | null>(null);
   const [shown, setShown] = useState<File | null>(null);
+  // Where the version to show was cut from the original (m:ss); empty = its start / its end.
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
   // Shown inside the video form, next to its button, so a failed check is seen.
   const [videoError, setVideoError] = useState<string | null>(null);
 
@@ -180,22 +190,47 @@ export function PanoramasSection({
     let id: string | null = null;
     const label = shown?.name ?? original.name;
     try {
+      // An editor's timecode (m:ss:frames) would read as h:mm:ss; ask for seconds instead.
+      for (const [label, v] of [["Starts at", startsAt], ["Ends at", endsAt]])
+        if ((v.match(/:/g) ?? []).length > 1)
+          throw new Error(
+            `${label} "${v.trim()}" looks like a timecode with frames. Write minutes:seconds and round the frames to .0 or .5 (0:03:40 is 0:03.5).`,
+          );
+      const start = startsAt.trim() ? parseClock(startsAt) : 0;
+      const end = endsAt.trim() ? parseClock(endsAt) : null;
+      if (start === null) throw new Error(`"${startsAt}" isn't a time. Write Starts at as minutes:seconds, like 1:30.`);
+      if (endsAt.trim() && end === null)
+        throw new Error(`"${endsAt}" isn't a time. Write Ends at as minutes:seconds, like 4:05.`);
+      const trimmed = start > 0 || end !== null;
+      if (trimmed && !shown)
+        throw new Error(
+          "To trim, also pick the version to show: the stretch cut from the original between Starts at and Ends at. The original itself is uploaded whole.",
+        );
+      if (end !== null && end <= start) throw new Error("Ends at has to be after Starts at.");
       setBusy(`${original.name}: reading the flight path…`);
-      const track = await readDroneTrack(original);
-      if (!track)
+      const whole = await readDroneTrack(original);
+      if (!whole)
         throw new Error(
           `${original.name} has no flight data. Pick the video straight from the drone (a DJI Mini 5 Pro original).`,
         );
+      if (start >= whole.duration || (end !== null && end > whole.duration + 1))
+        throw new Error(
+          `${original.name} is only ${minutes(whole.duration)} long, so it can't be cut from ${minutes(start)}${end !== null ? ` to ${minutes(end)}` : ""}.`,
+        );
+      const track = trimTrack(whole, start, end === null ? null : Math.min(end, whole.duration));
+      if (!track) throw new Error("That stretch is too short to hold a flight path.");
       if (!shown && (await videoCodecOf(original)) !== "avc1")
         throw new Error(
-          "This MP4 is recorded in HEVC (H.265), which many browsers can't play. Also pick a version to show: the same clip, not trimmed, exported as MP4 with the H.264 codec (e.g. 1080p from Resolve).",
+          `This MP4 is recorded in HEVC (H.265), which many browsers can't play. Also pick a version to show: ${videoTrim ? "the same clip (whole, or trimmed at the start or end and noted under Trimmed?)" : "the same clip, not trimmed"}, exported as MP4 with the H.264 codec (e.g. 1080p from Resolve).`,
         );
       const playable = shown ?? original;
       setBusy(`${label}: checking it plays…`);
       const info = await readPlayable(playable);
       if (Math.abs(info.duration - track.duration) > 1)
         throw new Error(
-          `The two videos are different lengths (${original.name} is ${minutes(track.duration)}, ${playable.name} is ${minutes(info.duration)}), so the flight path wouldn't line up. Pick the drone original this export was made from, and export the whole clip without trimming.`,
+          trimmed
+            ? `${playable.name} is ${minutes(info.duration)} long, but ${minutes(start)} to ${minutes(start + track.duration)} of ${original.name} is ${minutes(track.duration)}, so the flight path wouldn't line up. Check Starts at and Ends at against where the export was cut.`
+            : `The two videos are different lengths (${original.name} is ${minutes(track.duration)}, ${playable.name} is ${minutes(info.duration)}), so the flight path wouldn't line up. ${videoTrim ? "If you trimmed the start or end, fill in Starts at and Ends at; otherwise pick" : "Pick"} the drone original this export was made from${videoTrim ? "" : ", and export the whole clip without trimming"}.`,
         );
       const flightDir = flightFor(track.takenAt);
       if (!flightDir) throw new Error("This site has no flights yet; publish a flight first.");
@@ -230,6 +265,8 @@ export function PanoramasSection({
       setVideoForm(false);
       setOriginal(null);
       setShown(null);
+      setStartsAt("");
+      setEndsAt("");
     } catch (e) {
       setVideoError(e instanceof Error ? e.message : "That upload didn't work.");
       if (id) await fetch(`${base}/${id}`, { method: "DELETE" }).catch(() => {});
@@ -396,8 +433,10 @@ export function PanoramasSection({
           <label className="block space-y-1">
             <span className="font-medium">2. The version to show</span>
             <span className="block text-xs text-muted-foreground">
-              An H.264 MP4 of the same clip, not trimmed (e.g. a graded 1080p export). Leave empty
-              to upload the original as it is.
+              {videoTrim
+                ? "An H.264 MP4 of the same clip (e.g. a graded 1080p export), whole or with the start and end trimmed off."
+                : "An H.264 MP4 of the same clip, not trimmed (e.g. a graded 1080p export)."}{" "}
+              Leave empty to upload the original as it is.
             </span>
             <input
               type="file"
@@ -408,6 +447,42 @@ export function PanoramasSection({
               }}
             />
           </label>
+          {videoTrim && (
+            <fieldset className="space-y-1">
+              <legend className="font-medium">3. Trimmed? Where the version to show was cut</legend>
+              <span className="block text-xs text-muted-foreground">
+                Times in the original, as minutes:seconds. From an editor's timecode, round the
+                frames to .0 or .5 (2:02:47 at 60 fps is 2:03; 0:03:40 is 0:03.5). Leave both empty
+                if it wasn't trimmed. One stretch only: nothing cut out of the middle.
+              </span>
+              <div className="flex flex-wrap gap-3">
+                <label className="flex items-center gap-2">
+                  Starts at
+                  <input
+                    className="w-20 rounded border border-border bg-background px-2 py-1"
+                    placeholder="0:00"
+                    value={startsAt}
+                    onChange={(e) => {
+                      setStartsAt(e.target.value);
+                      setVideoError(null);
+                    }}
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  Ends at
+                  <input
+                    className="w-20 rounded border border-border bg-background px-2 py-1"
+                    placeholder="end"
+                    value={endsAt}
+                    onChange={(e) => {
+                      setEndsAt(e.target.value);
+                      setVideoError(null);
+                    }}
+                  />
+                </label>
+              </div>
+            </fieldset>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <Button size="sm" disabled={!original || !!busy} onClick={() => void uploadVideo()}>
               <Upload /> Upload video

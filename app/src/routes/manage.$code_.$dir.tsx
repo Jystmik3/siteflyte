@@ -109,7 +109,7 @@ function DatePage() {
           />
         )}
         <FlightsSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} />
-        <PanoramasSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} />
+        <PanoramasSection code={code} flights={data.flights} only={dir} closed={!!site.closedAt} videoTrim={data.videoTrim} />
       </VStack>
     </AppShell>
   );

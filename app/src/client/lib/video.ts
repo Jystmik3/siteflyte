@@ -8,7 +8,8 @@
  * those messages per second, so a 2 GB original is never read in full or uploaded.
  *
  * Editing software drops that track, so a graded export (the version people watch) is
- * paired with the camera original it came from; both must be the same length.
+ * paired with the camera original it came from. The export is the whole clip, or one stretch
+ * of it cut from the original by "Starts at" and "Ends at" (trimTrack); nothing out of the middle.
  */
 
 export type TrackPoint = [number, number, number, number | null, number, number | null];
@@ -319,4 +320,38 @@ export function readPlayable(file: File): Promise<{ width: number; height: numbe
     };
     v.src = url;
   });
+}
+
+/** Seconds from "m:ss", "h:mm:ss" or plain seconds ("90", "1:30", "0:01:30.5"); null if it isn't a time. Empty is null. */
+export function parseClock(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (!/^\d+(:\d{1,2})*(\.\d+)?$/.test(t)) return null;
+  const parts = t.split(":").map(Number);
+  if (parts.length > 3 || parts.slice(1).some((p) => p >= 60)) return null;
+  return parts.reduce((s, p) => s * 60 + p, 0);
+}
+
+/** "2026-11-17T12:11:12" moved on by `seconds` (whole seconds, same local clock). */
+export function shiftTakenAt(takenAt: string | null, seconds: number): string | null {
+  if (!takenAt || !seconds) return takenAt;
+  const d = new Date(`${takenAt}Z`);
+  if (Number.isNaN(d.getTime())) return takenAt;
+  return new Date(d.getTime() + Math.round(seconds) * 1000).toISOString().slice(0, 19);
+}
+
+/**
+ * The part of a flight from `start` to `end` seconds (end null = to the last point), re-timed to
+ * start at 0, for a version to show that was trimmed from the original: cut where the original
+ * starts and ends, nothing taken out of the middle. Null if that leaves under two points.
+ */
+export function trimTrack(track: DroneTrack, start: number, end: number | null): DroneTrack | null {
+  const stop = end ?? track.duration;
+  if (start === 0 && stop >= track.duration) return track;
+  const slack = 0.01;
+  const points = track.points
+    .filter((p) => p[0] >= start - slack && p[0] <= stop + slack)
+    .map((p) => [Math.max(0, round(p[0] - start, 2)), ...p.slice(1)] as TrackPoint);
+  if (points.length < 2) return null;
+  return { points, duration: stop - start, takenAt: shiftTakenAt(track.takenAt, start) };
 }

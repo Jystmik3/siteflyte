@@ -34,6 +34,7 @@ import { setupOverlays } from './overlays.js';
 import { showProjectPoints } from './drawinglayer.js';
 import { NO_FLIGHTS, dayOf, flightWasUpdated, FLIGHT_UPDATED } from './flightfiles.js';
 import { threeDLink } from './threed.js';
+import { setupSnapshot, creditCanvas } from './snapshot.js';
 import { setupMarkupLayer, HIDDEN_NOTE, fillNumbered, isNote, isPin, pinLabel, markupMapText, markupRowText } from './markuplayer.js';
 import { createEmpty, extend, buffer, intersects } from 'ol/extent.js';
 
@@ -1171,14 +1172,14 @@ function applyView(v) {
 // what is on screen copied; the view, the open markup and the layer switch come back afterwards.
 // Copying the map's canvases as OpenLayers' own export example does: each layer canvas drawn into
 // one with its CSS transform and opacity.
-function copyMap() {
+function mapCanvas(maxWidth) {
   const size = map.getSize();
   if (!size || !size[0] || !size[1]) return null;
   const [w, h] = size;
   const pr = window.devicePixelRatio || 1;
-  // Drawn straight at the final size (at most 1600 px across), so a large screen never needs one
+  // Drawn straight at the final size (at most maxWidth px across), so a large screen never needs one
   // huge canvas first; that also keeps the PDF small.
-  const k = Math.min(1, 1600 / (w * pr));
+  const k = Math.min(1, maxWidth / (w * pr));
   const s = pr * k;
   const out = document.createElement('canvas');
   out.width = Math.max(1, Math.round(w * s));
@@ -1198,10 +1199,28 @@ function copyMap() {
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
+  return out;
+}
+function copyMap() {
+  const out = mapCanvas(1600);
+  if (!out) return null;
   try {
     return { dataUrl: out.toDataURL('image/jpeg', 0.85), width: out.width, height: out.height };
   } catch { return null; } // a basemap without CORS taints the canvas: the page says "No picture"
 }
+
+// The camera button: the map as it is on screen, at full screen resolution.
+setupSnapshot({
+  button: $('snap'),
+  mode: '2D',
+  draw: async () => {
+    map.renderSync();
+    const out = mapCanvas(8192);
+    const credit = map.getViewport().querySelector('.ol-attribution ul')?.textContent;
+    return out && creditCanvas(out, credit);
+  },
+  say: status,
+});
 
 // What a markup's picture shows: its shape, or about 100 ft around a pin.
 const picExtent = (f) => {

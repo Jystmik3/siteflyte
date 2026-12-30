@@ -13,6 +13,7 @@ import { parseView, viewHash, makeSwipe, setupComparePanel } from './compare.js'
 import { siteCrs, footerText, NO_SYSTEM } from './crs.js';
 import { NO_FLIGHTS, withFlightVersion } from './flightfiles.js';
 import { setupMeasure3d } from './measure3d.js';
+import { setupSnapshot } from './snapshot.js';
 import { threeDNote, DETAIL_KEY, detailLevel, detailThreshold } from './threed.js';
 
 const $ = (id) => document.getElementById(id);
@@ -81,6 +82,30 @@ setupSidebar(() => instance.notifyChange());
 const planes = flights.map(() => new Plane());
 const clipFor = (i) => (view.compare ? [planes[i]] : null);
 const swipe = makeSwipe($('view'), () => instance.notifyChange());
+// The camera button: WebGL keeps a frame only until the next one is drawn, so draw one and copy
+// it right after, before the browser clears it.
+setupSnapshot({
+  button: $('snap'),
+  mode: '3D',
+  draw: () => new Promise((resolve) => {
+    const take = () => {
+      instance.removeEventListener('after-render', take);
+      try {
+        const src = instance.renderer.domElement;
+        const out = document.createElement('canvas');
+        out.width = src.width;
+        out.height = src.height;
+        const ctx = out.getContext('2d');
+        if (!ctx || !src.width || !src.height) return resolve(null);
+        ctx.drawImage(src, 0, 0);
+        resolve(out);
+      } catch { resolve(null); }
+    };
+    instance.addEventListener('after-render', take);
+    instance.notifyChange(instance.view.camera);
+  }),
+  say: status,
+});
 swipe.show(view.compare, view.compare ? view.split : undefined);
 const tmpA = new Vector3(), tmpB = new Vector3(), tmpC = new Vector3();
 instance.addEventListener('before-render', () => {

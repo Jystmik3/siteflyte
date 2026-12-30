@@ -5,6 +5,10 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--text); fon
 body { display:grid; grid-template: "top top" 44px "tl tl" auto "panel map" 1fr "foot foot" 28px / 260px 1fr; }
 .topbar .client-logo { display:block; height:28px; width:auto; max-width:180px; object-fit:contain; flex:none; }
 @media (max-width:600px) { .topbar .client-logo { height:20px; max-width:80px; } }
+.topbar .snap { display:inline-flex; align-items:center; justify-content:center; width:30px; height:28px; margin-left:4px; padding:0; border:1px solid var(--line); border-radius:6px; background:transparent; color:var(--accent); cursor:pointer; }
+.topbar .snap:hover { border-color:var(--accent); }
+.topbar .snap:disabled { opacity:.5; cursor:wait; }
+.topbar .snap[hidden] { display:none; }
 .topbar { grid-area:top; display:flex; gap:8px; align-items:center; padding:0 14px; border-bottom:1px solid var(--line); background:var(--panel); }
 .sep { color:var(--muted); }
 .panel { grid-area:panel; padding:10px 14px; border-right:1px solid var(--line); background:var(--panel); overflow:auto; }

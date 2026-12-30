@@ -68,7 +68,7 @@ class Gateway:
         return {"horizontal": None, "vertical": None, "grid": None}
 
 
-def built_mesh(mesh_dir, out, work):
+def built_mesh(mesh_dir, out, work, *_):
     """Stands in for Obj2Tiles: a tileset and one tile."""
     target = os.path.join(out, "mesh")
     os.makedirs(target)

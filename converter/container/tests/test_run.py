@@ -121,7 +121,7 @@ def fake_copc(source, target, temp, a_srs=None):
         f.write(os.urandom(64))
 
 
-def built_mesh(mesh_dir, out, work):
+def built_mesh(mesh_dir, out, work, *_):
     target = os.path.join(out, "mesh")
     os.makedirs(target)
     files = []

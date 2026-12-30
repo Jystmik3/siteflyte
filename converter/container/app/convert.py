@@ -48,6 +48,12 @@ from units import (TO_FT, US_FT_PER_M, display_factor, heights_verdict, outside_
 WORK = os.environ.get("WORK_DIR", "/work")
 OBJ2TILES = os.environ.get("OBJ2TILES", "/opt/obj2tiles/Obj2Tiles")
 MESH_TIMEOUT = int(os.environ.get("MESH_TIMEOUT_S", str(40 * 60)))
+# A mesh that fails at full size is built once more with its textures capped at this many px a
+# side: a PIX4D mesh with several 15,000 px textures is more than the container's memory holds.
+MESH_RETRY_TEXTURE = 8192
+# The retry starts only with this much of the run left, and stops this long before the end.
+MESH_RETRY_MIN_S = 10 * 60
+MESH_RETRY_MARGIN_S = 5 * 60
 # Any one GDAL/PDAL call (audit E-06). A whole run is capped at MAX_RUN_S anyway; this stops a
 # single stuck call from holding the container until then.
 STEP_TIMEOUT = int(os.environ.get("STEP_TIMEOUT_S", str(60 * 60)))
@@ -90,13 +96,18 @@ CANT_CONFIRM = ("The portal couldn't be reached to confirm this conversion, so n
 TOO_MANY_RETRIES = "This upload has been retried too many times. Cancel it and upload the flight again."
 DISPLAY_CHECK = "The elevation colors for this flight may be off: its heights didn't convert as expected."
 OUTSIDE_GRID = "Part of this flight's elevation is outside the site's elevation grid and won't show in color."
-MESH_FAILED = "The 3D mesh couldn't be built; the flight is live without it."
+TOO_LARGE_HINT = ("If it does, the mesh may be too large: export a smaller area or a lower level of detail, "
+                  "then upload the mesh folder again.")
+MESH_FAILED = ("The 3D mesh couldn't be built; the flight is live without it. Check that the mesh folder holds "
+               "the .obj file, its textures and offset.xyz. " + TOO_LARGE_HINT)
 MESH_FAILED_KEPT = ("The 3D mesh couldn't be built, so the flight already on this date was left as it was. "
-                    "Check that the folder holds the .obj file, its textures and offset.xyz, then retry.")
+                    "Check that the folder holds the .obj file, its textures and offset.xyz. " + TOO_LARGE_HINT)
+MESH_LIGHTER = ("The 3D mesh was too large to build at full detail, so it was built with lighter textures. "
+                "For full detail, export a smaller area of the site.")
 KEPT = " The flight already on this date was left as it was."
 NO_FLIGHT_FOR_MESH = "There's no flight on this date to add the 3D mesh to. Upload the flight first."
 MESH_ONLY_FAILED = ("The 3D mesh couldn't be built. Check that the folder holds the .obj file, its textures "
-                    "and offset.xyz, then retry.")
+                    "and offset.xyz. " + TOO_LARGE_HINT)
 NO_CLOUD_SYSTEM = "The point cloud had no coordinate system, so it was given the site's."
 UNIT_MIX = ("This flight's heights look like they are in a different unit than the site's earlier flights "
             "(meters against feet). Export the elevation model again with its heights in the same unit as "
@@ -558,6 +569,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
     validate(job)
     if not job["inputs"].get("ortho"):
         return run_mesh_only(job, gw, sleep)
+    deadline = time.monotonic() + MAX_RUN_S
     site, dir_, job_id, attempt = job["site"], job["dir"], job["jobId"], job["attempt"]
     prefix = f"sites/{site}/{dir_}"
     tag = pack_tag(job_id, attempt)
@@ -658,7 +670,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         # 5. mesh
         if inputs.get("mesh"):
             st.step("mesh", "running")
-            mesh_files, offset = mesh(mesh_dir, out, work)
+            mesh_files, offset = mesh(mesh_dir, out, work, st.warn, deadline)
             shutil.rmtree(mesh_dir, ignore_errors=True)
             if mesh_files:
                 files3d += mesh_files
@@ -721,6 +733,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
 
 def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
     """Adds or replaces the 3D mesh of a live flight; its 2D and 3D packs stay as they are."""
+    deadline = time.monotonic() + MAX_RUN_S
     site, dir_, job_id, attempt = job["site"], job["dir"], job["jobId"], job["attempt"]
     prefix = f"sites/{site}/{dir_}"
     name = f"ms{pack_tag(job_id, attempt)}"
@@ -756,7 +769,7 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
 
         # 2. mesh
         st.step("mesh", "running")
-        mesh_files, offset = mesh(mesh_dir, out, work)
+        mesh_files, offset = mesh(mesh_dir, out, work, st.warn, deadline)
         shutil.rmtree(mesh_dir, ignore_errors=True)
         if not mesh_files:
             raise JobFailed(MESH_ONLY_FAILED)
@@ -956,12 +969,38 @@ def mesh_is_local(tileset):
         return False
 
 
-def mesh(mesh_dir, out, work):
-    """Obj2Tiles into out/mesh; returns ([(path in pack, local path)], meshOffset) or ([], None)."""
+class MeshBuildFailed(RuntimeError):
+    """Obj2Tiles ran but left no tileset: worth one more try with lighter textures."""
+
+
+def lighter(args, px=MESH_RETRY_TEXTURE):
+    """MESH_ARGS with the texture cap set to px."""
+    args = list(args)
+    args[args.index("--max-texture-size") + 1] = str(px)
+    return args
+
+
+def mesh(mesh_dir, out, work, warn=None, deadline=None, clock=time.monotonic):
+    """Obj2Tiles into out/mesh; returns ([(path in pack, local path)], meshOffset) or ([], None).
+
+    A build that fails at full size (Obj2Tiles stopped, often out of memory, or wrote no tileset)
+    runs once more with textures capped at MESH_RETRY_TEXTURE, if `deadline` (a clock() time) leaves
+    room; `warn` is told when the published mesh is the lighter one. A timeout is not retried."""
     objs = sorted(n for n in os.listdir(mesh_dir) if n.lower().endswith(".obj")) if os.path.isdir(mesh_dir) else []
     offset_file = os.path.join(mesh_dir, "offset.xyz")
     target = os.path.join(out, "mesh")
     log = os.path.join(work, "obj2tiles.log")
+
+    def show_log():
+        if os.path.exists(log):
+            with open(log, errors="replace") as f:
+                print(f.read()[-4000:], flush=True)
+
+    def build(args, timeout):
+        sh([OBJ2TILES, *args, os.path.join(mesh_dir, objs[0]), target], log=log, timeout=timeout)
+        if not os.path.exists(os.path.join(target, "tileset.json")):
+            raise MeshBuildFailed("mesh: Obj2Tiles wrote no tileset.json")
+
     try:
         if not objs or not os.path.exists(offset_file):
             raise RuntimeError("mesh: no .obj or no offset.xyz")
@@ -969,20 +1008,33 @@ def mesh(mesh_dir, out, work):
             offset = [float(v) for v in f.read(256).split()[:3]]
         if len(offset) != 3:
             raise RuntimeError("mesh: offset.xyz isn't three numbers")
-        sh([OBJ2TILES, *MESH_ARGS, os.path.join(mesh_dir, objs[0]), target], log=log, timeout=MESH_TIMEOUT)
-        if not os.path.exists(os.path.join(target, "tileset.json")):
-            raise RuntimeError("mesh: Obj2Tiles wrote no tileset.json")
+        reduced = False
+        try:
+            build(MESH_ARGS, MESH_TIMEOUT)
+        except (subprocess.CalledProcessError, MeshBuildFailed):
+            traceback.print_exc()
+            show_log()
+            shutil.rmtree(target, ignore_errors=True)
+            timeout = MESH_TIMEOUT
+            if deadline is not None:
+                remaining = deadline - clock()
+                if remaining < MESH_RETRY_MIN_S:
+                    raise
+                timeout = min(MESH_TIMEOUT, int(remaining - MESH_RETRY_MARGIN_S))
+            print(f"mesh: building again with textures capped at {MESH_RETRY_TEXTURE} px", flush=True)
+            build(lighter(MESH_ARGS), timeout)
+            reduced = True
         with open(os.path.join(target, "tileset.json"), encoding="utf-8-sig") as f:
             if not mesh_is_local(json.load(f)):
                 raise RuntimeError("mesh: the tileset is placed on the globe, not in the mesh's own coordinates")
         shutil.copyfile(offset_file, os.path.join(target, "offset.xyz"))
     except Exception:
         traceback.print_exc()
-        if os.path.exists(log):
-            with open(log, errors="replace") as f:
-                print(f.read()[-4000:], flush=True)
+        show_log()
         shutil.rmtree(target, ignore_errors=True)
         return [], None
+    if reduced and warn:
+        warn(MESH_LIGHTER)
     files = []
     for root, _, names in os.walk(target):
         for n in names:

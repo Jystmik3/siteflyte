@@ -2,6 +2,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import tempfile
 import unittest
 import zlib
@@ -9,7 +10,7 @@ from unittest import mock
 
 import _path  # noqa: F401
 import convert
-from convert import IDENTITY, MESH_ARGS, mesh, mesh_is_local
+from convert import IDENTITY, MESH_ARGS, MESH_LIGHTER, MESH_RETRY_TEXTURE, lighter, mesh, mesh_is_local
 
 # What Obj2Tiles writes without --local: the mesh placed on the globe at the tool's default spot.
 ON_GLOBE = [
@@ -85,6 +86,85 @@ class MeshStepTest(unittest.TestCase):
         self.assertEqual(names, [])
         self.assertIsNone(offset)
         self.assertFalse(kept)
+
+
+class MeshRetryTest(unittest.TestCase):
+    """A mesh too large for the container at full size is built again with lighter textures."""
+
+    def run_mesh(self, outcomes, deadline=None, now=0.0):
+        """outcomes: per Obj2Tiles call, "ok", "crash" (a non-zero exit), "empty" (no tileset) or "slow"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mesh_dir, out, work = (os.path.join(tmp, n) for n in ("mesh", "out", "work"))
+            for d in (mesh_dir, out, work):
+                os.makedirs(d)
+            open(os.path.join(mesh_dir, "mesh.obj"), "w").close()
+            with open(os.path.join(mesh_dir, "offset.xyz"), "w") as f:
+                f.write("3180906.0 1613160.0 6243.0")
+            calls, warnings, left = [], [], list(outcomes)
+
+            def fake_sh(args, log=None, timeout=None):
+                calls.append((args, timeout))
+                outcome = left.pop(0)
+                target = args[-1]
+                os.makedirs(target, exist_ok=True)
+                if outcome != "ok":
+                    open(os.path.join(target, "partial.b3dm"), "w").close()
+                if outcome == "crash":
+                    raise subprocess.CalledProcessError(137, args)
+                if outcome == "slow":
+                    raise subprocess.TimeoutExpired(args, timeout)
+                if outcome == "ok":
+                    with open(os.path.join(target, "tileset.json"), "w") as f:
+                        json.dump(tileset(IDENTITY), f)
+
+            with mock.patch.object(convert, "sh", fake_sh), mock.patch("traceback.print_exc"):
+                files, _ = mesh(mesh_dir, out, work, warnings.append, deadline, clock=lambda: now)
+            return [n for n, _ in files], calls, warnings
+
+    def cap(self, args):
+        return args[args.index("--max-texture-size") + 1]
+
+    def test_lighter_sets_only_the_texture_cap(self):
+        self.assertEqual(self.cap(lighter(MESH_ARGS)), str(MESH_RETRY_TEXTURE))
+        self.assertEqual(self.cap(MESH_ARGS), "0")
+        self.assertEqual(len(lighter(MESH_ARGS)), len(MESH_ARGS))
+
+    def test_a_full_size_mesh_that_builds_is_not_retried(self):
+        names, calls, warnings = self.run_mesh(["ok"])
+        self.assertIn("mesh/tileset.json", names)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(warnings, [])
+
+    def test_a_crash_is_built_again_with_lighter_textures(self):
+        names, calls, warnings = self.run_mesh(["crash", "ok"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.cap(calls[0][0]), "0")
+        self.assertEqual(self.cap(calls[1][0]), str(MESH_RETRY_TEXTURE))
+        # The failed build's leftovers are cleared before the retry.
+        self.assertNotIn("mesh/partial.b3dm", names)
+        self.assertIn("mesh/tileset.json", names)
+        self.assertEqual(warnings, [MESH_LIGHTER])
+
+    def test_no_tileset_is_built_again(self):
+        names, calls, warnings = self.run_mesh(["empty", "ok"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(warnings, [MESH_LIGHTER])
+
+    def test_a_retry_that_fails_too_fails_the_mesh_without_a_warning(self):
+        names, calls, warnings = self.run_mesh(["crash", "crash"])
+        self.assertEqual((names, len(calls), warnings), ([], 2, []))
+
+    def test_a_timeout_is_not_retried(self):
+        names, calls, warnings = self.run_mesh(["slow", "ok"])
+        self.assertEqual((names, len(calls), warnings), ([], 1, []))
+
+    def test_no_retry_when_the_run_is_nearly_out_of_time(self):
+        names, calls, _ = self.run_mesh(["crash", "ok"], deadline=1000.0, now=1000.0 - 9 * 60)
+        self.assertEqual((names, len(calls)), ([], 1))
+
+    def test_the_retry_ends_before_the_run_does(self):
+        _, calls, _ = self.run_mesh(["crash", "ok"], deadline=1000.0 + 20 * 60, now=1000.0)
+        self.assertEqual(calls[1][1], 15 * 60)
 
 
 IN_IMAGE = os.environ.get("SITEFLYTE_IMAGE") == "1"

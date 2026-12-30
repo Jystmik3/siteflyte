@@ -276,10 +276,10 @@ The size of the files limits a flight. The area on the ground does not.
 - **A conversion has a maximum of 60 minutes.** It runs in a container with 12 GB of memory and
   20 GB of disk. A flight that needs more fails at the step that used all the time, memory or
   disk.
-- **A mesh's textures count too, not only its file size.** A mesh with several textures of
-  15,000 px a side can be more than the container's memory holds. When a mesh fails at full
-  size, SiteFlyte builds it again with its textures reduced to 8,192 px, and the date page
-  says so. For full detail, export a smaller area (a region of interest) of the site.
+- **SiteFlyte converts a large mesh in parts.** The parts keep all the triangles, and they show
+  as one mesh. If a part needs too much memory, SiteFlyte builds the mesh again in smaller
+  parts. The largest mesh tested had 11.3 million triangles and a 1.5 GB `.obj` file. If a
+  mesh still fails, export a smaller area (a region of interest) of the site.
 - The largest flight converted until now was 5.4 GB. It had a 2.6 GB orthomosaic, a 1.1 GB
   elevation model and a 1.8 GB `.laz` point cloud. The conversion took approximately 10
   minutes. We have not tested a flight near 7 GB.

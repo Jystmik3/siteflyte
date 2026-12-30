@@ -10,7 +10,7 @@ from unittest import mock
 
 import _path  # noqa: F401
 import convert
-from convert import IDENTITY, MESH_ARGS, MESH_LIGHTER, MESH_RETRY_TEXTURE, lighter, mesh, mesh_is_local
+from convert import IDENTITY, MESH_ARGS, mesh, mesh_is_local
 
 # What Obj2Tiles writes without --local: the mesh placed on the globe at the tool's default spot.
 ON_GLOBE = [
@@ -22,7 +22,7 @@ ON_GLOBE = [
 
 
 def tileset(transform):
-    root = {"boundingVolume": {"box": [0] * 12}, "content": {"uri": "root.b3dm"}}
+    root = {"boundingVolume": {"box": [0] * 12}, "geometricError": 1, "content": {"uri": "root.b3dm"}}
     if transform is not None:
         root["transform"] = transform
     return {"asset": {"version": "1.0"}, "root": root}
@@ -62,10 +62,10 @@ class MeshStepTest(unittest.TestCase):
                 f.write("3180906.0 1613160.0 6243.0")
             calls = []
 
-            def fake_sh(args, log=None, timeout=None):
+            def fake_sh(args, log=None, timeout=None, env=None):
                 calls.append(args)
                 target = args[-1]
-                os.makedirs(target)
+                os.makedirs(target, exist_ok=True)
                 with open(os.path.join(target, "tileset.json"), "w") as f:
                     json.dump(tileset(transform), f)
                 open(os.path.join(target, "root.b3dm"), "w").close()
@@ -88,22 +88,36 @@ class MeshStepTest(unittest.TestCase):
         self.assertFalse(kept)
 
 
-class MeshRetryTest(unittest.TestCase):
-    """A mesh too large for the container at full size is built again with lighter textures."""
+def write_two_materials(folder):
+    """Two squares, two triangles each, with their own materials; every corner has its own vt."""
+    with open(os.path.join(folder, "mesh.mtl"), "w") as f:
+        f.write("newmtl a\nmap_Kd a.jpg\nnewmtl b\nmap_Kd b.jpg\n")
+    with open(os.path.join(folder, "mesh.obj"), "w") as f:
+        f.write("mtllib mesh.mtl\n"
+                "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 0\nvt 1 1\nvt 0 1\n"
+                "v 5 0 0\nv 6 0 0\nv 6 1 0\nv 5 1 0\n"
+                "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 0\nvt 1 1\nvt 0 .5\n"
+                "usemtl a\nf 1/1 2/2 3/3\nf 1/4 3/5 4/6\n"
+                "usemtl b\nf 5/7 6/8 7/9\nf 5/10 7/11 8/12\n")
 
-    def run_mesh(self, outcomes, deadline=None, now=0.0):
+
+class MeshRetryTest(unittest.TestCase):
+    """A mesh build that fails is run once more in smaller parts, one tile at a time."""
+
+    def run_mesh(self, outcomes, deadline=None, now=0.0, limit=4):
         """outcomes: per Obj2Tiles call, "ok", "crash" (a non-zero exit), "empty" (no tileset) or "slow"."""
         with tempfile.TemporaryDirectory() as tmp:
             mesh_dir, out, work = (os.path.join(tmp, n) for n in ("mesh", "out", "work"))
             for d in (mesh_dir, out, work):
                 os.makedirs(d)
-            open(os.path.join(mesh_dir, "mesh.obj"), "w").close()
+            write_two_materials(mesh_dir)
             with open(os.path.join(mesh_dir, "offset.xyz"), "w") as f:
                 f.write("3180906.0 1613160.0 6243.0")
-            calls, warnings, left = [], [], list(outcomes)
+            calls, left = [], list(outcomes)
 
-            def fake_sh(args, log=None, timeout=None):
-                calls.append((args, timeout))
+            def fake_sh(args, log=None, timeout=None, env=None):
+                calls.append((args, timeout, env))
                 outcome = left.pop(0)
                 target = args[-1]
                 os.makedirs(target, exist_ok=True)
@@ -117,53 +131,46 @@ class MeshRetryTest(unittest.TestCase):
                     with open(os.path.join(target, "tileset.json"), "w") as f:
                         json.dump(tileset(IDENTITY), f)
 
-            with mock.patch.object(convert, "sh", fake_sh), mock.patch("traceback.print_exc"):
-                files, _ = mesh(mesh_dir, out, work, warnings.append, deadline, clock=lambda: now)
-            return [n for n, _ in files], calls, warnings
+            with mock.patch.object(convert, "sh", fake_sh), mock.patch("traceback.print_exc"), \
+                    mock.patch.object(convert, "MESH_PART_TRIANGLES", limit):
+                files, _ = mesh(mesh_dir, out, work, deadline, clock=lambda: now)
+            self.assertFalse(os.path.exists(os.path.join(work, "mesh-parts")))
+            return [n for n, _ in files], calls
 
-    def cap(self, args):
-        return args[args.index("--max-texture-size") + 1]
-
-    def test_lighter_sets_only_the_texture_cap(self):
-        self.assertEqual(self.cap(lighter(MESH_ARGS)), str(MESH_RETRY_TEXTURE))
-        self.assertEqual(self.cap(MESH_ARGS), "0")
-        self.assertEqual(len(lighter(MESH_ARGS)), len(MESH_ARGS))
-
-    def test_a_full_size_mesh_that_builds_is_not_retried(self):
-        names, calls, warnings = self.run_mesh(["ok"])
+    def test_a_mesh_that_builds_is_not_retried(self):
+        names, calls = self.run_mesh(["ok"])
         self.assertIn("mesh/tileset.json", names)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(warnings, [])
+        self.assertEqual([c[2] for c in calls], [None])
 
-    def test_a_crash_is_built_again_with_lighter_textures(self):
-        names, calls, warnings = self.run_mesh(["crash", "ok"])
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(self.cap(calls[0][0]), "0")
-        self.assertEqual(self.cap(calls[1][0]), str(MESH_RETRY_TEXTURE))
-        # The failed build's leftovers are cleared before the retry.
-        self.assertNotIn("mesh/partial.b3dm", names)
+    def test_a_large_mesh_is_tiled_in_parts_and_joined(self):
+        names, calls = self.run_mesh(["ok", "ok"], limit=2)
+        self.assertEqual([os.path.basename(c[0][-1]) for c in calls], ["p1", "p2"])
         self.assertIn("mesh/tileset.json", names)
-        self.assertEqual(warnings, [MESH_LIGHTER])
+        self.assertNotIn("mesh/p1/tileset.json", names)
 
-    def test_no_tileset_is_built_again(self):
-        names, calls, warnings = self.run_mesh(["empty", "ok"])
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(warnings, [MESH_LIGHTER])
+    def test_a_crash_is_built_again_in_smaller_parts(self):
+        for first in ("crash", "empty"):
+            names, calls = self.run_mesh([first, "ok", "ok"])
+            self.assertEqual(len(calls), 3)
+            self.assertEqual([c[2] for c in calls], [None] + [{"DOTNET_PROCESSOR_COUNT": "1"}] * 2)
+            # The failed build's leftovers are cleared before the retry.
+            self.assertNotIn("mesh/partial.b3dm", names)
+            self.assertIn("mesh/tileset.json", names)
 
-    def test_a_retry_that_fails_too_fails_the_mesh_without_a_warning(self):
-        names, calls, warnings = self.run_mesh(["crash", "crash"])
-        self.assertEqual((names, len(calls), warnings), ([], 2, []))
+    def test_a_retry_that_fails_too_fails_the_mesh(self):
+        names, calls = self.run_mesh(["crash", "ok", "crash"])
+        self.assertEqual((names, len(calls)), ([], 3))
 
     def test_a_timeout_is_not_retried(self):
-        names, calls, warnings = self.run_mesh(["slow", "ok"])
-        self.assertEqual((names, len(calls), warnings), ([], 1, []))
+        names, calls = self.run_mesh(["slow", "ok"])
+        self.assertEqual((names, len(calls)), ([], 1))
 
     def test_no_retry_when_the_run_is_nearly_out_of_time(self):
-        names, calls, _ = self.run_mesh(["crash", "ok"], deadline=1000.0, now=1000.0 - 9 * 60)
+        names, calls = self.run_mesh(["crash", "ok"], deadline=1000.0, now=1000.0 - 9 * 60)
         self.assertEqual((names, len(calls)), ([], 1))
 
     def test_the_retry_ends_before_the_run_does(self):
-        _, calls, _ = self.run_mesh(["crash", "ok"], deadline=1000.0 + 20 * 60, now=1000.0)
+        _, calls = self.run_mesh(["crash", "ok", "ok"], deadline=1000.0 + 20 * 60, now=1000.0)
         self.assertEqual(calls[1][1], 15 * 60)
 
 
@@ -232,6 +239,23 @@ class TileNamesTest(unittest.TestCase):
 
     def test_an_obj_name_with_spaces_plus_and_parentheses(self):
         self.check("My site (1)+final.obj", "mesh.mtl", "mesh.png")
+
+    def test_a_mesh_in_parts_names_every_tile(self):
+        with mock.patch.object(convert, "MESH_PART_TRIANGLES", 2), tempfile.TemporaryDirectory() as tmp:
+            mesh_dir, out, work = (os.path.join(tmp, n) for n in ("mesh", "out", "work"))
+            for d in (mesh_dir, out, work):
+                os.makedirs(d)
+            write_two_materials(mesh_dir)
+            for n in ("a.jpg", "b.jpg"):
+                write_png(os.path.join(mesh_dir, n))
+            with open(os.path.join(mesh_dir, "offset.xyz"), "w") as f:
+                f.write("1 2 3")
+            files, _ = mesh(mesh_dir, out, work)
+            names = [n for n, _ in files]
+            with open(os.path.join(out, "mesh", "tileset.json"), encoding="utf-8") as f:
+                uris = re.findall(r'"uri":\s*"([^"]+)"', f.read(), re.I)
+        self.assertTrue(any(u.startswith("p1/") for u in uris) and any(u.startswith("p2/") for u in uris), uris)
+        self.assertEqual(sorted(n for n in names if n.endswith(".b3dm")), sorted("mesh/" + u for u in uris))
 
     def test_a_texture_name_with_spaces_plus_and_parentheses(self):
         self.check("mesh.obj", "My site (1)+final.mtl", "My site (1)+final.png")

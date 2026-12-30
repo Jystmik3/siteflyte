@@ -41,6 +41,7 @@ import traceback
 from datetime import date
 
 import gateway as default_gateway
+import objparts
 from packs import CHUNK, build_pack, chunk_name, now_iso
 from units import (TO_FT, US_FT_PER_M, display_factor, heights_verdict, outside_grid, ratio_disagrees, sample_offset,
                    site_grid)
@@ -48,9 +49,10 @@ from units import (TO_FT, US_FT_PER_M, display_factor, heights_verdict, outside_
 WORK = os.environ.get("WORK_DIR", "/work")
 OBJ2TILES = os.environ.get("OBJ2TILES", "/opt/obj2tiles/Obj2Tiles")
 MESH_TIMEOUT = int(os.environ.get("MESH_TIMEOUT_S", str(40 * 60)))
-# A mesh that fails at full size is built once more with its textures capped at this many px a
-# side: a PIX4D mesh with several 15,000 px textures is more than the container's memory holds.
-MESH_RETRY_TEXTURE = 8192
+# A mesh over either of these is tiled in parts (objparts). Measured with 12 GB and 4 CPUs on
+# PIX4Dmatic meshes of 8.3 and 11.3 million triangles: the largest part took 7.7 GB.
+MESH_PART_TRIANGLES = 4_500_000
+MESH_PART_PIXELS = 1_000_000_000
 # The retry starts only with this much of the run left, and stops this long before the end.
 MESH_RETRY_MIN_S = 10 * 60
 MESH_RETRY_MARGIN_S = 5 * 60
@@ -102,8 +104,6 @@ MESH_FAILED = ("The 3D mesh couldn't be built; the flight is live without it. Ch
                "the .obj file, its textures and offset.xyz. " + TOO_LARGE_HINT)
 MESH_FAILED_KEPT = ("The 3D mesh couldn't be built, so the flight already on this date was left as it was. "
                     "Check that the folder holds the .obj file, its textures and offset.xyz. " + TOO_LARGE_HINT)
-MESH_LIGHTER = ("The 3D mesh was too large to build at full detail, so it was built with lighter textures. "
-                "For full detail, export a smaller area of the site.")
 KEPT = " The flight already on this date was left as it was."
 NO_FLIGHT_FOR_MESH = "There's no flight on this date to add the 3D mesh to. Upload the flight first."
 MESH_ONLY_FAILED = ("The 3D mesh couldn't be built. Check that the folder holds the .obj file, its textures "
@@ -534,13 +534,15 @@ def _check_key(key, folder):
         raise ValueError(f"bad input key {key!r}")
 
 
-def sh(args, log=None, timeout=STEP_TIMEOUT):
+def sh(args, log=None, timeout=STEP_TIMEOUT, env=None):
+    """env: added to this process's own environment."""
     print("$", " ".join(a if len(a) < 200 else a[:60] + "…" for a in args), flush=True)
+    env = {**os.environ, **env} if env else None
     if log:
         with open(log, "w") as f:
-            subprocess.run(args, check=True, stdout=f, stderr=subprocess.STDOUT, timeout=timeout)
+            subprocess.run(args, check=True, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, env=env)
     else:
-        subprocess.run(args, check=True, timeout=timeout)
+        subprocess.run(args, check=True, timeout=timeout, env=env)
 
 
 def copc_command(source, target, temp, a_srs=None):
@@ -670,7 +672,7 @@ def run(job, gw=default_gateway, sleep=time.sleep):
         # 5. mesh
         if inputs.get("mesh"):
             st.step("mesh", "running")
-            mesh_files, offset = mesh(mesh_dir, out, work, st.warn, deadline)
+            mesh_files, offset = mesh(mesh_dir, out, work, deadline)
             shutil.rmtree(mesh_dir, ignore_errors=True)
             if mesh_files:
                 files3d += mesh_files
@@ -769,7 +771,7 @@ def run_mesh_only(job, gw=default_gateway, sleep=time.sleep):
 
         # 2. mesh
         st.step("mesh", "running")
-        mesh_files, offset = mesh(mesh_dir, out, work, st.warn, deadline)
+        mesh_files, offset = mesh(mesh_dir, out, work, deadline)
         shutil.rmtree(mesh_dir, ignore_errors=True)
         if not mesh_files:
             raise JobFailed(MESH_ONLY_FAILED)
@@ -970,25 +972,65 @@ def mesh_is_local(tileset):
 
 
 class MeshBuildFailed(RuntimeError):
-    """Obj2Tiles ran but left no tileset: worth one more try with lighter textures."""
+    """Obj2Tiles ran but left no tileset: worth one more try with smaller parts."""
 
 
-def lighter(args, px=MESH_RETRY_TEXTURE):
-    """MESH_ARGS with the texture cap set to px."""
-    args = list(args)
-    args[args.index("--max-texture-size") + 1] = str(px)
-    return args
+def image_pixels(path):
+    """A picture's width times height, from its header; 0 if it can't be read."""
+    try:
+        from osgeo import gdal
+
+        with gdal.ExceptionMgr():
+            image = gdal.Open(path)
+            return image.RasterXSize * image.RasterYSize
+    except Exception as e:
+        print(f"mesh: no size for {os.path.basename(path)}: {e}", flush=True)
+        return 0
 
 
-def mesh(mesh_dir, out, work, warn=None, deadline=None, clock=time.monotonic):
+def mesh_parts(mesh_dir, obj, folder, max_triangles, max_pixels):
+    """The .obj as one or more smaller ones in `folder`, each beside links to the textures; the .obj
+    itself if it can't be read that way."""
+    source = os.path.join(mesh_dir, obj)
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        pixels = {}
+        others = [n for n in sorted(os.listdir(mesh_dir)) if n != obj]
+        for mtl in (n for n in others if n.lower().endswith(".mtl")):
+            for name, texture in objparts.textures(os.path.join(mesh_dir, mtl)).items():
+                if not os.path.exists(os.path.join(mesh_dir, texture)):
+                    texture = texture.split()[-1]  # options before the name
+                pixels[name] = image_pixels(os.path.join(mesh_dir, texture))
+        parts = objparts.plan(objparts.count_triangles(source), pixels, max_triangles, max_pixels)
+        if not parts:
+            raise objparts.CantRead("no triangles")
+        targets = []
+        for i in range(len(parts)):
+            part = os.path.join(folder, f"p{i + 1}")
+            os.makedirs(part)
+            for n in others:
+                os.link(os.path.join(mesh_dir, n), os.path.join(part, n))
+            targets.append(os.path.join(part, "mesh.obj"))
+        objparts.write_parts(source, parts, targets)
+        print(f"mesh: {len(parts)} part(s)", flush=True)
+        return targets
+    except Exception:
+        traceback.print_exc()
+        print("mesh: tiling the .obj as it is", flush=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        return [source]
+
+
+def mesh(mesh_dir, out, work, deadline=None, clock=time.monotonic):
     """Obj2Tiles into out/mesh; returns ([(path in pack, local path)], meshOffset) or ([], None).
 
-    A build that fails at full size (Obj2Tiles stopped, often out of memory, or wrote no tileset)
-    runs once more with textures capped at MESH_RETRY_TEXTURE, if `deadline` (a clock() time) leaves
-    room; `warn` is told when the published mesh is the lighter one. A timeout is not retried."""
+    A large mesh is tiled in parts that are joined into one tileset (objparts). A build that fails
+    (Obj2Tiles stopped, often out of memory, or wrote no tileset) runs once more in parts half the
+    size, one tile at a time, if `deadline` (a clock() time) leaves room. A timeout is not retried."""
     objs = sorted(n for n in os.listdir(mesh_dir) if n.lower().endswith(".obj")) if os.path.isdir(mesh_dir) else []
     offset_file = os.path.join(mesh_dir, "offset.xyz")
     target = os.path.join(out, "mesh")
+    parts_dir = os.path.join(work, "mesh-parts")
     log = os.path.join(work, "obj2tiles.log")
 
     def show_log():
@@ -996,10 +1038,24 @@ def mesh(mesh_dir, out, work, warn=None, deadline=None, clock=time.monotonic):
             with open(log, errors="replace") as f:
                 print(f.read()[-4000:], flush=True)
 
-    def build(args, timeout):
-        sh([OBJ2TILES, *args, os.path.join(mesh_dir, objs[0]), target], log=log, timeout=timeout)
-        if not os.path.exists(os.path.join(target, "tileset.json")):
-            raise MeshBuildFailed("mesh: Obj2Tiles wrote no tileset.json")
+    def build(max_triangles, max_pixels, timeout, env=None):
+        ends = clock() + timeout  # for all the parts together
+        sources = mesh_parts(mesh_dir, objs[0], parts_dir, max_triangles, max_pixels)
+        names = [f"p{i + 1}" for i in range(len(sources))] if len(sources) > 1 else [""]
+        for source, name in zip(sources, names):
+            folder = os.path.join(target, name) if name else target
+            os.makedirs(target, exist_ok=True)
+            sh([OBJ2TILES, *MESH_ARGS, source, folder], log=log, timeout=max(1, int(ends - clock())), env=env)
+            path = os.path.join(folder, "tileset.json")
+            if not os.path.exists(path):
+                raise MeshBuildFailed("mesh: Obj2Tiles wrote no tileset.json")
+            with open(path, encoding="utf-8-sig") as f:
+                if not mesh_is_local(json.load(f)):
+                    raise RuntimeError("mesh: the tileset is placed on the globe, not in the mesh's own coordinates")
+            if source.startswith(parts_dir):
+                os.remove(source)  # disk: its tiles are built
+        if len(sources) > 1:
+            objparts.join(target, names)
 
     try:
         if not objs or not os.path.exists(offset_file):
@@ -1008,9 +1064,8 @@ def mesh(mesh_dir, out, work, warn=None, deadline=None, clock=time.monotonic):
             offset = [float(v) for v in f.read(256).split()[:3]]
         if len(offset) != 3:
             raise RuntimeError("mesh: offset.xyz isn't three numbers")
-        reduced = False
         try:
-            build(MESH_ARGS, MESH_TIMEOUT)
+            build(MESH_PART_TRIANGLES, MESH_PART_PIXELS, MESH_TIMEOUT)
         except (subprocess.CalledProcessError, MeshBuildFailed):
             traceback.print_exc()
             show_log()
@@ -1021,20 +1076,16 @@ def mesh(mesh_dir, out, work, warn=None, deadline=None, clock=time.monotonic):
                 if remaining < MESH_RETRY_MIN_S:
                     raise
                 timeout = min(MESH_TIMEOUT, int(remaining - MESH_RETRY_MARGIN_S))
-            print(f"mesh: building again with textures capped at {MESH_RETRY_TEXTURE} px", flush=True)
-            build(lighter(MESH_ARGS), timeout)
-            reduced = True
-        with open(os.path.join(target, "tileset.json"), encoding="utf-8-sig") as f:
-            if not mesh_is_local(json.load(f)):
-                raise RuntimeError("mesh: the tileset is placed on the globe, not in the mesh's own coordinates")
+            print("mesh: building again in smaller parts, one tile at a time", flush=True)
+            build(MESH_PART_TRIANGLES // 2, MESH_PART_PIXELS // 2, timeout, {"DOTNET_PROCESSOR_COUNT": "1"})
         shutil.copyfile(offset_file, os.path.join(target, "offset.xyz"))
     except Exception:
         traceback.print_exc()
         show_log()
         shutil.rmtree(target, ignore_errors=True)
         return [], None
-    if reduced and warn:
-        warn(MESH_LIGHTER)
+    finally:
+        shutil.rmtree(parts_dir, ignore_errors=True)
     files = []
     for root, _, names in os.walk(target):
         for n in names:

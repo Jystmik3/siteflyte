@@ -230,6 +230,41 @@ describe("invites", () => {
   });
 });
 
+describe("a trial waiting for the first sign-in", () => {
+  const started = async () =>
+    (await db.prepare(`SELECT started_at FROM copy_trial`).first<{ started_at: number }>())?.started_at;
+
+  it("starts its 14 days at the first code sign-in, and only once", async () => {
+    await addUser(OWNER, { role: "owner" });
+    await db.exec(`INSERT INTO copy_trial (id, started_at) VALUES (1, 0)`);
+    await signIn(OWNER, T0 + DAY);
+    expect(await started()).toBe(T0 + DAY);
+    await signIn(OWNER, T0 + 2 * DAY);
+    expect(await started()).toBe(T0 + DAY);
+    expect(await kinds()).toEqual(["code_requested", "sign_in", "trial_started", "code_requested", "sign_in"]);
+    const actor = await db.prepare(`SELECT actor, email FROM auth_events WHERE kind = 'trial_started'`).first();
+    expect(actor).toEqual({ actor: "first sign-in", email: OWNER });
+  });
+
+  it("is not started by a support (recovery) sign-in", async () => {
+    await addUser(OWNER, { role: "owner" });
+    await db.exec(`INSERT INTO copy_trial (id, started_at) VALUES (1, 0)`);
+    await db
+      .prepare(`INSERT INTO sign_in_codes (id, email, code_hash, source, created_at, expires_at) VALUES ('rec', ?, ?, 'recovery', ?, ?)`)
+      .bind(OWNER, await codeHash("rec", OWNER, "246810135790"), T0, T0 + CODE_TTL)
+      .run();
+    expect(await verifyCode(db, OWNER, "246810135790", "", T0)).not.toBeNull();
+    expect(await started()).toBe(0);
+  });
+
+  it("leaves a copy that is not on a trial alone", async () => {
+    await addUser(OWNER, { role: "owner" });
+    await signIn(OWNER);
+    expect(await count("copy_trial")).toBe(0);
+    expect(await kinds()).toEqual(["code_requested", "sign_in"]);
+  });
+});
+
 describe("recovery codes (written by the account command)", () => {
   async function recoveryCode(email: string, code: string, now: number) {
     await db

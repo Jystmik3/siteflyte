@@ -525,9 +525,14 @@ If you give clients a free trial, mark their copy as a trial:
 ```sh
 cd app
 pnpm copy:trial acme            # the copy is on a trial
-pnpm copy:trial acme --status   # is it on a trial, since when
+pnpm copy:trial acme --status   # is it on a trial, when it started and ends, the billing day
 pnpm copy:trial acme --end      # the client pays now: no more limit
 ```
+
+The trial's 14 days start at the copy's first sign-in, not when you mark it. Until someone signs
+in, `--status` says the trial has not started. The first sign-in with an emailed code starts it
+and writes "Free trial's 14 days started" in the sign-in log. A support sign-in with a recovery
+code does not. If someone has already signed in when you mark the copy, the trial starts at once.
 
 During a trial, each new share link works for 30 days. The person who makes the link cannot
 select a different time. Links that already exist do not change. After the trial, the client can

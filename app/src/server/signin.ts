@@ -27,6 +27,7 @@
 // This file talks to D1 directly (no query builder), so each rule is one visible statement.
 import { latestNews } from "@/news";
 import type { AppUser, Role } from "./session";
+import { startTrialClock } from "./trial";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -247,7 +248,9 @@ export type AuthEventKind =
   | "owner_created"
   | "recovery_code_issued"
   | "email_changed"
-  // Written by the trial command (scripts/copy-trial.mjs):
+  // Written by the trial command (scripts/copy-trial.mjs); trial_started also by the first
+  // sign-in on a copy whose trial was waiting for it (trial.ts):
+  | "trial_waiting"
   | "trial_started"
   | "trial_ended"
   // Written by the pause command (scripts/copy-pause.mjs):
@@ -431,6 +434,15 @@ export async function verifyCode(
   const device = source === "code" ? await rememberDevice(db, user.id, by.device ?? null, now) : null;
   if (user.state === "invited") await logEvent(db, { kind: "invite_accepted", email, origin }, now);
   await logEvent(db, { kind: source === "recovery" ? "recovery_sign_in" : "sign_in", email, origin }, now);
+  // A support (recovery) sign-in does not start the client's trial. A failure here must not
+  // cost the person the sign-in they just completed: it is logged and the next sign-in retries.
+  if (source === "code") {
+    try {
+      if (await startTrialClock(db, now)) await logEvent(db, { kind: "trial_started", email, actor: "first sign-in", origin }, now);
+    } catch (error) {
+      console.error("The trial's start could not be recorded:", error);
+    }
+  }
   return { token, user: { id: user.id, email: user.email, role: user.role }, device };
 }
 

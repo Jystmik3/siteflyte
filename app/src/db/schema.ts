@@ -528,6 +528,7 @@ export const copyPause = sqliteTable("copy_pause", {
 
 // Whether the copy is on a free trial: one row while it is, none otherwise. Only the copy:trial
 // command writes it. During a trial every new share link works for 30 days (src/server/trial.ts).
+// started_at is when the 14 days began: 0 until the first sign-in, which sets it.
 export const copyTrial = sqliteTable("copy_trial", {
   id: integer("id").primaryKey(),
   startedAt: integer("started_at").notNull(),
